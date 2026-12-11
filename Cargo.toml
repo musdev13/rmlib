@@ -23,7 +23,7 @@ sha2 = "0.10"
 reqwest = { version = "0.13.5", features = ["blocking", "json", "form", "query"] }
 roxmltree = "=0.18.1"
 toml = "0.8"
-tokio = { version = "1", features = ["time", "rt-multi-thread"] }
+tokio = { version = "1", features = ["time", "rt-multi-thread", "process", "io-util", "sync", "macros"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt", "macros"] }

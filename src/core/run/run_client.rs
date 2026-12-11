@@ -1,7 +1,8 @@
-use std::process::{Command, ExitStatus};
+use std::process::ExitStatus;
 
 use crate::core::run::LaunchOptions;
 use crate::core::run::build_command::build_argv;
+use crate::core::run::game_handle::spawn_argv;
 
 pub(crate) fn resolve_java_executable<'a>(custom: Option<&'a str>, fallback: &'a str) -> &'a str {
     match custom {
@@ -17,11 +18,6 @@ pub async fn run_client(opts: &LaunchOptions) -> Result<ExitStatus, String> {
     );
 
     let argv = build_argv(opts, false)?;
-
-    if argv.is_empty() {
-        return Err("empty command".to_string());
-    }
-
     let norm_spawn_path = musutils::fs::expand(opts.spawn_dir());
 
     println!(
@@ -35,20 +31,14 @@ pub async fn run_client(opts: &LaunchOptions) -> Result<ExitStatus, String> {
         musutils::types::Status::Task.as_colored_str()
     );
 
-    let mut child = Command::new(&argv[0])
-        .args(&argv[1..])
-        .current_dir(&norm_spawn_path)
-        .spawn()
-        .map_err(|e| format!("failed to execute java process: {e}"))?;
+    let game = spawn_argv(&argv, &norm_spawn_path, false)?;
 
     println!(
         "{}: instance started successfully! Press Ctrl+C to exit.",
         musutils::types::Status::Ok.as_colored_str()
     );
 
-    let status = child
-        .wait()
-        .map_err(|e| format!("error waiting for game process: {e}"))?;
+    let status = game.wait().await?;
     println!(
         "{}: game exited with status: {}",
         musutils::types::Status::Ok.as_colored_str(),
