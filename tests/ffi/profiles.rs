@@ -141,7 +141,10 @@ fn ffi_profile_path_returns_layout() {
     let kind = CString::new("ely").unwrap();
     let user = CString::new("Musek").unwrap();
     let path = unsafe { take_string(rmlib_profile_path(kind.as_ptr(), user.as_ptr())) }.unwrap();
-    assert!(path.ends_with("profiles/ely/Musek.json"), "got: {path}");
+    assert!(
+        std::path::Path::new(&path).ends_with("profiles/ely/Musek.json"),
+        "got: {path}"
+    );
 }
 
 #[test]
