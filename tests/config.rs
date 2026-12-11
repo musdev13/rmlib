@@ -20,7 +20,12 @@ fn default_str(field: &str) -> String {
 }
 
 fn cfg_file(home: &TempDir) -> PathBuf {
-    home.path().join(".config").join("rml").join("paths.json")
+    let base = if cfg!(windows) {
+        home.path().join("AppData").join("Roaming")
+    } else {
+        home.path().join(".config")
+    };
+    base.join("rml").join("paths.json")
 }
 
 #[test]
