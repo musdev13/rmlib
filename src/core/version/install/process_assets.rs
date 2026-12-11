@@ -25,6 +25,16 @@ pub async fn process_assets(
     aassets: usize,
     soft: bool,
 ) -> Result<(), Vec<HttpError>> {
+    process_assets_reporting(version_json, assets_path, aassets, soft, &|_, _, _| {}).await
+}
+
+pub(crate) async fn process_assets_reporting(
+    version_json: &serde_json::Value,
+    assets_path: &Path,
+    aassets: usize,
+    soft: bool,
+    on_progress: &(dyn Fn(usize, usize, usize) + Send + Sync),
+) -> Result<(), Vec<HttpError>> {
     println!(
         "{}: processing assets...",
         musutils::types::Status::Task.as_colored_str()
@@ -174,7 +184,7 @@ pub async fn process_assets(
         queued
     );
 
-    if let Err(errors) = assets_downloader.join().await {
+    if let Err(errors) = assets_downloader.join_with_progress(on_progress).await {
         print_errors("asset objects download", &errors);
         all_errors.extend(errors);
     } else {

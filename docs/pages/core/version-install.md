@@ -12,7 +12,7 @@ The full install process for a vanilla version:
 6. `extract_native_libraries` — unpack `.so` / `.dll` / `.dylib` from the libraries into `natives/`.
 7. `process_assets` — fetch the asset index and all asset objects.
 
-`install` orchestrates all of the above.
+`install` orchestrates all of the above; `install_with` does the same and reports progress.
 
 ## Enable
 
@@ -23,8 +23,9 @@ rmlib = { git = "https://github.com/musdev13/rmlib", default-features = false, f
 
 ```rust
 use rmlib::core::version::install::{
-    install, download_client_jar, download_libraries, extract_native_libraries,
+    install, install_with, download_client_jar, download_libraries, extract_native_libraries,
     prepare_version_files, process_assets, resolve_installation_paths, resolve_version_data,
+    InstallOptions, InstallEvent, InstallStage,
 };
 use rmlib::core::version::ErrorType;
 ```
@@ -32,39 +33,16 @@ use rmlib::core::version::ErrorType;
 ## `install`
 
 ```rust
-#[allow(clippy::too_many_arguments)]
-pub async fn install(
-    version_id: Option<String>,
-    json_path: Option<PathBuf>,
-    versions_path_option: Option<PathBuf>,
-    libs_path_option: Option<PathBuf>,
-    assets_path_option: Option<PathBuf>,
-    soft: bool,
-    iclient: bool,
-    ilibs: bool,
-    iassets: bool,
-    alibs: usize,
-    aassets: usize,
-) -> Result<(), ErrorType>
+pub async fn install(opts: &InstallOptions) -> Result<(), ErrorType>
 ```
 
-Installs a vanilla Minecraft version.
+Installs a vanilla Minecraft version. Same as [`install_with`](#install_with) without progress events.
 
 ### Parameters
 
 | Parameter | Meaning |
 |---|---|
-| `version_id` | Install this version by ID (fetched from Mojang). Conflicts with `json_path`. If both are `None`, returns `Err(ErrorType::NoSource)`. |
-| `json_path` | Install from a local JSON file. Used only if `version_id` is `None`. |
-| `versions_path_option` | Override the versions directory. `None` uses `versions_path` from `paths.json`. |
-| `libs_path_option` | Override the libraries directory. `None` uses `libs_path` from `paths.json`. |
-| `assets_path_option` | Override the assets directory. `None` uses `assets_path` from `paths.json`. |
-| `soft` | If `true`, skip already-present files whose SHA-1 (when available) matches. If `false`, redownload everything. |
-| `iclient` | Download the client JAR. |
-| `ilibs` | Download libraries and extract natives. |
-| `iassets` | Download the asset index and asset objects. |
-| `alibs` | Max concurrent library downloads. Suggested `150`. |
-| `aassets` | Max concurrent asset downloads. Suggested `350`. |
+| `opts` | The install settings, see [`InstallOptions`](#installoptions). |
 
 ### Behaviour
 
@@ -81,20 +59,138 @@ Installs a vanilla Minecraft version.
 ### Example
 
 ```rust
-use rmlib::core::version::install::install;
+use rmlib::core::version::install::{install, InstallOptions};
 
-install(
-    Some("1.20.1".into()),
-    None,
-    None, None, None,
-    true,   // soft
-    true,   // iclient
-    true,   // ilibs
-    true,   // iassets
-    150,    // alibs
-    350,    // aassets
-).await?;
+let opts = InstallOptions {
+    version_id: Some("1.20.1".to_string()),
+    ..Default::default()
+};
+install(&opts).await?;
 ```
+
+## `install_with`
+
+```rust
+pub async fn install_with<F>(opts: &InstallOptions, on_event: F) -> Result<(), ErrorType>
+where
+    F: Fn(InstallEvent) + Send + Sync,
+```
+
+Installs a vanilla Minecraft version and reports progress through `on_event`.
+
+### Parameters
+
+| Parameter | Meaning |
+|---|---|
+| `opts` | The install settings, see [`InstallOptions`](#installoptions). |
+| `on_event` | Called with every [`InstallEvent`](#installevent). |
+
+### Behaviour
+
+- Same steps and console output as [`install`](#install).
+- `on_event` is called from the task that awaits `install_with`, **never** concurrently.
+- Downloads wait while `on_event` runs — keep it short.
+
+### Returns
+
+Same as [`install`](#install).
+
+### Example
+
+```rust
+use rmlib::core::version::install::{install_with, InstallEvent, InstallOptions};
+
+let opts = InstallOptions {
+    version_id: Some("1.20.1".to_string()),
+    ..Default::default()
+};
+install_with(&opts, |event| {
+    if let InstallEvent::Progress { stage, done, total, .. } = event {
+        println!("{stage:?}: {done}/{total}");
+    }
+})
+.await?;
+```
+
+## `InstallOptions`
+
+```rust
+pub struct InstallOptions {
+    pub version_id: Option<String>,
+    pub json_path: Option<PathBuf>,
+    pub versions_path: Option<PathBuf>,
+    pub libs_path: Option<PathBuf>,
+    pub assets_path: Option<PathBuf>,
+    pub soft: bool,
+    pub iclient: bool,
+    pub ilibs: bool,
+    pub iassets: bool,
+    pub alibs: usize,
+    pub aassets: usize,
+}
+```
+
+The settings of [`install`](#install) and [`install_with`](#install_with). Derives `Debug`, `Clone`, `PartialEq`, `Eq`.
+
+| Field | Meaning |
+|---|---|
+| `version_id` | Install this version by ID (fetched from Mojang). Conflicts with `json_path`. If both are `None`, the install returns `Err(ErrorType::NoSource)`. |
+| `json_path` | Install from a local JSON file. Used only if `version_id` is `None`. |
+| `versions_path` | Override the versions directory. `None` uses `versions_path` from `paths.json`. |
+| `libs_path` | Override the libraries directory. `None` uses `libs_path` from `paths.json`. |
+| `assets_path` | Override the assets directory. `None` uses `assets_path` from `paths.json`. |
+| `soft` | If `true`, skip files that already exist; the client JAR is also checked by its SHA-1. If `false`, redownload everything. |
+| `iclient` | Download the client JAR. |
+| `ilibs` | Download libraries and extract natives. |
+| `iassets` | Download the asset index and asset objects. |
+| `alibs` | Max concurrent library downloads. Suggested `150`. |
+| `aassets` | Max concurrent asset downloads. Suggested `350`. |
+
+`Default` sets `soft`, `iclient`, `ilibs` and `iassets` to `true`, `alibs` to `150` and `aassets` to `350`; every other field is `None`. These are the same defaults as in [`rmlib_version_install`](../ffi/install.md#rmlib_version_install).
+
+## `InstallEvent`
+
+```rust
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum InstallEvent {
+    Stage { stage: InstallStage },
+    Progress { stage: InstallStage, done: usize, total: usize, errors: usize },
+}
+```
+
+What [`install_with`](#install_with) passes to `on_event`.
+
+| Variant | Sent when | JSON shape |
+|---|---|---|
+| `Stage` | A stage starts. | `{"type":"stage","stage":"libraries"}` |
+| `Progress` | A library or asset download finishes, successfully or not. | `{"type":"progress","stage":"assets","done":10,"total":3500,"errors":0}` |
+
+In `Progress`, `done` grows to `total`, and `errors` is the number of failed downloads. Files skipped because of `soft` are **not** counted.
+
+## `InstallStage`
+
+```rust
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InstallStage {
+    Resolve,
+    Client,
+    Libraries,
+    Natives,
+    Assets,
+}
+```
+
+The stages of an install, in the order they run.
+
+| Variant | Skipped when |
+|---|---|
+| `Resolve` | Never. |
+| `Client` | `iclient = false` |
+| `Libraries` | `ilibs = false` |
+| `Natives` | `ilibs = false` |
+| `Assets` | `iassets = false` |
 
 ## `resolve_version_data`
 
@@ -354,7 +450,7 @@ let _ = process_assets(&version_json, &assets, 350, true).await;
 
 | Function | On failure |
 |---|---|
-| `install` | Returns `ErrorType`; library and asset errors are printed and returned as `ErrorType::Incomplete` at the end. |
+| `install` / `install_with` | Returns `ErrorType`; library and asset errors are printed and returned as `ErrorType::Incomplete` at the end. |
 | `resolve_version_data` | Returns `ErrorType` on network / JSON error; `ErrorType::NoSource` on missing arguments. |
 | `resolve_installation_paths` | Returns `ErrorType::Config` if an override is missing and `paths.json` cannot be loaded. |
 | `prepare_version_files` | Returns `ErrorType::Io` if a directory cannot be created or the JSON cannot be written. |

@@ -10,6 +10,17 @@ pub async fn download_libraries(
     alibs: usize,
     soft: bool,
 ) -> Result<(), Vec<HttpError>> {
+    download_libraries_reporting(version_json, libs_path, line, alibs, soft, &|_, _, _| {}).await
+}
+
+pub(crate) async fn download_libraries_reporting(
+    version_json: &serde_json::Value,
+    libs_path: &Path,
+    line: &str,
+    alibs: usize,
+    soft: bool,
+    on_progress: &(dyn Fn(usize, usize, usize) + Send + Sync),
+) -> Result<(), Vec<HttpError>> {
     println!(
         "{}: downloading libraries...",
         musutils::types::Status::Task.as_colored_str()
@@ -196,7 +207,7 @@ pub async fn download_libraries(
         "{}: waiting downloading tasks",
         musutils::types::Status::Task.as_colored_str()
     );
-    let join_result = libs_downloader.join().await;
+    let join_result = libs_downloader.join_with_progress(on_progress).await;
     println!("{}", line);
     match join_result {
         Ok(()) => {

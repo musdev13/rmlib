@@ -1,26 +1,25 @@
-use std::path::PathBuf;
-
 use crate::core::version;
 use crate::core::version::ErrorType;
+use crate::core::version::install::{InstallEvent, InstallOptions, InstallStage};
 
-#[allow(clippy::too_many_arguments)]
-pub async fn install(
-    version_id: Option<String>,
-    json_path: Option<PathBuf>,
-    versions_path_option: Option<PathBuf>,
-    libs_path_option: Option<PathBuf>,
-    assets_path_option: Option<PathBuf>,
-    soft: bool,
-    iclient: bool,
-    ilibs: bool,
-    iassets: bool,
-    alibs: usize,
-    aassets: usize,
-) -> Result<(), ErrorType> {
+pub async fn install(opts: &InstallOptions) -> Result<(), ErrorType> {
+    install_with(opts, |_| {}).await
+}
+
+/// `on_event` runs on the task awaiting this future, never concurrently
+pub async fn install_with<F>(opts: &InstallOptions, on_event: F) -> Result<(), ErrorType>
+where
+    F: Fn(InstallEvent) + Send + Sync,
+{
     let line = musutils::types::line::draw_colored('=', 35, musutils::color::Colors::Yellow);
 
+    on_event(InstallEvent::Stage {
+        stage: InstallStage::Resolve,
+    });
+
     let (version_id, version_json_str) =
-        version::install::resolve_version_data(version_id, json_path).await?;
+        version::install::resolve_version_data(opts.version_id.clone(), opts.json_path.clone())
+            .await?;
 
     // println!("{}\n{}\n{}", line.clone(), version_json_str.clone(), line.clone());
     println!(
@@ -39,9 +38,9 @@ pub async fn install(
         libs_path,
         assets_path,
     ) = version::install::resolve_installation_paths(
-        versions_path_option,
-        libs_path_option,
-        assets_path_option,
+        opts.versions_path.clone(),
+        opts.libs_path.clone(),
+        opts.assets_path.clone(),
     )?;
 
     let version_path = version::install::prepare_version_files(
@@ -58,16 +57,36 @@ pub async fn install(
     let mut failed_libraries = 0;
     let mut failed_assets = 0;
 
-    if iclient {
+    if opts.iclient {
         println!("{}", line.clone());
-        version::install::download_client_jar(&version_json, &version_path, &version_id, soft)
+        on_event(InstallEvent::Stage {
+            stage: InstallStage::Client,
+        });
+        version::install::download_client_jar(&version_json, &version_path, &version_id, opts.soft)
             .await?;
     }
-    if ilibs {
+    if opts.ilibs {
         println!("{}", line.clone());
-        if let Err(errors) =
-            version::install::download_libraries(&version_json, &libs_path, &line, alibs, soft)
-                .await
+        on_event(InstallEvent::Stage {
+            stage: InstallStage::Libraries,
+        });
+        let on_progress = |done, total, errors| {
+            on_event(InstallEvent::Progress {
+                stage: InstallStage::Libraries,
+                done,
+                total,
+                errors,
+            })
+        };
+        if let Err(errors) = version::install::download_libraries_reporting(
+            &version_json,
+            &libs_path,
+            &line,
+            opts.alibs,
+            opts.soft,
+            &on_progress,
+        )
+        .await
         {
             failed_libraries = errors.len();
             eprintln!(
@@ -77,12 +96,32 @@ pub async fn install(
             );
         }
         println!("{}", line.clone());
+        on_event(InstallEvent::Stage {
+            stage: InstallStage::Natives,
+        });
         version::install::extract_native_libraries(&libs_path);
     }
-    if iassets {
+    if opts.iassets {
         println!("{}", line.clone());
-        if let Err(errors) =
-            version::install::process_assets(&version_json, &assets_path, aassets, soft).await
+        on_event(InstallEvent::Stage {
+            stage: InstallStage::Assets,
+        });
+        let on_progress = |done, total, errors| {
+            on_event(InstallEvent::Progress {
+                stage: InstallStage::Assets,
+                done,
+                total,
+                errors,
+            })
+        };
+        if let Err(errors) = version::install::process_assets_reporting(
+            &version_json,
+            &assets_path,
+            opts.aassets,
+            opts.soft,
+            &on_progress,
+        )
+        .await
         {
             // The list is empty when the asset index itself could not be read
             failed_assets = errors.len().max(1);
