@@ -17,5 +17,6 @@ mod profiles;
 mod resman_mods;
 #[cfg(feature = "resman-resourcepacks")]
 mod resman_resourcepacks;
+mod run;
 mod types;
 mod version;

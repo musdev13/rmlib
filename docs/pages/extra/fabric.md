@@ -54,7 +54,7 @@ if let Some(latest) = loaders.first() {
 }
 ```
 
-The first entry is a reasonable default for the `fabric_version` parameter of `install` and of `core::run::run_client`.
+The first entry is a reasonable default for the `fabric_version` parameter of `install` and the `fabric_version` field of `core::run::LaunchOptions`.
 
 ## `install`
 
@@ -140,12 +140,12 @@ libs/
     └── (Fabric libraries)       # written by this module
 ```
 
-To launch with Fabric, pass `Some("0.15.0")` as the `fabric_version` argument of `core::run::run_client` (or `build_argv` / `build_command`). `load_version_data` will then find the profile at `versions/modloaders/fabric/1.20.1/0.15.0.json` and use its `mainClass` and libraries.
+To launch with Fabric, set the `fabric_version` field of `core::run::LaunchOptions` to `Some("0.15.0".to_string())`. `load_version_data` will then find the profile at `versions/modloaders/fabric/1.20.1/0.15.0.json` and use its `mainClass` and libraries.
 
 ## End-to-end flow
 
 ```rust
-use rmlib::core::run::run_client;
+use rmlib::core::run::{LaunchOptions, run_client};
 use rmlib::extra::fabric::{fetch_list, install};
 
 // 1. Pick a loader version.
@@ -156,20 +156,19 @@ let loader = loaders.first().cloned().expect("no Fabric loader for 1.20.1");
 install("1.20.1".into(), loader.clone(), None, None, None).await?;
 
 // 3. Launch.
-run_client(
-    "1.20.1",
-    Some(&loader),
-    None,
-    "4G",
-    "Player",
-    "00000000-0000-0000-0000-000000000000",
-    "xuid",
-    "token",
-    false, false,
-    "~/rml/versions", "~/rml/assets", "~/rml/libs",
-    "~/rml/libs/natives", "~/.minecraft", "~/.minecraft",
-    &[], &[],
-).await?;
+let opts = LaunchOptions {
+    version_id: "1.20.1".to_string(),
+    fabric_version: Some(loader),
+    ram_count: "4G".to_string(),
+    username: "Player".to_string(),
+    versions_path: "~/rml/versions".to_string(),
+    assets_path: "~/rml/assets".to_string(),
+    libs_path: "~/rml/libs".to_string(),
+    native_path: "~/rml/libs/natives".to_string(),
+    game_path: "~/.minecraft".to_string(),
+    ..Default::default()
+};
+run_client(&opts).await?;
 ```
 
 ## Interaction with other features

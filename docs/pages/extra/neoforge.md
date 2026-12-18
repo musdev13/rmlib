@@ -59,7 +59,7 @@ if let Some(latest) = versions.first() {
 }
 ```
 
-The first entry is a reasonable default for the `neoforge_version` parameter of `install` and of `core::run::run_client`.
+The first entry is a reasonable default for the `neoforge_version` parameter of `install` and the `neoforge_version` field of `core::run::LaunchOptions`.
 
 ### Prefix mapping
 
@@ -171,12 +171,12 @@ libs/
 
 The `temp/` directory is removed at the end, whether the install succeeded or failed.
 
-To launch with NeoForge, pass `Some("20.4.100")` as the `neoforge_version` argument of `core::run::run_client` (or `build_argv` / `build_command`). `load_version_data` will then find the profile at `versions/modloaders/neoforge/1.20.1/20.4.100/20.4.100.json`.
+To launch with NeoForge, set the `neoforge_version` field of `core::run::LaunchOptions` to `Some("20.4.100".to_string())`. `load_version_data` will then find the profile at `versions/modloaders/neoforge/1.20.1/20.4.100/20.4.100.json`.
 
 ## End-to-end flow
 
 ```rust
-use rmlib::core::run::run_client;
+use rmlib::core::run::{LaunchOptions, run_client};
 use rmlib::extra::neoforge::{fetch_list, install};
 
 // 1. Pick a NeoForge version.
@@ -187,20 +187,19 @@ let neo = versions.first().cloned().expect("no NeoForge for 1.20.1");
 install("1.20.1".into(), neo.clone(), None, None, None).await?;
 
 // 3. Launch.
-run_client(
-    "1.20.1",
-    None,
-    Some(&neo),
-    "4G",
-    "Player",
-    "00000000-0000-0000-0000-000000000000",
-    "xuid",
-    "token",
-    false, false,
-    "~/rml/versions", "~/rml/assets", "~/rml/libs",
-    "~/rml/libs/natives", "~/.minecraft", "~/.minecraft",
-    &[], &[],
-).await?;
+let opts = LaunchOptions {
+    version_id: "1.20.1".to_string(),
+    neoforge_version: Some(neo),
+    ram_count: "4G".to_string(),
+    username: "Player".to_string(),
+    versions_path: "~/rml/versions".to_string(),
+    assets_path: "~/rml/assets".to_string(),
+    libs_path: "~/rml/libs".to_string(),
+    native_path: "~/rml/libs/natives".to_string(),
+    game_path: "~/.minecraft".to_string(),
+    ..Default::default()
+};
+run_client(&opts).await?;
 ```
 
 ## Differences from Fabric

@@ -41,7 +41,7 @@ The result of a successful Ely.by login. Derives `Debug`, `Serialize` (so it can
 | `profile_id` | The Ely.by profile UUID. |
 | `profile_name` | The profile display name (the Minecraft username). |
 
-The values map directly to the `--uuid` / `--token` / `-u` parameters you would pass to `core::run::run_client`.
+The values map directly to the `uuid` / `token` / `username` fields of `core::run::LaunchOptions`.
 
 ## `login`
 
@@ -86,7 +86,7 @@ println!("logged in as {} ({})", result.profile_name, result.profile_id);
 println!("token = {}", result.access_token);
 ```
 
-Store the token; it is what you later pass to `core::run::run_client` as the `token` parameter (and `profile_id` as `uuid`, `profile_name` as `username`).
+Store the token; it is what you later set as `token` in `core::run::LaunchOptions` (and `profile_id` as `uuid`, `profile_name` as `username`).
 
 ## `install_patch`
 
@@ -132,7 +132,7 @@ The error messages are best-effort and may be wrapped from lower layers (`HttpEr
 use rmlib::extra::ely::install_patch;
 
 install_patch(None, false).await?;
-// now run_client(..., ely = true, ...) will find authlib-injector.jar
+// now run_client with ely = true will find authlib-injector.jar
 ```
 
 ## `start_beta_proxy`
@@ -205,7 +205,7 @@ RAII handle to a running beta proxy.
 ## End-to-end Ely.by flow
 
 ```rust
-use rmlib::core::run::run_client;
+use rmlib::core::run::{LaunchOptions, run_client};
 use rmlib::extra::ely::{login, install_patch, start_beta_proxy};
 
 // 1. Log in to Ely.by.
@@ -215,37 +215,31 @@ let auth = login("PlayerName".into(), "hunter2".into()).await?;
 install_patch(None, false).await?;
 
 // 3a. Modern version: launch with the authlib-injector agent.
-run_client(
-    "1.20.1",
-    None, None,
-    "4G",
-    &auth.profile_name,
-    &auth.profile_id,
-    "noxuid",
-    &auth.access_token,
-    true,   // ely — injects -javaagent:authlib-injector.jar=ely.by
-    false,
-    "~/rml/versions", "~/rml/assets", "~/rml/libs",
-    "~/rml/libs/natives", "~/.minecraft", "~/.minecraft",
-    &[], &[],
-).await?;
+let opts = LaunchOptions {
+    version_id: "1.20.1".to_string(),
+    ram_count: "4G".to_string(),
+    username: auth.profile_name,
+    uuid: auth.profile_id,
+    xuid: "noxuid".to_string(),
+    token: auth.access_token,
+    ely: true,   // injects -javaagent:authlib-injector.jar=ely.by
+    versions_path: "~/rml/versions".to_string(),
+    assets_path: "~/rml/assets".to_string(),
+    libs_path: "~/rml/libs".to_string(),
+    native_path: "~/rml/libs/natives".to_string(),
+    game_path: "~/.minecraft".to_string(),
+    ..Default::default()
+};
+run_client(&opts).await?;
 
 // 3b. Old beta: launch with the skin proxy.
 let _proxy = start_beta_proxy(43523).expect("proxy port busy");
-run_client(
-    "b1.7.3",
-    None, None,
-    "4G",
-    &auth.profile_name,
-    &auth.profile_id,
-    "noxuid",
-    &auth.access_token,
-    true,   // ely — combined with betafix below uses the local proxy
-    true,   // betafix — sets -Dhttp.proxyHost=127.0.0.1 -Dhttp.proxyPort=43523
-    "~/rml/versions", "~/rml/assets", "~/rml/libs",
-    "~/rml/libs/natives", "~/.minecraft", "~/.minecraft",
-    &[], &[],
-).await?;
+let opts = LaunchOptions {
+    version_id: "b1.7.3".to_string(),
+    betafix: true,   // combined with ely, sets -Dhttp.proxyHost=127.0.0.1 -Dhttp.proxyPort=43523
+    ..opts
+};
+run_client(&opts).await?;
 ```
 
 ## Notes
@@ -257,5 +251,5 @@ run_client(
 ## See also
 
 - [Arguments](../core/run/arguments.md) — `ely` / `betafix` flags in `build_arguments`
-- [core::run — Command](../core/run/command.md) — `run_client` parameters
+- [core::run — Command](../core/run/command.md) — `LaunchOptions` and `run_client`
 - [Features](../getting-started/features.md) — `ely` feature

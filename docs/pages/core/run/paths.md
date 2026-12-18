@@ -128,7 +128,7 @@ Reads the version JSON, optionally reads a mod loader profile JSON, and returns 
 | `fabric_version` | If `Some`, read `versions/modloaders/fabric/<version_id>/<fabric_version>.json` as the mod loader profile. |
 | `neoforge_version` | If `Some`, read `versions/modloaders/neoforge/<version_id>/<neoforge_version>/<neoforge_version>.json`. |
 | `paths` | Result of `prepare_paths`. `paths.version_json` is read; `paths.versions` and `paths.libs` are used to build mod loader paths. |
-| `logs` | If `true`, print informational messages about mod loader profile loading. |
+| `logs` | If `true`, suppresses informational messages about mod loader profile loading. |
 
 `fabric_version` and `neoforge_version` are independent — if both are `Some`, only the Fabric profile is loaded (the caller is expected to pass exactly one). The launcher's CLI enforces `conflicts_with` between them.
 

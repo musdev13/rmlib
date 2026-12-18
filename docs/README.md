@@ -65,26 +65,22 @@ Launching the game:
 
 ```rust
 use rmlib::core::config;
-use rmlib::core::run::run_client;
+use rmlib::core::run::{LaunchOptions, run_client};
 
-let versions = config::get_versions_path();
-let assets = config::get_assets_path();
 let libs = config::get_libs_path();
-let natives = format!("{libs}/natives");
-let game = "~/.minecraft";
+let opts = LaunchOptions {
+    version_id: "1.20.1".to_string(),
+    username: "Player".to_string(),
+    ram_count: "4G".to_string(),
+    versions_path: config::get_versions_path(),
+    assets_path: config::get_assets_path(),
+    native_path: format!("{libs}/natives"),
+    libs_path: libs,
+    game_path: "~/.minecraft".to_string(),
+    ..Default::default()
+};
 
-run_client(
-    "1.20.1",
-    None, None,
-    "4G",
-    "Player",
-    "00000000-0000-0000-0000-000000000000",
-    "xuid",
-    "token",
-    false, false,
-    &versions, &assets, &libs, &natives, game, game,
-    &[], &[],
-).await?;
+run_client(&opts).await?;
 ```
 
 ## Building a shared library

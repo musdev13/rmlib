@@ -287,7 +287,7 @@ Assembles the JVM and game argument vectors for a launch.
 | `context` | Used by `parse_argument_list` when evaluating rule-gated entries. |
 | `classpath` | Used when `-cp` needs to be added. |
 | `custom_jvm_args` / `custom_game_args` | Appended at the end of the respective vector, verbatim. |
-| `logs` | If `true`, prints an extra message when `ely` is set but `authlib-injector.jar` is missing. |
+| `logs` | If `true`, suppresses the message printed when `ely` is set but `authlib-injector.jar` is missing. |
 
 ### Example
 

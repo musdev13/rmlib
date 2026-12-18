@@ -39,6 +39,7 @@ Builds the full `java` argument vector for a launch — same as `core::run::buil
   "game_path": "~/.minecraft",
   "custom_jvm_args": [],
   "custom_game_args": [],
+  "java_path": null,
   "logs": false
 }
 ```
@@ -62,7 +63,8 @@ Builds the full `java` argument vector for a launch — same as `core::run::buil
 | `game_path` | string | `""` | Game directory. |
 | `custom_jvm_args` | array of strings | `[]` | Extra JVM args. |
 | `custom_game_args` | array of strings | `[]` | Extra game args. |
-| `logs` | bool | `false` | Enable extra logging during assembly. |
+| `java_path` | string or `null` | `null` | Path to a Java executable (e.g. `/usr/lib/jvm/temurin-21/bin/java`). Becomes `argv[0]`; when absent or empty, `java` from `PATH` is used. |
+| `logs` | bool | `false` | If `true`, suppresses informational messages during assembly. |
 
 ### Returns
 
@@ -183,12 +185,11 @@ Assembles the command (same as `rmlib_build_argv`) and **spawns a Java executabl
 
 ### Options schema
 
-Same as `rmlib_build_argv`, plus:
+Same as `rmlib_build_argv` (`logs` is ignored), plus:
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `spawn_path` | string | `""` | Working directory for the `java` process. `~` / `..` expanded. |
-| `java_path` | string or `null` | `null` | Path to a Java executable (e.g. `/usr/lib/jvm/temurin-21/bin/java`). When absent or empty, `java` from `PATH` is used. |
 
 ### Behaviour
 

@@ -9,8 +9,9 @@ use std::path::PathBuf;
 use common::TempDir;
 use rmlib::core::run::dto::LaunchContext;
 use rmlib::core::run::{
-    LaunchEnvironment, VersionData, build_arguments, build_argv, build_classpath, build_command,
-    build_launch_context, load_version_data, prepare_paths, run_client, verify_libraries,
+    LaunchEnvironment, LaunchOptions, VersionData, build_arguments, build_argv, build_classpath,
+    build_command, build_launch_context, load_version_data, prepare_paths, run_client,
+    verify_libraries,
 };
 use serde_json::{Value, json};
 
@@ -834,32 +835,29 @@ fn build_arguments_betafix_without_ely() {
     );
 }
 
+fn options_for(paths: &rmlib::core::run::LaunchPaths) -> LaunchOptions {
+    LaunchOptions {
+        version_id: "1.20.1".into(),
+        ram_count: "1G".into(),
+        username: "Steve".into(),
+        uuid: "uuid-1".into(),
+        xuid: "xuid-1".into(),
+        token: "token".into(),
+        versions_path: paths.versions.to_str().unwrap().into(),
+        assets_path: paths.assets.to_str().unwrap().into(),
+        libs_path: paths.libs.to_str().unwrap().into(),
+        native_path: paths.native.to_str().unwrap().into(),
+        game_path: paths.game.to_str().unwrap().into(),
+        ..Default::default()
+    }
+}
+
 #[test]
 fn build_argv_end_to_end() {
     let dir = TempDir::new("build_argv");
     let paths = make_paths_with_json(&dir, minimal_version_json());
 
-    let argv = build_argv(
-        "1.20.1",
-        None,
-        None,
-        "1G",
-        "Steve",
-        "uuid-1",
-        "xuid-1",
-        "token",
-        false,
-        false,
-        paths.versions.to_str().unwrap(),
-        paths.assets.to_str().unwrap(),
-        paths.libs.to_str().unwrap(),
-        paths.native.to_str().unwrap(),
-        paths.game.to_str().unwrap(),
-        &[],
-        &[],
-        false,
-    )
-    .unwrap();
+    let argv = build_argv(&options_for(&paths), false).unwrap();
 
     assert_eq!(argv[0], "java");
     assert!(argv.contains(&"net.minecraft.client.main.Main".to_string()));
@@ -873,27 +871,7 @@ fn build_command_returns_string() {
     let dir = TempDir::new("build_command");
     let paths = make_paths_with_json(&dir, minimal_version_json());
 
-    let cmd = build_command(
-        "1.20.1",
-        None,
-        None,
-        "1G",
-        "Steve",
-        "u",
-        "x",
-        "t",
-        false,
-        false,
-        paths.versions.to_str().unwrap(),
-        paths.assets.to_str().unwrap(),
-        paths.libs.to_str().unwrap(),
-        paths.native.to_str().unwrap(),
-        paths.game.to_str().unwrap(),
-        &[],
-        &[],
-        false,
-    )
-    .unwrap();
+    let cmd = build_command(&options_for(&paths), false).unwrap();
 
     assert!(cmd.starts_with("java "));
     assert!(cmd.contains("net.minecraft.client.main.Main"));
@@ -906,27 +884,7 @@ fn build_argv_missing_version_json_err() {
     let paths = make_paths_with_json(&dir, minimal_version_json());
     fs::remove_file(&paths.version_json).unwrap();
 
-    let err = build_argv(
-        "1.20.1",
-        None,
-        None,
-        "1G",
-        "S",
-        "u",
-        "x",
-        "t",
-        false,
-        false,
-        paths.versions.to_str().unwrap(),
-        paths.assets.to_str().unwrap(),
-        paths.libs.to_str().unwrap(),
-        paths.native.to_str().unwrap(),
-        paths.game.to_str().unwrap(),
-        &[],
-        &[],
-        false,
-    )
-    .unwrap_err();
+    let err = build_argv(&options_for(&paths), false).unwrap_err();
     assert!(err.contains("client json not found"));
 }
 
@@ -996,33 +954,96 @@ fn verify_libraries_still_filters_native_by_arch() {
     assert!(out.is_empty(), "arm64 native must be filtered on x86_64");
 }
 
+#[test]
+fn launch_options_default_values() {
+    let opts = LaunchOptions {
+        game_path: "game".into(),
+        ..Default::default()
+    };
+    assert_eq!(opts.ram_count, "2G");
+    assert!(opts.java_path.is_none());
+    assert_eq!(opts.spawn_dir(), "game");
+
+    let opts = LaunchOptions {
+        spawn_path: Some("spawn".into()),
+        ..opts
+    };
+    assert_eq!(opts.spawn_dir(), "spawn");
+}
+
+#[test]
+fn build_argv_puts_account_fields_in_their_arguments() {
+    let dir = TempDir::new("argv_account");
+    let mut version_json = minimal_version_json();
+    version_json["arguments"]["game"] = json!([
+        "--uuid",
+        "${auth_uuid}",
+        "--xuid",
+        "${auth_xuid}",
+        "--accessToken",
+        "${auth_access_token}"
+    ]);
+    let paths = make_paths_with_json(&dir, version_json);
+
+    let argv = build_argv(&options_for(&paths), false).unwrap();
+    let value_of = |flag: &str| {
+        let i = argv.iter().position(|a| a == flag).unwrap();
+        argv[i + 1].as_str()
+    };
+    assert_eq!(value_of("--uuid"), "uuid-1");
+    assert_eq!(value_of("--xuid"), "xuid-1");
+    assert_eq!(value_of("--accessToken"), "token");
+}
+
+#[test]
+fn build_argv_uses_java_path() {
+    let dir = TempDir::new("argv_java");
+    let paths = make_paths_with_json(&dir, minimal_version_json());
+    let opts = LaunchOptions {
+        java_path: Some("/opt/jdk/bin/java".into()),
+        ..options_for(&paths)
+    };
+
+    let argv = build_argv(&opts, false).unwrap();
+    assert_eq!(argv[0], "/opt/jdk/bin/java");
+}
+
+#[test]
+fn build_argv_empty_java_path_uses_path_java() {
+    let dir = TempDir::new("argv_empty_java");
+    let paths = make_paths_with_json(&dir, minimal_version_json());
+    let opts = LaunchOptions {
+        java_path: Some(String::new()),
+        ..options_for(&paths)
+    };
+
+    let argv = build_argv(&opts, false).unwrap();
+    assert_eq!(argv[0], "java");
+}
+
+#[test]
+fn build_command_quotes_java_path_with_spaces() {
+    let dir = TempDir::new("command_java");
+    let paths = make_paths_with_json(&dir, minimal_version_json());
+    let opts = LaunchOptions {
+        java_path: Some("C:/Program Files/jdk/bin/java".into()),
+        ..options_for(&paths)
+    };
+
+    let cmd = build_command(&opts, false).unwrap();
+    assert!(
+        cmd.starts_with("\"C:/Program Files/jdk/bin/java\" "),
+        "got: {cmd}"
+    );
+    assert!(cmd.contains("-Xmx1G"));
+}
+
 #[tokio::test]
 async fn run_client_missing_version_json_errors() {
     let dir = TempDir::new("run_client_missing");
     let paths = make_paths_with_json(&dir, minimal_version_json());
     fs::remove_file(&paths.version_json).unwrap();
 
-    let result = run_client(
-        "1.20.1",
-        None,
-        None,
-        "1G",
-        "S",
-        "u",
-        "x",
-        "t",
-        false,
-        false,
-        paths.versions.to_str().unwrap(),
-        paths.assets.to_str().unwrap(),
-        paths.libs.to_str().unwrap(),
-        paths.native.to_str().unwrap(),
-        paths.game.to_str().unwrap(),
-        paths.game.to_str().unwrap(),
-        None,
-        &[],
-        &[],
-    )
-    .await;
-    assert!(result.is_err(), "expected an error without version json");
+    let err = run_client(&options_for(&paths)).await.unwrap_err();
+    assert!(err.contains("client json not found"), "got: {err}");
 }
