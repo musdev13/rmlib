@@ -193,18 +193,15 @@ Same as `rmlib_build_argv`, plus:
 ### Behaviour
 
 - Prints `preparing launch sequence...`, `spawn dir - …`, `spawning java process...`, `instance started successfully! Press Ctrl+C to exit.`, then waits for the process and prints the exit status.
-- Same panic/reporting semantics as the Rust `run_client`: internal `build_argv` errors are printed and the function returns `0` (the Rust function returns `()` — this wrapper maps that to `0`).
-- If the Java executable (custom or from `PATH`) cannot be spawned, prints an error and returns `0`.
+- If the command cannot be assembled (a `build_argv` error) or the Java executable (custom or from `PATH`) cannot be spawned, returns `-1`. Message via `rmlib_last_error`.
 - **Blocks** until the game process exits. This can be hours. Do not call it on a UI thread.
 
 ### Returns
 
 | Value | Meaning |
 |---|---|
-| `0` | `run_client` completed. This is the **Rust-level** completion — `run_client` itself does not surface subprocess errors through its return value. Errors during assembly, spawn, or wait are printed to stdout / stderr, and the return value is still `0`. |
-| `-1` | The FFI wrapper failed before `run_client` could run: missing required JSON keys, JSON parse error, or a panic. |
-
-Because `rmlib_run_client` returns `()` in Rust (it reports through output, not through `Result`), the FFI `-1` only covers option-decoding and panic paths, **not** "the game failed to start". If you need to know whether the game actually started, use `rmlib_build_argv` and spawn `java` yourself.
+| `0` | The game started and exited. Its own exit status is **not** reported — use `rmlib_build_argv` and spawn `java` yourself if you need it. |
+| `-1` | Missing required JSON keys, JSON parse error, the command could not be assembled, `java` could not be spawned or waited for, or a panic. Message via `rmlib_last_error`. |
 
 ### Example (Python)
 
@@ -232,7 +229,7 @@ opts = {
 
 rc = lib.rmlib_run_client(json.dumps(opts).encode())
 # rc == 0 → run_client returned; the game has exited.
-# rc == -1 → options decoding or a panic failed the call before launch.
+# rc == -1 → the game did not start; see rmlib_last_error.
 ```
 
 **Blocks until the game exits.** If `java_path` is omitted, `java` must be on `PATH`.

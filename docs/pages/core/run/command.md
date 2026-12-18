@@ -190,7 +190,7 @@ pub async fn run_client(
     java_path: Option<&str>,
     custom_jvm_args: &[String],
     custom_game_args: &[String],
-)
+) -> Result<ExitStatus, String>
 ```
 
 Assembles the command (exactly as `build_argv` would), then spawns a Java executable and waits for it to exit.
@@ -209,22 +209,23 @@ Same 18 as `build_argv`, minus `logs`, plus:
 ### Behaviour
 
 1. Prints `Status::Task: preparing launch sequence...`.
-2. Calls `build_argv` internally. On error, prints `Status::Err: <message>` and **returns** (no `Result`, no panic).
-3. If the argv is empty, prints `Status::Err: empty command` and returns.
+2. Calls `build_argv` internally. On error, returns `Err(<message>)`.
+3. If the argv is empty, returns `Err("empty command")`.
 4. Resolves `spawn_path` (tilde-expanded).
 5. Prints `Status::Inf: spawn dir - <path>`.
 6. Resolves the Java executable: `java_path` if it is `Some` and non-empty, otherwise `argv[0]` (`"java"`).
 7. Prints `Status::Task: spawning java process...`.
 8. Spawns `Command::new(java_executable).args(&argv[1..]).current_dir(spawn_path)`.
-   - On spawn failure, prints `Status::Err: failed to execute java process: <e>` and returns.
+   - On spawn failure, returns `Err("failed to execute java process: <e>")`.
 9. Prints `Status::Ok: instance started successfully! Press Ctrl+C to exit.`.
 10. Calls `child.wait()`.
-    - On success, prints `Status::Ok: game exited with status: <status>`.
-    - On error, prints `Status::Err: error waiting for game process: <e>`.
+    - On success, prints `Status::Ok: game exited with status: <status>` and returns `Ok(status)`.
+    - On error, returns `Err("error waiting for game process: <e>")`.
 
 ### Returns
 
-`()` — the function communicates through stdout / stderr only. There is no way to get the game's exit status out of this function; use `build_argv` and spawn `java` yourself if you need that.
+- `Ok(ExitStatus)` — the game ran and exited. A non-zero status means the game itself failed or crashed.
+- `Err(String)` — the command could not be assembled, or `java` could not be spawned or waited for. These errors are **not** printed; the caller is expected to report them.
 
 ### Example
 
@@ -252,7 +253,7 @@ run_client(
     None,
     &[],
     &[],
-).await;
+).await?;
 
 // Or use a specific JDK.
 run_client(
@@ -268,7 +269,7 @@ run_client(
     Some("/usr/lib/jvm/temurin-21/bin/java"),
     &[],
     &[],
-).await;
+).await?;
 ```
 
 ## Dry-run vs real launch
@@ -283,9 +284,9 @@ run_client(
 
 ## Error handling
 
-`build_argv` / `build_command` return `Err(String)` when the version JSON is missing, unreadable or invalid, or when `mainClass` is absent. They never panic on their own — the panics from `resolve_version_data` (which is called by `install`, not by `run`) do not occur here.
+`build_argv` / `build_command` return `Err(String)` when the version JSON is missing, unreadable or invalid, or when `mainClass` is absent. They never panic.
 
-`run_client` does not return errors — it prints them and returns. If you need the error value, call `build_argv` yourself, handle the error, and then spawn `java` however you prefer.
+`run_client` returns the same `Err(String)` from `build_argv`, plus spawn and wait errors, and `Ok(ExitStatus)` once the game exits.
 
 ## See also
 

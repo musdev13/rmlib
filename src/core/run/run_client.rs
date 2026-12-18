@@ -1,4 +1,4 @@
-use std::process::Command;
+use std::process::{Command, ExitStatus};
 
 use crate::core::run::build_command::build_argv;
 
@@ -30,13 +30,13 @@ pub async fn run_client(
     java_path: Option<&str>,
     custom_jvm_args: &[String],
     custom_game_args: &[String],
-) {
+) -> Result<ExitStatus, String> {
     println!(
         "{}: preparing launch sequence...",
         musutils::types::Status::Task.as_colored_str()
     );
 
-    let argv = match build_argv(
+    let argv = build_argv(
         version_id,
         fabric_version,
         neoforge_version,
@@ -55,20 +55,10 @@ pub async fn run_client(
         custom_jvm_args,
         custom_game_args,
         false,
-    ) {
-        Ok(argv) => argv,
-        Err(e) => {
-            println!("{}: {}", musutils::types::Status::Err.as_colored_str(), e);
-            return;
-        }
-    };
+    )?;
 
     if argv.is_empty() {
-        println!(
-            "{}: empty command",
-            musutils::types::Status::Err.as_colored_str()
-        );
-        return;
+        return Err("empty command".to_string());
     }
 
     let norm_spawn_path = musutils::fs::expand(spawn_path);
@@ -86,43 +76,26 @@ pub async fn run_client(
         musutils::types::Status::Task.as_colored_str()
     );
 
-    let mut child = match Command::new(java_executable)
+    let mut child = Command::new(java_executable)
         .args(&argv[1..])
         .current_dir(&norm_spawn_path)
         .spawn()
-    {
-        Ok(child) => child,
-        Err(e) => {
-            println!(
-                "{}: failed to execute java process: {}",
-                musutils::types::Status::Err.as_colored_str(),
-                e
-            );
-            return;
-        }
-    };
+        .map_err(|e| format!("failed to execute java process: {e}"))?;
 
     println!(
         "{}: instance started successfully! Press Ctrl+C to exit.",
         musutils::types::Status::Ok.as_colored_str()
     );
 
-    match child.wait() {
-        Ok(status) => {
-            println!(
-                "{}: game exited with status: {}",
-                musutils::types::Status::Ok.as_colored_str(),
-                status
-            );
-        }
-        Err(e) => {
-            println!(
-                "{}: error waiting for game process: {}",
-                musutils::types::Status::Err.as_colored_str(),
-                e
-            );
-        }
-    }
+    let status = child
+        .wait()
+        .map_err(|e| format!("error waiting for game process: {e}"))?;
+    println!(
+        "{}: game exited with status: {}",
+        musutils::types::Status::Ok.as_colored_str(),
+        status
+    );
+    Ok(status)
 }
 
 #[cfg(test)]

@@ -2,12 +2,10 @@
 
 mod common;
 
-use std::panic::{AssertUnwindSafe, catch_unwind};
-
 use common::TempDir;
 use rmlib::core::types::VersionType;
 use rmlib::core::version::install::resolve_version_data;
-use rmlib::core::version::{sort_by_type, strip_version};
+use rmlib::core::version::{ErrorType, sort_by_type, strip_version};
 use serde_json::{Value, json};
 
 fn sample_versions() -> Vec<Value> {
@@ -168,52 +166,69 @@ async fn resolve_version_data_from_json_path() {
         br#"{"id":"1.20.1","mainClass":"net.minecraft.client.main.Main"}"#,
     );
 
-    let (id, json_str) = resolve_version_data(None, Some(path)).await;
+    let (id, json_str) = resolve_version_data(None, Some(path)).await.unwrap();
     assert_eq!(id, "1.20.1");
     assert!(json_str.contains("\"mainClass\""));
 }
 
-#[test]
-fn resolve_version_data_from_json_path_invalid_json_panics() {
+#[tokio::test]
+async fn resolve_version_data_from_json_path_invalid_json_errors() {
     let dir = TempDir::new("resolve_bad");
     let path = dir.write("bad.json", b"not json");
 
-    let result = catch_unwind(AssertUnwindSafe(|| {
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap();
-        rt.block_on(resolve_version_data(None, Some(path)))
-    }));
-    assert!(result.is_err());
+    let err = resolve_version_data(None, Some(path)).await.unwrap_err();
+    assert!(matches!(err, ErrorType::Json(_)), "got: {err}");
 }
 
-#[test]
-fn resolve_version_data_from_json_path_missing_id_panics() {
+#[tokio::test]
+async fn resolve_version_data_from_json_path_missing_id_errors() {
     let dir = TempDir::new("resolve_noid");
     let path = dir.write("x.json", br#"{"mainClass":"Main"}"#);
 
-    let result = catch_unwind(AssertUnwindSafe(|| {
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap();
-        rt.block_on(resolve_version_data(None, Some(path)))
-    }));
-    assert!(result.is_err());
+    let err = resolve_version_data(None, Some(path)).await.unwrap_err();
+    assert!(matches!(err, ErrorType::InvalidData(_)), "got: {err}");
 }
 
-#[test]
-fn resolve_version_data_from_json_path_missing_file_panics() {
+#[tokio::test]
+async fn resolve_version_data_from_json_path_missing_file_errors() {
     let dir = TempDir::new("resolve_missing");
     let path = dir.join("does_not_exist.json");
 
-    let result = catch_unwind(AssertUnwindSafe(|| {
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap();
-        rt.block_on(resolve_version_data(None, Some(path)))
-    }));
-    assert!(result.is_err());
+    let err = resolve_version_data(None, Some(path)).await.unwrap_err();
+    assert!(matches!(err, ErrorType::Io(_)), "got: {err}");
+    assert!(
+        err.to_string().contains("does_not_exist.json"),
+        "got: {err}"
+    );
+}
+
+#[tokio::test]
+async fn resolve_version_data_without_source_errors() {
+    let err = resolve_version_data(None, None).await.unwrap_err();
+    assert!(matches!(err, ErrorType::NoSource), "got: {err}");
+}
+
+#[test]
+fn error_type_display() {
+    assert_eq!(
+        ErrorType::NotFound("9.9".into()).to_string(),
+        "version with id '9.9' not found"
+    );
+    assert_eq!(
+        ErrorType::NoSource.to_string(),
+        "neither version_id nor json_path was provided"
+    );
+    let incomplete = ErrorType::Incomplete {
+        libraries: 2,
+        assets: 0,
+    }
+    .to_string();
+    assert!(
+        incomplete.contains("2 library and 0 asset"),
+        "got: {incomplete}"
+    );
+    assert_eq!(
+        ErrorType::Installer("exit code: 1".into()).to_string(),
+        "mod loader installer failed: exit code: 1"
+    );
 }

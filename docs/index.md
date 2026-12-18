@@ -36,7 +36,7 @@ use rmlib::core::version;
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     rmlib::core::config::init(false);
 
-    let versions = version::fetch_list().await;
+    let versions = version::fetch_list().await?;
     println!("{} versions available", versions.len());
 
     version::install::install(
@@ -45,7 +45,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         None, None, None,
         true, true, true, true,
         150, 350,
-    ).await;
+    ).await?;
 
     Ok(())
 }

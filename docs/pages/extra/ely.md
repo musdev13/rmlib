@@ -228,7 +228,7 @@ run_client(
     "~/rml/versions", "~/rml/assets", "~/rml/libs",
     "~/rml/libs/natives", "~/.minecraft", "~/.minecraft",
     &[], &[],
-).await;
+).await?;
 
 // 3b. Old beta: launch with the skin proxy.
 let _proxy = start_beta_proxy(43523).expect("proxy port busy");
@@ -245,7 +245,7 @@ run_client(
     "~/rml/versions", "~/rml/assets", "~/rml/libs",
     "~/rml/libs/natives", "~/.minecraft", "~/.minecraft",
     &[], &[],
-).await;
+).await?;
 ```
 
 ## Notes

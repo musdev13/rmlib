@@ -32,27 +32,26 @@ rmlib = { git = "https://github.com/musdev13/rmlib", default-features = false, f
 ```
 
 ```rust
-use rmlib::core::version::{fetch_list, get_version_json, get_version_json_url, sort_by_type, strip_version};
+use rmlib::core::version::{fetch_list, get_version_json, get_version_json_url, sort_by_type, strip_version, ErrorType};
 ```
 
 ## `fetch_list`
 
 ```rust
-pub async fn fetch_list() -> Vec<Value>
+pub async fn fetch_list() -> Result<Vec<Value>, ErrorType>
 ```
 
 Fetches the Mojang version manifest and returns the `versions` array.
 
-- Network error → **panics** with `Status::Err: Failed to fetch manifest string`.
-- Invalid JSON from Mojang → **panics** with `Status::Err: Failed to parse manifest XML/JSON`.
-- Manifest without a `versions` array → **panics** with `Status::Err: Failed to find 'versions' array in manifest`.
+- Network error or invalid JSON from Mojang → `Err(ErrorType::Http)`.
+- Manifest without a `versions` array → `Err(ErrorType::InvalidData)`.
 
 Returns a `Vec<serde_json::Value>` where each entry is one version object. Order is Mojang's order (newest first). Do not rely on the exact order — sort with `sort_by_type` or a custom comparator.
 
 ```rust
 use rmlib::core::version::fetch_list;
 
-let versions = fetch_list().await;
+let versions = fetch_list().await?;
 println!("{} versions", versions.len());
 ```
 
@@ -61,7 +60,7 @@ This is an `async fn`. Call it from a `tokio` runtime.
 ## `get_version_json_url`
 
 ```rust
-pub async fn get_version_json_url(version_id: String) -> String
+pub async fn get_version_json_url(version_id: String) -> Result<String, ErrorType>
 ```
 
 Looks up the URL of a specific version's JSON document by its `id`.
@@ -70,31 +69,31 @@ Looks up the URL of a specific version's JSON document by its `id`.
 - Finds the entry whose `id` equals `version_id`.
 - Returns that entry's `url` field.
 
-Panics if:
+Returns `Err` if:
 
 - the manifest cannot be fetched (as `fetch_list`);
-- no entry has the requested `id` — `Status::Err: version with id '<id>' not found`;
-- the entry has no `url` — `Status::Err: url field is missing in the version element`;
-- `url` is not a string — `Status::Err: url is not a valid string`.
+- no entry has the requested `id` — `ErrorType::NotFound`;
+- the entry has no `url` — `ErrorType::InvalidData`;
+- `url` is not a string — `ErrorType::InvalidData`.
 
 ```rust
-let url = rmlib::core::version::get_version_json_url("1.20.1".into()).await;
+let url = rmlib::core::version::get_version_json_url("1.20.1".into()).await?;
 println!("{url}");
 ```
 
 ## `get_version_json`
 
 ```rust
-pub async fn get_version_json(version_id: String) -> String
+pub async fn get_version_json(version_id: String) -> Result<String, ErrorType>
 ```
 
 Combines `get_version_json_url` and `get_json_str`: looks up the URL and fetches the JSON, returning it as a pretty-printed string.
 
-Panics on any error (see `get_version_json_url`, plus `Status::Err: failed to get version json string` if the HTTP fetch fails).
+Returns `Err` in the same cases as `get_version_json_url`, plus `ErrorType::Http` if the HTTP fetch fails.
 
 ```rust
-let json = rmlib::core::version::get_version_json("1.20.1".into()).await;
-let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
+let json = rmlib::core::version::get_version_json("1.20.1".into()).await?;
+let parsed: serde_json::Value = serde_json::from_str(&json)?;
 ```
 
 The result is the JSON document that `version::install::install` writes to `versions/<id>/<id>.json`.
@@ -191,6 +190,38 @@ The functions in this module assume the standard Mojang manifest shape. A minima
 ```
 
 If Mojang ever adds fields, `strip_version` will still produce a stable shape (it only ever keeps the five listed fields). If Mojang removes a field, `strip_version` simply won't include it in the output.
+
+## Error type
+
+```rust
+pub enum ErrorType {
+    Http(musutils::http::HttpError),
+    Io(std::io::Error),
+    Json(serde_json::Error),
+    Config(musutils::fs::config::ConfigError),
+    NotFound(String),
+    InvalidData(String),
+    NoSource,
+    Incomplete { libraries: usize, assets: usize },
+    Installer(String),
+}
+```
+
+Functions that can fail return `ErrorType`. It is also the error type of [`core::version::install`](version-install.md), [`extra::fabric`](../extra/fabric.md) and [`extra::neoforge`](../extra/neoforge.md).
+
+| Variant | Cause |
+|---|---|
+| `Http(_)` | A request or a file download failed, or the server returned invalid JSON. |
+| `Io(_)` | A file or directory cannot be created, read or written. The message includes its path. |
+| `Json(_)` | The local version JSON (`json_path`) is not valid JSON. |
+| `Config(_)` | `paths.json` could not be loaded (so the install paths are unknown). |
+| `NotFound(id)` | The manifest has no version with this `id`. |
+| `InvalidData(_)` | A required field is missing or has the wrong type. |
+| `NoSource` | `install` was called without `version_id` and `json_path`. |
+| `Incomplete { .. }` | `install` finished, but some library or asset downloads failed. The fields hold the number of failed downloads. |
+| `Installer(_)` | The NeoForge installer could not be started or exited with an error. |
+
+Implements `Display`, `Error` (with `source()` returning the inner error for `Http`, `Io`, `Json` and `Config`), `From<HttpError>`, `From<std::io::Error>`, `From<serde_json::Error>` and `From<ConfigError>`.
 
 ## See also
 

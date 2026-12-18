@@ -10,7 +10,7 @@ use common::TempDir;
 use rmlib::core::run::dto::LaunchContext;
 use rmlib::core::run::{
     LaunchEnvironment, VersionData, build_arguments, build_argv, build_classpath, build_command,
-    build_launch_context, load_version_data, prepare_paths, verify_libraries,
+    build_launch_context, load_version_data, prepare_paths, run_client, verify_libraries,
 };
 use serde_json::{Value, json};
 
@@ -994,4 +994,35 @@ fn verify_libraries_still_filters_native_by_arch() {
     // context() is x86_64 ("64"), so arm64 native must be dropped.
     let out = verify_libraries(&version_json, &libs, &context());
     assert!(out.is_empty(), "arm64 native must be filtered on x86_64");
+}
+
+#[tokio::test]
+async fn run_client_missing_version_json_errors() {
+    let dir = TempDir::new("run_client_missing");
+    let paths = make_paths_with_json(&dir, minimal_version_json());
+    fs::remove_file(&paths.version_json).unwrap();
+
+    let result = run_client(
+        "1.20.1",
+        None,
+        None,
+        "1G",
+        "S",
+        "u",
+        "x",
+        "t",
+        false,
+        false,
+        paths.versions.to_str().unwrap(),
+        paths.assets.to_str().unwrap(),
+        paths.libs.to_str().unwrap(),
+        paths.native.to_str().unwrap(),
+        paths.game.to_str().unwrap(),
+        paths.game.to_str().unwrap(),
+        None,
+        &[],
+        &[],
+    )
+    .await;
+    assert!(result.is_err(), "expected an error without version json");
 }

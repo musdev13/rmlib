@@ -5,7 +5,7 @@ use super::helpers::*;
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rmlib_version_fetch_list() -> *mut c_char {
     catch_cstr(|| {
-        let v = block_on(crate::core::version::fetch_list());
+        let v = block_on(crate::core::version::fetch_list()).map_err(|e| e.to_string())?;
         json_out(&v)
     })
 }
@@ -15,7 +15,7 @@ pub unsafe extern "C" fn rmlib_version_fetch_list() -> *mut c_char {
 pub unsafe extern "C" fn rmlib_version_get_json(version_id: *const c_char) -> *mut c_char {
     catch_cstr(|| {
         let id = unsafe { cstr_to_string(version_id) }?;
-        let s = block_on(crate::core::version::get_version_json(id));
+        let s = block_on(crate::core::version::get_version_json(id)).map_err(|e| e.to_string())?;
         Ok(string_to_c(s))
     })
 }
@@ -25,7 +25,8 @@ pub unsafe extern "C" fn rmlib_version_get_json(version_id: *const c_char) -> *m
 pub unsafe extern "C" fn rmlib_version_get_json_url(version_id: *const c_char) -> *mut c_char {
     catch_cstr(|| {
         let id = unsafe { cstr_to_string(version_id) }?;
-        let s = block_on(crate::core::version::get_version_json_url(id));
+        let s =
+            block_on(crate::core::version::get_version_json_url(id)).map_err(|e| e.to_string())?;
         Ok(string_to_c(s))
     })
 }

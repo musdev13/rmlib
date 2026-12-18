@@ -4,51 +4,36 @@ use std::fs;
 use std::io::Read;
 use std::path::Path;
 
+use crate::core::version::ErrorType;
+
 pub async fn download_client_jar(
     version_json: &serde_json::Value,
     version_path: &Path,
     version_id: &str,
     soft: bool,
-) {
+) -> Result<(), ErrorType> {
     println!(
         "{}: parsing and downloading client jar...",
         musutils::types::Status::Task.as_colored_str()
     );
 
-    let downloads = version_json.get("downloads").unwrap_or_else(|| {
-        panic!(
-            "{}: 'downloads' field is missing",
-            musutils::types::Status::Err.as_colored_str()
-        )
-    });
+    let missing = |field: &str| ErrorType::InvalidData(format!("missing or invalid '{field}'"));
 
-    let client = downloads.get("client").unwrap_or_else(|| {
-        panic!(
-            "{}: 'client' field is missing in downloads",
-            musutils::types::Status::Err.as_colored_str()
-        )
-    });
+    let client = version_json
+        .get("downloads")
+        .and_then(|d| d.get("client"))
+        .ok_or_else(|| missing("downloads.client"))?;
 
     let client_sha1 = client
         .get("sha1")
         .and_then(|v| v.as_str())
-        .unwrap_or_else(|| {
-            panic!(
-                "{}: 'sha1' field is missing or not a string",
-                musutils::types::Status::Err.as_colored_str()
-            )
-        })
+        .ok_or_else(|| missing("downloads.client.sha1"))?
         .to_string();
 
     let client_url = client
         .get("url")
         .and_then(|v| v.as_str())
-        .unwrap_or_else(|| {
-            panic!(
-                "{}: 'url' field is missing or not a string",
-                musutils::types::Status::Err.as_colored_str()
-            )
-        })
+        .ok_or_else(|| missing("downloads.client.url"))?
         .to_string();
 
     let jar_path = version_path.join(format!("{}.jar", version_id));
@@ -78,16 +63,10 @@ pub async fn download_client_jar(
                 "{}: client jar already exists and verified via sha1",
                 musutils::types::Status::Ok.as_colored_str()
             );
-            return;
+            return Ok(());
         }
     }
 
-    musutils::http::download_to_sha1(client_url, jar_path, client_sha1, 3)
-        .await
-        .unwrap_or_else(|_| {
-            panic!(
-                "{}: failed to download client jar",
-                musutils::types::Status::Err.as_colored_str()
-            )
-        });
+    musutils::http::download_to_sha1(client_url, jar_path, client_sha1, 3).await?;
+    Ok(())
 }

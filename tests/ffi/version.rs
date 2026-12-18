@@ -72,3 +72,26 @@ fn ffi_strip_version_keeps_all() {
     assert_eq!(v[0]["type"], "release");
     assert_eq!(v[0]["url"], "u");
 }
+
+#[test]
+fn ffi_version_install_without_source_errors() {
+    let dir = crate::common::TempDir::new("ffi_install_no_source");
+    let opts = serde_json::json!({
+        "versions_path": dir.join("versions"),
+        "libs_path": dir.join("libs"),
+        "assets_path": dir.join("assets"),
+        "iclient": false,
+        "ilibs": false,
+        "iassets": false,
+    })
+    .to_string();
+    let opts = CString::new(opts).unwrap();
+
+    unsafe { clear_error() };
+    assert_eq!(unsafe { rmlib_version_install(opts.as_ptr()) }, -1);
+    let err = unsafe { take_error() }.expect("expected error");
+    assert!(
+        err.contains("neither version_id nor json_path"),
+        "got: {err}"
+    );
+}

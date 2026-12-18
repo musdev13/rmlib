@@ -9,6 +9,8 @@ mod config;
 mod lib_info;
 #[cfg(feature = "modrinth")]
 mod modrinth;
+#[cfg(feature = "neoforge")]
+mod neoforge;
 #[cfg(feature = "profiles")]
 mod profiles;
 #[cfg(feature = "resman-mods")]

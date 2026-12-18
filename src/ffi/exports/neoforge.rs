@@ -18,8 +18,8 @@ pub unsafe extern "C" fn rmlib_neoforge_install(opts_json: *const c_char) -> i32
             versions_path_option,
             libs_path_option,
             assets_path_option,
-        ));
-        Ok(())
+        ))
+        .map_err(|e| e.to_string())
     })
 }
 
@@ -28,7 +28,7 @@ pub unsafe extern "C" fn rmlib_neoforge_install(opts_json: *const c_char) -> i32
 pub unsafe extern "C" fn rmlib_neoforge_fetch_list(version_id: *const c_char) -> *mut c_char {
     catch_cstr(|| {
         let id = unsafe { cstr_to_string(version_id) }?;
-        let list = block_on(crate::extra::neoforge::fetch_list(&id));
+        let list = block_on(crate::extra::neoforge::fetch_list(&id)).map_err(|e| e.to_string())?;
         json_out(&list)
     })
 }

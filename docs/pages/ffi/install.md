@@ -49,7 +49,7 @@ Installs a vanilla Minecraft version — same as `core::version::install::instal
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `version_id` | string or `null` | `null` | Install this version by ID. Conflicts with `json_path`. If both are `null`, the Rust code calls `process::exit(1)`. |
+| `version_id` | string or `null` | `null` | Install this version by ID. Conflicts with `json_path`. If both are `null`, the call fails with `-1`. |
 | `json_path` | string or `null` | `null` | Install from a local JSON. Used only if `version_id` is `null`. |
 | `versions_path` | string or `null` | config default | Override the versions directory. |
 | `libs_path` | string or `null` | config default | Override the libraries directory. |
@@ -65,8 +65,8 @@ Installs a vanilla Minecraft version — same as `core::version::install::instal
 
 | Value | Meaning |
 |---|---|
-| `0` | The Rust `install` completed. (Library / asset download errors are printed but do not turn this into `-1` — see the Rust docs.) |
-| `-1` | JSON parse error, invalid options, or a panic. Message via `rmlib_last_error`. |
+| `0` | Every requested component was installed. |
+| `-1` | JSON parse error, invalid options, an install error, or a panic. Also returned when some library / asset downloads failed (`installation incomplete: …`) — rerun to retry them. Message via `rmlib_last_error`. |
 
 ### Example (Python)
 
@@ -132,8 +132,8 @@ Installs a Fabric-enabled version — same as `extra::fabric::install`.
 
 | Value | Meaning |
 |---|---|
-| `0` | The Fabric install completed. Fabric library download errors are printed but do not turn this into `-1`. |
-| `-1` | Missing required keys, JSON parse error, invalid options, or a panic. |
+| `0` | The vanilla base, the Fabric profile and all libraries were installed. |
+| `-1` | Missing required keys, JSON parse error, invalid options, an install error, or a panic. Also returned when some library / asset downloads failed (`installation incomplete: …`) — rerun to retry them. Message via `rmlib_last_error`. |
 
 ### Example (C)
 
@@ -170,7 +170,7 @@ NUL-terminated UTF-8 JSON array of strings (e.g. `["0.15.4","0.15.3",…]`). Fre
 
 ### Errors
 
-`NULL` on `NULL` / non-UTF-8 input, on fetch failure, invalid JSON, or a response that is not a JSON array. Panics are reported via `rmlib_last_error`.
+`NULL` on `NULL` / non-UTF-8 input, on fetch failure, invalid JSON, or a response that is not a JSON array. Message via `rmlib_last_error`.
 
 ### Example (Python)
 
@@ -223,10 +223,10 @@ Installs a NeoForge-enabled version — same as `extra::neoforge::install`.
 
 | Value | Meaning |
 |---|---|
-| `0` | The NeoForge install completed. |
-| `-1` | Missing required keys, JSON parse error, invalid options, or a panic. |
+| `0` | The vanilla base and NeoForge were installed. |
+| `-1` | Missing required keys, JSON parse error, invalid options, an install error, or a panic. Also returned when some library / asset downloads of the vanilla base failed (`installation incomplete: …`) — rerun to retry them. Message via `rmlib_last_error`. |
 
-The NeoForge installer runs `java` as a subprocess — `java` must be on `PATH`. Failures of the subprocess are printed by the Rust code and do **not** turn the return value into `-1` (the Rust function returns `()` regardless). Check the filesystem afterwards.
+The NeoForge installer runs `java` as a subprocess — `java` must be on `PATH`. If it cannot be started or exits with an error, the call returns `-1` (`mod loader installer failed: …`).
 
 ### Example (C)
 
@@ -263,7 +263,7 @@ NUL-terminated UTF-8 JSON array of strings, newest first. Free with `rmlib_strin
 
 ### Errors
 
-`NULL` on `NULL` / non-UTF-8 input, fetch failure, invalid UTF-8 in the response, or an XML parse error. Panics reported via `rmlib_last_error`.
+`NULL` on `NULL` / non-UTF-8 input, fetch failure, invalid UTF-8 in the response, or an XML parse error. Message via `rmlib_last_error`.
 
 Note: an unknown-format `version_id` returns `[]` **without** a network request — the Rust function returns an empty vector without contacting the server.
 

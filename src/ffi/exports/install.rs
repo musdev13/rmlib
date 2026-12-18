@@ -30,7 +30,7 @@ pub unsafe extern "C" fn rmlib_version_install(opts_json: *const c_char) -> i32 
             iassets,
             alibs,
             aassets,
-        ));
-        Ok(())
+        ))
+        .map_err(|e| e.to_string())
     })
 }

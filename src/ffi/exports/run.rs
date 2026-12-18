@@ -76,7 +76,7 @@ pub unsafe extern "C" fn rmlib_run_client(opts_json: *const c_char) -> i32 {
             java_path.as_deref(),
             &o.custom_jvm_args,
             &o.custom_game_args,
-        ));
+        ))?;
         Ok(())
     })
 }

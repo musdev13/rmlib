@@ -18,7 +18,7 @@ use rmlib::extra::neoforge::{fetch_list, install};
 ## `fetch_list`
 
 ```rust
-pub async fn fetch_list(version_id: &str) -> Vec<String>
+pub async fn fetch_list(version_id: &str) -> Result<Vec<String>, ErrorType>
 ```
 
 Lists available NeoForge versions for a given Minecraft version.
@@ -42,23 +42,18 @@ Lists available NeoForge versions for a given Minecraft version.
 
 ### Returns
 
-A `Vec<String>` of NeoForge versions matching the Minecraft version, newest first. An empty vector means:
+- `Ok(Vec<String>)` — NeoForge versions matching the Minecraft version, newest first. An empty vector means that `version_id` does not match the expected NeoForge pattern, **or** that NeoForge has no releases for that Minecraft version.
+- `Err(ErrorType::Http)` — the version list cannot be fetched.
+- `Err(ErrorType::InvalidData)` — the response is not UTF-8 or not valid XML.
 
-- `version_id` does not match the expected NeoForge pattern, **or**
-- NeoForge has no releases for that Minecraft version.
-
-### Panics
-
-- Fetch fails → `Status::Err: Failed to fetch NeoForge maven-metadata string`.
-- Response is not UTF-8 → `Status::Err: Failed to parse NeoForge response as UTF-8`.
-- XML parse error → `Status::Err: Failed to parse NeoForge XML`.
+See [Error type](../core/version.md#error-type).
 
 ### Example
 
 ```rust
 use rmlib::extra::neoforge::fetch_list;
 
-let versions = fetch_list("1.20.1").await;
+let versions = fetch_list("1.20.1").await?;
 if let Some(latest) = versions.first() {
     println!("latest NeoForge for 1.20.1: {latest}");
 }
@@ -88,7 +83,7 @@ pub async fn install(
     versions_path_option: Option<PathBuf>,
     libs_path_option: Option<PathBuf>,
     assets_path_option: Option<PathBuf>,
-)
+) -> Result<(), ErrorType>
 ```
 
 Installs a NeoForge-enabled version.
@@ -99,9 +94,9 @@ Installs a NeoForge-enabled version.
 |---|---|
 | `version_id` | The vanilla Minecraft version to base on (e.g. `"1.20.1"`). |
 | `neoforge_version` | The NeoForge version (e.g. `"20.4.100"`). |
-| `versions_path_option` | Override the versions directory. `None` uses `core::config::get_versions_path()`. |
-| `libs_path_option` | Override the libraries directory. `None` uses `core::config::get_libs_path()`. |
-| `assets_path_option` | Override the assets directory. `None` uses `core::config::get_assets_path()`. |
+| `versions_path_option` | Override the versions directory. `None` uses `versions_path` from `paths.json`. |
+| `libs_path_option` | Override the libraries directory. `None` uses `libs_path` from `paths.json`. |
+| `assets_path_option` | Override the assets directory. `None` uses `assets_path` from `paths.json`. |
 
 ### Behaviour
 
@@ -115,13 +110,16 @@ Installs a NeoForge-enabled version.
 8. Moves `temp/fakemc/versions/neoforge-<version>/neoforge-<version>.json` into `versions/modloaders/neoforge/<version_id>/<neoforge_version>/<neoforge_version>.json`.
 9. Removes `temp/`.
 
-On failure at steps 4–8, `install` cleans up `temp/` and returns early (no `Result` — failures are printed to stdout).
+On failure at steps 4–8, `install` cleans up `temp/` and returns the error.
 
-### Panics
+### Returns
 
-The vanilla base install (step 1) has the same panics as `core::version::install::install` — see [Version installation](../core/version-install.md#install).
+- `Ok(())` — the vanilla base and NeoForge are installed.
+- `Err(ErrorType::Incomplete { libraries, assets })` — NeoForge is installed, but some library or asset downloads failed for the vanilla base. The fields hold the number of failed libraries and assets.
+- `Err(ErrorType::Installer)` — `java` could not be started, or the NeoForge installer exited with an error.
+- `Err(ErrorType)` — another fatal error: the vanilla base (see [Version installation](../core/version-install.md#install)), the installer download → `Http`, or a directory or file that cannot be written, copied or found in the installer output → `Io`.
 
-Steps 4–8 do not panic on network or I/O failure — they print `Status::Err` messages and clean up.
+See [Error type](../core/version.md#error-type).
 
 ### Requirements
 
@@ -134,7 +132,7 @@ Steps 4–8 do not panic on network or I/O failure — they print `Status::Err` 
 ```rust
 use rmlib::extra::neoforge::install;
 
-install("1.20.1".into(), "20.4.100".into(), None, None, None).await;
+install("1.20.1".into(), "20.4.100".into(), None, None, None).await?;
 ```
 
 With explicit paths:
@@ -149,7 +147,7 @@ install(
     Some(PathBuf::from("/tmp/versions")),
     Some(PathBuf::from("/tmp/libs")),
     Some(PathBuf::from("/tmp/assets")),
-).await;
+).await?;
 ```
 
 ## What ends up on disk
@@ -182,11 +180,11 @@ use rmlib::core::run::run_client;
 use rmlib::extra::neoforge::{fetch_list, install};
 
 // 1. Pick a NeoForge version.
-let versions = fetch_list("1.20.1").await;
+let versions = fetch_list("1.20.1").await?;
 let neo = versions.first().cloned().expect("no NeoForge for 1.20.1");
 
 // 2. Install.
-install("1.20.1".into(), neo.clone(), None, None, None).await;
+install("1.20.1".into(), neo.clone(), None, None, None).await?;
 
 // 3. Launch.
 run_client(
@@ -202,7 +200,7 @@ run_client(
     "~/rml/versions", "~/rml/assets", "~/rml/libs",
     "~/rml/libs/natives", "~/.minecraft", "~/.minecraft",
     &[], &[],
-).await;
+).await?;
 ```
 
 ## Differences from Fabric
