@@ -2,7 +2,7 @@
 
 End-to-end command assembly and game launch.
 
-Two building blocks (`build_argv` / `build_command`) produce the final `java` command from the same parameters the CLI passes in; `run_client` actually spawns the process.
+Two building blocks (`build_argv` / `build_command`) produce the final `java` command from a `LaunchOptions` value; `run_client` actually spawns the process.
 
 ## Enable
 
@@ -12,63 +12,103 @@ rmlib = { git = "https://github.com/musdev13/rmlib", default-features = false, f
 ```
 
 ```rust
-use rmlib::core::run::{build_argv, build_command, run_client};
+use rmlib::core::run::{build_argv, build_command, run_client, LaunchOptions};
 ```
 
-## Parameter list
+## `LaunchOptions`
 
-`build_argv`, `build_command` and `run_client` share the same first 18 parameters. They are the flattened form of everything `core::config` + `core::run` need to assemble a launch:
+```rust
+pub struct LaunchOptions {
+    pub version_id: String,
+    pub fabric_version: Option<String>,
+    pub neoforge_version: Option<String>,
+    pub ram_count: String,
+    pub username: String,
+    pub uuid: String,
+    pub xuid: String,
+    pub token: String,
+    pub ely: bool,
+    pub betafix: bool,
+    pub versions_path: String,
+    pub assets_path: String,
+    pub libs_path: String,
+    pub native_path: String,
+    pub game_path: String,
+    pub spawn_path: Option<String>,
+    pub java_path: Option<String>,
+    pub custom_jvm_args: Vec<String>,
+    pub custom_game_args: Vec<String>,
+}
+```
 
-| # | Parameter | Type | Meaning |
-|---|---|---|---|
-| 1 | `version_id` | `&str` | Version to launch (e.g. `"1.20.1"`). |
-| 2 | `fabric_version` | `Option<&str>` | Fabric Loader version, if any. |
-| 3 | `neoforge_version` | `Option<&str>` | NeoForge version, if any. |
-| 4 | `ram_count` | `&str` | Heap size (e.g. `"4G"`). |
-| 5 | `username` | `&str` | Player name. |
-| 6 | `uuid` | `&str` | Player UUID. |
-| 7 | `xuid` | `&str` | Xbox user ID. |
-| 8 | `token` | `&str` | Access token. |
-| 9 | `ely` | `bool` | Enable Ely.by `authlib-injector` path. |
-| 10 | `betafix` | `bool` | Enable the beta-fix proxy. |
-| 11 | `versions_path` | `&str` | Versions directory (raw string, `~` allowed). |
-| 12 | `assets_path` | `&str` | Assets directory. |
-| 13 | `libs_path` | `&str` | Libraries directory. |
-| 14 | `native_path` | `&str` | Natives directory. |
-| 15 | `game_path` | `&str` | Game directory (working directory for the game). |
-| 16 | `custom_jvm_args` | `&[String]` | Extra JVM args appended at the end. |
-| 17 | `custom_game_args` | `&[String]` | Extra game args appended at the end. |
-| 18 | `logs` | `bool` | Only used by `build_argv` / `build_command`: enable extra logging during assembly. |
+Everything `core::config` + `core::run` need to assemble a launch. Taken by [`build_argv`](#build_argv), [`build_command`](#build_command) and [`run_client`](#run_client). Derives `Debug`, `Clone`, `PartialEq`.
 
-`run_client` takes the same 18 parameters **minus** `logs`, and adds `spawn_path` and `java_path` (see below).
+| Field | Meaning |
+|---|---|
+| `version_id` | Version to launch (e.g. `"1.20.1"`). |
+| `fabric_version` | Fabric Loader version, if any. |
+| `neoforge_version` | NeoForge version, if any. |
+| `ram_count` | Heap size (e.g. `"4G"`). |
+| `username` | Player name. |
+| `uuid` | Player UUID. |
+| `xuid` | Xbox user ID. |
+| `token` | Access token. |
+| `ely` | Enable Ely.by `authlib-injector` path. |
+| `betafix` | Enable the beta-fix proxy. |
+| `versions_path` | Versions directory (raw string, `~` allowed). |
+| `assets_path` | Assets directory. |
+| `libs_path` | Libraries directory. |
+| `native_path` | Natives directory. |
+| `game_path` | Game directory. |
+| `spawn_path` | The working directory for the spawned `java` process. `None` uses `game_path`. `~` and `..` are handled by `musutils::fs::expand`. |
+| `java_path` | Path to a Java executable (e.g. `/usr/lib/jvm/temurin-21/bin/java`), used as `argv[0]`. `None` (or an empty string) uses `java` from `PATH`. |
+| `custom_jvm_args` | Extra JVM args appended at the end. |
+| `custom_game_args` | Extra game args appended at the end. |
+
+`Default` sets `ram_count` to `"2G"`; every other field is empty, `false` or `None`. Fill in at least `version_id`, `username` and the five paths.
+
+### Example
+
+```rust
+use rmlib::core::config;
+use rmlib::core::run::LaunchOptions;
+
+let libs = config::get_libs_path();
+let opts = LaunchOptions {
+    version_id: "1.20.1".to_string(),
+    ram_count: "4G".to_string(),
+    username: "Steve".to_string(),
+    versions_path: config::get_versions_path(),
+    assets_path: config::get_assets_path(),
+    native_path: format!("{libs}/natives"),
+    libs_path: libs,
+    game_path: "~/.minecraft".to_string(),
+    ..Default::default()
+};
+```
+
+### `LaunchOptions::spawn_dir`
+
+```rust
+pub fn spawn_dir(&self) -> &str
+```
+
+Returns the working directory of the launch — `spawn_path`, or `game_path` if it is `None`. The value is returned as stored, without expanding `~`.
 
 ## `build_argv`
 
 ```rust
-#[allow(clippy::too_many_arguments)]
-pub fn build_argv(
-    version_id: &str,
-    fabric_version: Option<&str>,
-    neoforge_version: Option<&str>,
-    ram_count: &str,
-    username: &str,
-    uuid: &str,
-    xuid: &str,
-    token: &str,
-    ely: bool,
-    betafix: bool,
-    versions_path: &str,
-    assets_path: &str,
-    libs_path: &str,
-    native_path: &str,
-    game_path: &str,
-    custom_jvm_args: &[String],
-    custom_game_args: &[String],
-    logs: bool,
-) -> Result<Vec<String>, String>
+pub fn build_argv(opts: &LaunchOptions, logs: bool) -> Result<Vec<String>, String>
 ```
 
 Returns the full `java` argument vector for the launch — the same vector `run_client` would execute.
+
+### Parameters
+
+| Parameter | Meaning |
+|---|---|
+| `opts` | The launch to assemble, see [`LaunchOptions`](#launchoptions). |
+| `logs` | If `true`, suppresses informational messages during assembly. |
 
 Internally:
 
@@ -79,10 +119,11 @@ Internally:
 5. `build_launch_context(...)`.
 6. `build_arguments(...)`.
 7. `assemble_argv(main_class, arguments, &context)`.
+8. If `java_path` is set and non-empty, it replaces `argv[0]`.
 
 ### Returns
 
-- `Ok(Vec<String>)` — `["java", …jvm args…, main_class, …game args…]`, with placeholders already substituted.
+- `Ok(Vec<String>)` — `["java", …jvm args…, main_class, …game args…]`, with placeholders already substituted. With `java_path` set, the first element is that path.
 - `Err(String)` — one of the errors from `prepare_paths` (`client json not found at …`) or `load_version_data` (`failed to read client json: …`, `failed to parse client json: …`, `missing mainClass inside json`).
 
 ### Example
@@ -90,24 +131,7 @@ Internally:
 ```rust
 use rmlib::core::run::build_argv;
 
-let argv = build_argv(
-    "1.20.1",
-    None, None,
-    "4G",
-    "Steve",
-    "00000000-0000-0000-0000-000000000000",
-    "xuid",
-    "token",
-    false, false,
-    "~/rml/versions",
-    "~/rml/assets",
-    "~/rml/libs",
-    "~/rml/libs/natives",
-    "~/.minecraft",
-    &[],
-    &[],
-    false,
-)?;
+let argv = build_argv(&opts, false)?;
 
 assert_eq!(argv[0], "java");
 ```
@@ -117,32 +141,12 @@ This is what `--just-command`-style CLI flags typically print: the same command 
 ## `build_command`
 
 ```rust
-#[allow(clippy::too_many_arguments)]
-pub fn build_command(
-    version_id: &str,
-    fabric_version: Option<&str>,
-    neoforge_version: Option<&str>,
-    ram_count: &str,
-    username: &str,
-    uuid: &str,
-    xuid: &str,
-    token: &str,
-    ely: bool,
-    betafix: bool,
-    versions_path: &str,
-    assets_path: &str,
-    libs_path: &str,
-    native_path: &str,
-    game_path: &str,
-    custom_jvm_args: &[String],
-    custom_game_args: &[String],
-    logs: bool,
-) -> Result<String, String>
+pub fn build_command(opts: &LaunchOptions, logs: bool) -> Result<String, String>
 ```
 
 Same as `build_argv`, but returns the arguments joined into a single string for display.
 
-- Same 18 parameters.
+- Same parameters.
 - Same `Ok` / `Err` semantics.
 - Each argument containing a space is wrapped in `"…"`; the rest are emitted verbatim.
 
@@ -151,16 +155,7 @@ Same as `build_argv`, but returns the arguments joined into a single string for 
 ```rust
 use rmlib::core::run::build_command;
 
-let cmd = build_command(
-    "1.20.1",
-    None, None,
-    "4G",
-    "Steve", "uuid", "xuid", "token",
-    false, false,
-    "~/rml/versions", "~/rml/assets", "~/rml/libs",
-    "~/rml/libs/natives", "~/.minecraft",
-    &[], &[], false,
-)?;
+let cmd = build_command(&opts, false)?;
 
 println!("{cmd}");
 // java -Xmx4G -Djava.library.path=… -cp … net.minecraft.client.main.Main --username Steve …
@@ -169,106 +164,48 @@ println!("{cmd}");
 ## `run_client`
 
 ```rust
-#[allow(clippy::too_many_arguments)]
-pub async fn run_client(
-    version_id: &str,
-    fabric_version: Option<&str>,
-    neoforge_version: Option<&str>,
-    ram_count: &str,
-    username: &str,
-    uuid: &str,
-    xuid: &str,
-    token: &str,
-    ely: bool,
-    betafix: bool,
-    versions_path: &str,
-    assets_path: &str,
-    libs_path: &str,
-    native_path: &str,
-    game_path: &str,
-    spawn_path: &str,
-    java_path: Option<&str>,
-    custom_jvm_args: &[String],
-    custom_game_args: &[String],
-)
+pub async fn run_client(opts: &LaunchOptions) -> Result<ExitStatus, String>
 ```
 
 Assembles the command (exactly as `build_argv` would), then spawns a Java executable and waits for it to exit.
 
-By default it uses `java` from `PATH`; pass `java_path: Some("/path/to/java")` to launch with a custom JDK. An empty string is treated the same as `None` (falls back to `PATH`).
-
-### Parameters
-
-Same 18 as `build_argv`, minus `logs`, plus:
-
-| Parameter | Meaning |
-|---|---|
-| `spawn_path` | The working directory for the spawned `java` process. Usually the same as `game_path`, but the launcher's CLI lets you set it separately. `~` and `..` are handled by `musutils::fs::expand`. |
-| `java_path` | Optional path to a Java executable (e.g. `/usr/lib/jvm/temurin-21/bin/java`). When `None` (or an empty string), `java` from `PATH` is used — the same behaviour as before. |
+By default it uses `java` from `PATH`; set `java_path` to launch with a custom JDK.
 
 ### Behaviour
 
 1. Prints `Status::Task: preparing launch sequence...`.
-2. Calls `build_argv` internally. On error, prints `Status::Err: <message>` and **returns** (no `Result`, no panic).
-3. If the argv is empty, prints `Status::Err: empty command` and returns.
-4. Resolves `spawn_path` (tilde-expanded).
+2. Calls `build_argv` internally. On error, returns `Err(<message>)`.
+3. If the argv is empty, returns `Err("empty command")`.
+4. Resolves [`spawn_dir`](#launchoptionsspawn_dir) (tilde-expanded).
 5. Prints `Status::Inf: spawn dir - <path>`.
-6. Resolves the Java executable: `java_path` if it is `Some` and non-empty, otherwise `argv[0]` (`"java"`).
-7. Prints `Status::Task: spawning java process...`.
-8. Spawns `Command::new(java_executable).args(&argv[1..]).current_dir(spawn_path)`.
-   - On spawn failure, prints `Status::Err: failed to execute java process: <e>` and returns.
-9. Prints `Status::Ok: instance started successfully! Press Ctrl+C to exit.`.
-10. Calls `child.wait()`.
-    - On success, prints `Status::Ok: game exited with status: <status>`.
-    - On error, prints `Status::Err: error waiting for game process: <e>`.
+6. Prints `Status::Task: spawning java process...`.
+7. Spawns `Command::new(&argv[0]).args(&argv[1..]).current_dir(spawn_dir)`.
+    - On spawn failure, returns `Err("failed to execute java process: <e>")`.
+8. Prints `Status::Ok: instance started successfully! Press Ctrl+C to exit.`.
+9. Calls `child.wait()`.
+    - On success, prints `Status::Ok: game exited with status: <status>` and returns `Ok(status)`.
+    - On error, returns `Err("error waiting for game process: <e>")`.
 
 ### Returns
 
-`()` — the function communicates through stdout / stderr only. There is no way to get the game's exit status out of this function; use `build_argv` and spawn `java` yourself if you need that.
+- `Ok(ExitStatus)` — the game ran and exited. A non-zero status means the game itself failed or crashed.
+- `Err(String)` — the command could not be assembled, or `java` could not be spawned or waited for. These errors are **not** printed; the caller is expected to report them.
 
 ### Example
 
 ```rust
-use rmlib::core::config;
-use rmlib::core::run::run_client;
-
-let versions = config::get_versions_path();
-let assets = config::get_assets_path();
-let libs = config::get_libs_path();
-let natives = format!("{libs}/natives");
-let game = "~/.minecraft";
+use rmlib::core::run::{LaunchOptions, run_client};
 
 // Use the system `java` from PATH.
-run_client(
-    "1.20.1",
-    None, None,
-    "4G",
-    "Steve",
-    "00000000-0000-0000-0000-000000000000",
-    "xuid",
-    "token",
-    false, false,
-    &versions, &assets, &libs, &natives, game, game,
-    None,
-    &[],
-    &[],
-).await;
+run_client(&opts).await?;
 
 // Or use a specific JDK.
-run_client(
-    "1.20.1",
-    None, None,
-    "4G",
-    "Steve",
-    "00000000-0000-0000-0000-000000000000",
-    "xuid",
-    "token",
-    false, false,
-    &versions, &assets, &libs, &natives, game, game,
-    Some("/usr/lib/jvm/temurin-21/bin/java"),
-    &[],
-    &[],
-).await;
+let opts = LaunchOptions {
+    java_path: Some("/usr/lib/jvm/temurin-21/bin/java".to_string()),
+    ..opts
+};
+let status = run_client(&opts).await?;
+println!("game exited: {status}");
 ```
 
 ## Dry-run vs real launch
@@ -283,9 +220,9 @@ run_client(
 
 ## Error handling
 
-`build_argv` / `build_command` return `Err(String)` when the version JSON is missing, unreadable or invalid, or when `mainClass` is absent. They never panic on their own — the panics from `resolve_version_data` (which is called by `install`, not by `run`) do not occur here.
+`build_argv` / `build_command` return `Err(String)` when the version JSON is missing, unreadable or invalid, or when `mainClass` is absent. They never panic.
 
-`run_client` does not return errors — it prints them and returns. If you need the error value, call `build_argv` yourself, handle the error, and then spawn `java` however you prefer.
+`run_client` returns the same `Err(String)` from `build_argv`, plus spawn and wait errors, and `Ok(ExitStatus)` once the game exits.
 
 ## See also
 

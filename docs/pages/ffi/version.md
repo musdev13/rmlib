@@ -21,7 +21,7 @@ Fetches Mojang's version manifest and returns its `versions` array as JSON.
 ### Behaviour
 
 - Blocks on `core::version::fetch_list()`.
-- Same panics as the Rust function (fetch failure, invalid JSON, missing `versions`). The FFI wrapper catches those and reports them via `rmlib_last_error` as `"panic: …"`.
+- Same errors as the Rust function (fetch failure, invalid JSON, missing `versions`). The FFI wrapper returns `NULL` and reports them via `rmlib_last_error`.
 
 ### Returns
 
@@ -67,7 +67,7 @@ Fetches the full JSON document of a specific version.
 ### Behaviour
 
 - Blocks on `core::version::get_version_json(version_id)`.
-- Same panics as the Rust function (manifest fetch, version not found, missing `url`, fetch failure). Panics are reported via `rmlib_last_error`.
+- Same errors as the Rust function (manifest fetch, version not found, missing `url`, fetch failure). Errors are reported via `rmlib_last_error`.
 
 ### Returns
 
@@ -75,7 +75,7 @@ NUL-terminated UTF-8 JSON string. Free with `rmlib_string_free`.
 
 ### Errors
 
-`NULL` on missing input, invalid UTF-8, or any panic along the way.
+`NULL` on missing input, invalid UTF-8, a version that is not found, or a fetch error. Message via `rmlib_last_error`.
 
 ### Example (C)
 
@@ -113,7 +113,7 @@ NUL-terminated UTF-8 URL string. Free with `rmlib_string_free`.
 
 ### Errors
 
-`NULL` when the version is not found, its `url` field is missing or not a string, or any panic occurs. Message via `rmlib_last_error`.
+`NULL` when the manifest cannot be fetched, the version is not found, or its `url` field is missing or not a string. Message via `rmlib_last_error`.
 
 **Network required.** Fetches the manifest.
 

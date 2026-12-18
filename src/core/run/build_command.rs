@@ -1,4 +1,6 @@
+use crate::core::run::LaunchOptions;
 use crate::core::run::assemble_command::assemble_argv;
+use crate::core::run::run_client::resolve_java_executable;
 use crate::core::run::{
     build_arguments, build_classpath, build_launch_context, load_version_data, prepare_paths,
     resolve_environment,
@@ -8,38 +10,26 @@ pub struct BuiltCommand {
     pub argv: Vec<String>,
 }
 
-#[allow(clippy::too_many_arguments)]
-fn build(
-    version_id: &str,
-    fabric_version: Option<&str>,
-    neoforge_version: Option<&str>,
-    ram_count: &str,
-    username: &str,
-    uuid: &str,
-    xuid: &str,
-    token: &str,
-    ely: bool,
-    betafix: bool,
-    versions_path: &str,
-    assets_path: &str,
-    libs_path: &str,
-    native_path: &str,
-    game_path: &str,
-    custom_jvm_args: &[String],
-    custom_game_args: &[String],
-    logs: bool,
-) -> Result<BuiltCommand, String> {
+fn build(opts: &LaunchOptions, logs: bool) -> Result<BuiltCommand, String> {
     let paths = prepare_paths(
-        version_id,
-        versions_path,
-        assets_path,
-        libs_path,
-        native_path,
-        game_path,
+        &opts.version_id,
+        &opts.versions_path,
+        &opts.assets_path,
+        &opts.libs_path,
+        &opts.native_path,
+        &opts.game_path,
     )?;
 
-    let version_data =
-        load_version_data(version_id, fabric_version, neoforge_version, &paths, logs)?;
+    let fabric_version = opts.fabric_version.as_deref();
+    let neoforge_version = opts.neoforge_version.as_deref();
+
+    let version_data = load_version_data(
+        &opts.version_id,
+        fabric_version,
+        neoforge_version,
+        &paths,
+        logs,
+    )?;
 
     let environment = resolve_environment();
 
@@ -52,12 +42,12 @@ fn build(
     );
 
     let context = build_launch_context(
-        version_id,
-        username,
-        uuid,
-        xuid,
-        token,
-        ely,
+        &opts.version_id,
+        &opts.username,
+        &opts.uuid,
+        &opts.xuid,
+        &opts.token,
+        opts.ely,
         &version_data,
         &paths,
         &environment,
@@ -65,109 +55,32 @@ fn build(
     );
 
     let arguments = build_arguments(
-        ram_count,
-        ely,
-        betafix,
+        &opts.ram_count,
+        opts.ely,
+        opts.betafix,
         neoforge_version,
         &paths,
         &version_data,
         &context,
         &classpath,
-        custom_jvm_args,
-        custom_game_args,
+        &opts.custom_jvm_args,
+        &opts.custom_game_args,
         logs,
     );
 
-    let argv = assemble_argv(&version_data.main_class, arguments, &context);
+    let mut argv = assemble_argv(&version_data.main_class, arguments, &context);
+    if let Some(first) = argv.first_mut() {
+        *first = resolve_java_executable(opts.java_path.as_deref(), first).to_string();
+    }
     Ok(BuiltCommand { argv })
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn build_argv(
-    version_id: &str,
-    fabric_version: Option<&str>,
-    neoforge_version: Option<&str>,
-    ram_count: &str,
-    username: &str,
-    uuid: &str,
-    xuid: &str,
-    token: &str,
-    ely: bool,
-    betafix: bool,
-    versions_path: &str,
-    assets_path: &str,
-    libs_path: &str,
-    native_path: &str,
-    game_path: &str,
-    custom_jvm_args: &[String],
-    custom_game_args: &[String],
-    logs: bool,
-) -> Result<Vec<String>, String> {
-    build(
-        version_id,
-        fabric_version,
-        neoforge_version,
-        ram_count,
-        username,
-        uuid,
-        xuid,
-        token,
-        ely,
-        betafix,
-        versions_path,
-        assets_path,
-        libs_path,
-        native_path,
-        game_path,
-        custom_jvm_args,
-        custom_game_args,
-        logs,
-    )
-    .map(|c| c.argv)
+pub fn build_argv(opts: &LaunchOptions, logs: bool) -> Result<Vec<String>, String> {
+    build(opts, logs).map(|c| c.argv)
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn build_command(
-    version_id: &str,
-    fabric_version: Option<&str>,
-    neoforge_version: Option<&str>,
-    ram_count: &str,
-    username: &str,
-    uuid: &str,
-    xuid: &str,
-    token: &str,
-    ely: bool,
-    betafix: bool,
-    versions_path: &str,
-    assets_path: &str,
-    libs_path: &str,
-    native_path: &str,
-    game_path: &str,
-    custom_jvm_args: &[String],
-    custom_game_args: &[String],
-    logs: bool,
-) -> Result<String, String> {
-    build(
-        version_id,
-        fabric_version,
-        neoforge_version,
-        ram_count,
-        username,
-        uuid,
-        xuid,
-        token,
-        ely,
-        betafix,
-        versions_path,
-        assets_path,
-        libs_path,
-        native_path,
-        game_path,
-        custom_jvm_args,
-        custom_game_args,
-        logs,
-    )
-    .map(|c| {
+pub fn build_command(opts: &LaunchOptions, logs: bool) -> Result<String, String> {
+    build(opts, logs).map(|c| {
         c.argv
             .into_iter()
             .map(|arg| {

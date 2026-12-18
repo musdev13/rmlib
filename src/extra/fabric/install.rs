@@ -3,13 +3,15 @@ use serde_json::Value;
 use musutils::http::HttpError;
 use std::path::PathBuf;
 
+use crate::core::version::{ErrorType, with_path};
+
 pub async fn install(
     version_id: String,
     fabric_version: String,
     versions_path_option: Option<PathBuf>,
     libs_path_option: Option<PathBuf>,
     assets_path_option: Option<PathBuf>,
-) {
+) -> Result<(), ErrorType> {
     let line = musutils::types::line::draw_colored('=', 35, musutils::color::Colors::Yellow);
 
     println!(
@@ -25,7 +27,7 @@ pub async fn install(
     let aassets = 350;
     let json_path = None;
 
-    crate::core::version::install::install(
+    let base = crate::core::version::install::install(
         Some(version_id.clone()),
         json_path,
         versions_path_option.clone(),
@@ -40,6 +42,13 @@ pub async fn install(
     )
     .await;
 
+    // Failed downloads of the base version do not stop the install, they are returned at the end
+    let (mut failed_libraries, failed_assets) = match base {
+        Ok(()) => (0, 0),
+        Err(ErrorType::Incomplete { libraries, assets }) => (libraries, assets),
+        Err(e) => return Err(e),
+    };
+
     println!("{}", line.clone());
     println!(
         "{}: base version installed!",
@@ -52,7 +61,7 @@ pub async fn install(
             versions_path_option,
             libs_path_option,
             assets_path_option,
-        );
+        )?;
 
     println!("{}", line.clone());
 
@@ -65,7 +74,7 @@ pub async fn install(
         "{}: creating Fabric version directories...",
         musutils::types::Status::Task.as_colored_str()
     );
-    musutils::fs::new_dir(fabric_dir.clone());
+    musutils::fs::create_dir_all(&fabric_dir).map_err(with_path(&fabric_dir))?;
     println!(
         "{}: version directories created!",
         musutils::types::Status::Ok.as_colored_str()
@@ -77,7 +86,7 @@ pub async fn install(
         "{}: creating Fabric libs directories...",
         musutils::types::Status::Task.as_colored_str()
     );
-    musutils::fs::new_dir(fabric_libs_dir.clone());
+    musutils::fs::create_dir_all(&fabric_libs_dir).map_err(with_path(&fabric_libs_dir))?;
     println!(
         "{}: libs directories created!",
         musutils::types::Status::Ok.as_colored_str()
@@ -96,12 +105,7 @@ pub async fn install(
         fabric_version
     );
 
-    let json_str = musutils::http::get_json_str(url).await.unwrap_or_else(|_| {
-        panic!(
-            "{}: failed to fetch Fabric profile JSON",
-            musutils::types::Status::Err.as_colored_str()
-        )
-    });
+    let json_str = musutils::http::get_json_str(url).await?;
 
     println!(
         "{}: Fabric profile JSON fetched successfully!",
@@ -118,13 +122,7 @@ pub async fn install(
         fabric_version
     );
 
-    musutils::fs::write(json_file_path, json_str.clone()).unwrap_or_else(|_| {
-        panic!(
-            "{}: can't write {}.json",
-            musutils::types::Status::Err.as_colored_str(),
-            fabric_version
-        )
-    });
+    musutils::fs::write(&json_file_path, &json_str).map_err(with_path(&json_file_path))?;
 
     println!(
         "{}: `{}.json` saved successfully!",
@@ -134,22 +132,26 @@ pub async fn install(
 
     println!("{}", line.clone());
 
-    let parsed_json: Value = serde_json::from_str(&json_str).unwrap_or_else(|_| {
-        panic!(
-            "{}: failed to parse Fabric profile JSON",
-            musutils::types::Status::Err.as_colored_str()
-        )
-    });
+    let parsed_json: Value = serde_json::from_str(&json_str)?;
 
     if let Err(errors) =
         download_fabric_libraries(&parsed_json, &fabric_libs_dir, &line, alibs, soft).await
     {
+        failed_libraries += errors.len();
         eprintln!(
             "{}: Fabric libraries installation finished with {} error(s); rerun install to retry failed downloads",
             musutils::types::Status::Err.as_colored_str(),
             errors.len()
         );
     }
+
+    if failed_libraries > 0 || failed_assets > 0 {
+        return Err(ErrorType::Incomplete {
+            libraries: failed_libraries,
+            assets: failed_assets,
+        });
+    }
+    Ok(())
 }
 
 pub async fn download_fabric_libraries(

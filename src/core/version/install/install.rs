@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use crate::core::version;
+use crate::core::version::ErrorType;
 
 #[allow(clippy::too_many_arguments)]
 pub async fn install(
@@ -15,11 +16,11 @@ pub async fn install(
     iassets: bool,
     alibs: usize,
     aassets: usize,
-) {
+) -> Result<(), ErrorType> {
     let line = musutils::types::line::draw_colored('=', 35, musutils::color::Colors::Yellow);
 
     let (version_id, version_json_str) =
-        version::install::resolve_version_data(version_id, json_path).await;
+        version::install::resolve_version_data(version_id, json_path).await?;
 
     // println!("{}\n{}\n{}", line.clone(), version_json_str.clone(), line.clone());
     println!(
@@ -41,7 +42,7 @@ pub async fn install(
         versions_path_option,
         libs_path_option,
         assets_path_option,
-    );
+    )?;
 
     let version_path = version::install::prepare_version_files(
         &versions_path,
@@ -50,20 +51,17 @@ pub async fn install(
         &version_id,
         &version_json_str,
         &line,
-    );
+    )?;
 
-    let version_json: serde_json::Value =
-        serde_json::from_str(&version_json_str).unwrap_or_else(|_| {
-            panic!(
-                "{}: can't parse client jar url",
-                musutils::types::Status::Err.as_colored_str()
-            )
-        });
+    let version_json: serde_json::Value = serde_json::from_str(&version_json_str)?;
+
+    let mut failed_libraries = 0;
+    let mut failed_assets = 0;
 
     if iclient {
         println!("{}", line.clone());
         version::install::download_client_jar(&version_json, &version_path, &version_id, soft)
-            .await;
+            .await?;
     }
     if ilibs {
         println!("{}", line.clone());
@@ -71,6 +69,7 @@ pub async fn install(
             version::install::download_libraries(&version_json, &libs_path, &line, alibs, soft)
                 .await
         {
+            failed_libraries = errors.len();
             eprintln!(
                 "{}: libraries installation finished with {} error(s); rerun install to retry failed downloads",
                 musutils::types::Status::Err.as_colored_str(),
@@ -85,11 +84,21 @@ pub async fn install(
         if let Err(errors) =
             version::install::process_assets(&version_json, &assets_path, aassets, soft).await
         {
+            // The list is empty when the asset index itself could not be read
+            failed_assets = errors.len().max(1);
             eprintln!(
                 "{}: assets installation finished with {} error(s); rerun install to retry failed downloads",
                 musutils::types::Status::Err.as_colored_str(),
-                errors.len()
+                failed_assets
             );
         }
     }
+
+    if failed_libraries > 0 || failed_assets > 0 {
+        return Err(ErrorType::Incomplete {
+            libraries: failed_libraries,
+            assets: failed_assets,
+        });
+    }
+    Ok(())
 }

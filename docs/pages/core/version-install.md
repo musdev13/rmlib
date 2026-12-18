@@ -26,6 +26,7 @@ use rmlib::core::version::install::{
     install, download_client_jar, download_libraries, extract_native_libraries,
     prepare_version_files, process_assets, resolve_installation_paths, resolve_version_data,
 };
+use rmlib::core::version::ErrorType;
 ```
 
 ## `install`
@@ -44,7 +45,7 @@ pub async fn install(
     iassets: bool,
     alibs: usize,
     aassets: usize,
-)
+) -> Result<(), ErrorType>
 ```
 
 Installs a vanilla Minecraft version.
@@ -53,11 +54,11 @@ Installs a vanilla Minecraft version.
 
 | Parameter | Meaning |
 |---|---|
-| `version_id` | Install this version by ID (fetched from Mojang). Conflicts with `json_path`. If both are `None`, the process exits with an error. |
+| `version_id` | Install this version by ID (fetched from Mojang). Conflicts with `json_path`. If both are `None`, returns `Err(ErrorType::NoSource)`. |
 | `json_path` | Install from a local JSON file. Used only if `version_id` is `None`. |
-| `versions_path_option` | Override the versions directory. `None` uses `config::get_versions_path()`. |
-| `libs_path_option` | Override the libraries directory. `None` uses `config::get_libs_path()`. |
-| `assets_path_option` | Override the assets directory. `None` uses `config::get_assets_path()`. |
+| `versions_path_option` | Override the versions directory. `None` uses `versions_path` from `paths.json`. |
+| `libs_path_option` | Override the libraries directory. `None` uses `libs_path` from `paths.json`. |
+| `assets_path_option` | Override the assets directory. `None` uses `assets_path` from `paths.json`. |
 | `soft` | If `true`, skip already-present files whose SHA-1 (when available) matches. If `false`, redownload everything. |
 | `iclient` | Download the client JAR. |
 | `ilibs` | Download libraries and extract natives. |
@@ -68,8 +69,14 @@ Installs a vanilla Minecraft version.
 ### Behaviour
 
 - Prints progress messages (`Status::Ok` / `Status::Task` / `Status::Err` in colored output) to stdout / stderr.
-- **Panics** on network errors in `resolve_version_data` (via `get_version_json`), in `download_client_jar`, and in `prepare_version_files` if the JSON cannot be written.
-- Library and asset downloads **do not panic on network failure**. Instead, each phase collects errors and prints them; the install completes with a summary. Rerunning with the same parameters (and `soft = true`) resumes from where it left off.
+- Stops at the first fatal error — in `resolve_version_data`, `resolve_installation_paths`, `prepare_version_files`, the version JSON itself, or `download_client_jar`.
+- Library and asset downloads are **not** fatal. Each phase collects errors and prints them; the install continues and completes with a summary. Rerunning with the same parameters (and `soft = true`) resumes from where it left off.
+
+### Returns
+
+- `Ok(())` — every requested component was installed.
+- `Err(ErrorType::Incomplete { libraries, assets })` — the install completed, but some downloads failed. The fields hold the number of failed libraries and assets. An asset index that cannot be read counts as one asset.
+- `Err(ErrorType)` — a fatal error, see [Error type](version.md#error-type).
 
 ### Example
 
@@ -86,7 +93,7 @@ install(
     true,   // iassets
     150,    // alibs
     350,    // aassets
-).await;
+).await?;
 ```
 
 ## `resolve_version_data`
@@ -95,17 +102,17 @@ install(
 pub async fn resolve_version_data(
     version_id: Option<String>,
     json_path: Option<PathBuf>,
-) -> (String, String)
+) -> Result<(String, String), ErrorType>
 ```
 
 Resolves the version to install and returns `(version_id, json_text)`.
 
-- `Some(id)` → fetches `get_version_json(id)` from Mojang. Panics on network or JSON error.
-- `None, Some(path)` → reads `path` (after tilde expansion), parses it, extracts the `id` field. Panics on read/parse/missing-`id` error.
-- `None, None` → prints `Status::Err: neither version_id nor json_path was provided` and exits the process (`std::process::exit(1)`).
+- `Some(id)` → fetches `get_version_json(id)` from Mojang and returns its error if it fails.
+- `None, Some(path)` → reads `path` (after tilde expansion), parses it, extracts the `id` field. Read error → `ErrorType::Io`, parse error → `ErrorType::Json`, missing `id` → `ErrorType::InvalidData`.
+- `None, None` → `Err(ErrorType::NoSource)`.
 
 ```rust
-let (id, json) = resolve_version_data(Some("1.20.1".into()), None).await;
+let (id, json) = resolve_version_data(Some("1.20.1".into()), None).await?;
 println!("{id}");
 ```
 
@@ -118,7 +125,7 @@ pub fn resolve_installation_paths(
     versions_path_option: Option<PathBuf>,
     libs_path_option: Option<PathBuf>,
     assets_path_option: Option<PathBuf>,
-) -> (bool, bool, bool, PathBuf, PathBuf, PathBuf)
+) -> Result<(bool, bool, bool, PathBuf, PathBuf, PathBuf), ErrorType>
 ```
 
 Resolves the three directory paths, using overrides where given and the `core::config` values otherwise.
@@ -134,6 +141,8 @@ Returns a 6-tuple:
 | 4 | the resolved libraries path (tilde-expanded) |
 | 5 | the resolved assets path (tilde-expanded) |
 
+Returns `Err(ErrorType::Config)` if `paths.json` cannot be loaded. The file is read only when at least one override is `None`.
+
 The three booleans are used by `install` only to print `*` marks in the log, so you can see at a glance which paths were overridden.
 
 ```rust
@@ -145,7 +154,7 @@ let (custom_v, custom_l, custom_a, versions, libs, assets) =
         Some(PathBuf::from("/tmp/versions")),
         None,
         None,
-    );
+    )?;
 assert!(custom_v);
 assert!(!custom_l);
 assert!(!custom_a);
@@ -161,17 +170,17 @@ pub fn prepare_version_files(
     version_id: &str,
     version_json_str: &str,
     line: &str,
-) -> PathBuf
+) -> Result<PathBuf, ErrorType>
 ```
 
 Creates the directory structure for a version and writes its JSON.
 
-- Creates `versions_path`, `libs_path`, `assets_path` if missing (via `musutils::fs::new_dir`).
+- Creates `versions_path`, `libs_path`, `assets_path` if missing.
 - Creates `versions_path/<version_id>/`.
 - Writes `version_json_str` to `versions_path/<version_id>/<version_id>.json`.
 - Returns the version directory path.
 
-**Panics** if the JSON cannot be written.
+Returns `Err(ErrorType::Io)` if a directory cannot be created or the JSON cannot be written.
 
 `line` is the horizontal separator string used in the progress log — typically produced by `musutils::types::line::draw_colored('=', 35, Colors::Yellow)`. Pass any string; it is only used for display.
 
@@ -186,7 +195,7 @@ let dir = prepare_version_files(
     "1.20.1",
     r#"{"id":"1.20.1","mainClass":"net.minecraft.client.main.Main"}"#,
     "==========",
-);
+)?;
 assert!(dir.ends_with("1.20.1"));
 ```
 
@@ -198,27 +207,27 @@ pub async fn download_client_jar(
     version_path: &Path,
     version_id: &str,
     soft: bool,
-)
+) -> Result<(), ErrorType>
 ```
 
 Downloads the client JAR (`downloads.client.url` in the version JSON) to `version_path/<version_id>.jar`.
 
 - Reads `downloads.client.url` and `downloads.client.sha1` from `version_json`.
-- **Panics** if `downloads`, `client`, `sha1` or `url` is missing or the wrong type.
+- Returns `Err(ErrorType::InvalidData)` if `downloads`, `client`, `sha1` or `url` is missing or the wrong type.
 - With `soft = true`, if the JAR already exists and its SHA-1 matches, it is skipped.
-- Otherwise calls `musutils::http::download_to_sha1` with 3 retries. **Panics** if all retries fail.
+- Otherwise calls `musutils::http::download_to_sha1` with 3 retries. Returns `Err(ErrorType::Http)` if all retries fail.
 
 ```rust
 use std::path::Path;
 use rmlib::core::version::install::download_client_jar;
 
-let version_json: serde_json::Value = serde_json::from_str(&json_text).unwrap();
+let version_json: serde_json::Value = serde_json::from_str(&json_text)?;
 download_client_jar(
     &version_json,
     Path::new("/tmp/versions/1.20.1"),
     "1.20.1",
     true,
-).await;
+).await?;
 ```
 
 ## `download_libraries`
@@ -327,15 +336,15 @@ use rmlib::core::version::install::{
     prepare_version_files, process_assets, resolve_version_data,
 };
 
-let (id, json_text) = resolve_version_data(Some("1.20.1".into()), None).await;
-let version_json: serde_json::Value = serde_json::from_str(&json_text).unwrap();
+let (id, json_text) = resolve_version_data(Some("1.20.1".into()), None).await?;
+let version_json: serde_json::Value = serde_json::from_str(&json_text)?;
 
 let versions = PathBuf::from("/tmp/versions");
 let libs = PathBuf::from("/tmp/libs");
 let assets = PathBuf::from("/tmp/assets");
 
-let version_dir = prepare_version_files(&versions, &libs, &assets, &id, &json_text, "====");
-download_client_jar(&version_json, &version_dir, &id, true).await;
+let version_dir = prepare_version_files(&versions, &libs, &assets, &id, &json_text, "====")?;
+download_client_jar(&version_json, &version_dir, &id, true).await?;
 let _ = download_libraries(&version_json, &libs, "====", 150, true).await;
 extract_native_libraries(&libs);
 let _ = process_assets(&version_json, &assets, 350, true).await;
@@ -345,11 +354,11 @@ let _ = process_assets(&version_json, &assets, 350, true).await;
 
 | Function | On failure |
 |---|---|
-| `install` | Prints errors from libraries and assets; panics on client-jar / JSON errors. |
-| `resolve_version_data` | Panics on network / JSON error; `process::exit(1)` on missing arguments. |
-| `resolve_installation_paths` | Never fails (falls back to config values). |
-| `prepare_version_files` | Panics if the JSON cannot be written. |
-| `download_client_jar` | Panics on missing fields or after 3 failed retries. |
+| `install` | Returns `ErrorType`; library and asset errors are printed and returned as `ErrorType::Incomplete` at the end. |
+| `resolve_version_data` | Returns `ErrorType` on network / JSON error; `ErrorType::NoSource` on missing arguments. |
+| `resolve_installation_paths` | Returns `ErrorType::Config` if an override is missing and `paths.json` cannot be loaded. |
+| `prepare_version_files` | Returns `ErrorType::Io` if a directory cannot be created or the JSON cannot be written. |
+| `download_client_jar` | Returns `ErrorType::InvalidData` on missing fields, `ErrorType::Http` after 3 failed retries. |
 | `download_libraries` | Returns `Err(Vec<HttpError>)`. |
 | `extract_native_libraries` | Silent on I/O errors (best effort). |
 | `process_assets` | Returns `Err(Vec<HttpError>)`. |

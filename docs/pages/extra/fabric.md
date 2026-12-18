@@ -18,7 +18,7 @@ use rmlib::extra::fabric::{fetch_list, install};
 ## `fetch_list`
 
 ```rust
-pub async fn fetch_list(version_id: &str) -> Vec<String>
+pub async fn fetch_list(version_id: &str) -> Result<Vec<String>, ErrorType>
 ```
 
 Lists available Fabric Loader versions for a given Minecraft version.
@@ -37,26 +37,24 @@ Lists available Fabric Loader versions for a given Minecraft version.
 
 ### Returns
 
-A `Vec<String>` of Fabric Loader version strings, in the order Fabric returns them (typically newest first). An empty vector means Fabric has no loader releases for that Minecraft version.
+- `Ok(Vec<String>)` — Fabric Loader version strings, in the order Fabric returns them (typically newest first). An empty vector means Fabric has no loader releases for that Minecraft version.
+- `Err(ErrorType::Http)` — the manifest cannot be fetched or is not valid JSON.
+- `Err(ErrorType::InvalidData)` — the response is not an array.
 
-### Panics
-
-- Manifest fetch fails → `Status::Err: Failed to fetch Fabric manifest string`.
-- Invalid JSON → `Status::Err: Failed to parse Fabric manifest JSON`.
-- Response is not an array → `Status::Err: Expected JSON array from Fabric API`.
+See [Error type](../core/version.md#error-type).
 
 ### Example
 
 ```rust
 use rmlib::extra::fabric::fetch_list;
 
-let loaders = fetch_list("1.20.1").await;
+let loaders = fetch_list("1.20.1").await?;
 if let Some(latest) = loaders.first() {
     println!("latest Fabric Loader for 1.20.1: {latest}");
 }
 ```
 
-The first entry is a reasonable default for the `fabric_version` parameter of `install` and of `core::run::run_client`.
+The first entry is a reasonable default for the `fabric_version` parameter of `install` and the `fabric_version` field of `core::run::LaunchOptions`.
 
 ## `install`
 
@@ -67,7 +65,7 @@ pub async fn install(
     versions_path_option: Option<PathBuf>,
     libs_path_option: Option<PathBuf>,
     assets_path_option: Option<PathBuf>,
-)
+) -> Result<(), ErrorType>
 ```
 
 Installs a Fabric-enabled version.
@@ -78,9 +76,9 @@ Installs a Fabric-enabled version.
 |---|---|
 | `version_id` | The vanilla Minecraft version to base on (e.g. `"1.20.1"`). |
 | `fabric_version` | The Fabric Loader version (e.g. `"0.15.0"`). |
-| `versions_path_option` | Override the versions directory. `None` uses `core::config::get_versions_path()`. |
-| `libs_path_option` | Override the libraries directory. `None` uses `core::config::get_libs_path()`. |
-| `assets_path_option` | Override the assets directory. `None` uses `core::config::get_assets_path()`. |
+| `versions_path_option` | Override the versions directory. `None` uses `versions_path` from `paths.json`. |
+| `libs_path_option` | Override the libraries directory. `None` uses `libs_path` from `paths.json`. |
+| `assets_path_option` | Override the assets directory. `None` uses `assets_path` from `paths.json`. |
 
 ### Behaviour
 
@@ -93,17 +91,17 @@ Installs a Fabric-enabled version.
 7. Iterates the profile's `libraries`, resolves each Maven coordinate with `build_maven_path`, and downloads each library to `libs/modloaders/fabric/<maven-path>`, with SHA-1 verification where the profile provides it.
 8. Skips libraries already on disk (that is the `soft = true` behaviour inherited from the downloader).
 
-### Panics
+### Returns
 
-- Profile JSON fetch fails → `Status::Err: failed to fetch Fabric profile JSON`.
-- Profile JSON write fails → `Status::Err: can't write <fabric_version>.json`.
-- Profile JSON cannot be parsed → `Status::Err: failed to parse Fabric profile JSON`.
+- `Ok(())` — the vanilla base, the Fabric profile and all libraries are installed.
+- `Err(ErrorType::Incomplete { libraries, assets })` — Fabric is installed, but some library or asset downloads failed, including those of the vanilla base. The fields hold the number of failed libraries and assets.
+- `Err(ErrorType)` — a fatal error: the vanilla base (see [Version installation](../core/version-install.md#install)), the profile fetch → `Http`, or a directory or file that cannot be written → `Io`.
 
-The vanilla base install (step 1) has its own panics, inherited from `core::version::install::install` — see [Version installation](../core/version-install.md#install).
+See [Error type](../core/version.md#error-type).
 
 ### Library download errors
 
-Fabric library downloads are **not** fatal. On failure, `install` prints a `Status::Err: Fabric libraries installation finished with N error(s); rerun install to retry failed downloads` line and returns normally. Re-running `install` with the same parameters resumes the download (already-present libraries are skipped).
+Library and asset downloads are **not** fatal, neither for the vanilla base nor for Fabric. On failure, `install` prints a `Status::Err: … installation finished with N error(s); rerun install to retry failed downloads` line, continues, and returns `ErrorType::Incomplete` at the end. Re-running `install` with the same parameters resumes the download (already-present libraries are skipped).
 
 ### Example
 
@@ -111,7 +109,7 @@ Fabric library downloads are **not** fatal. On failure, `install` prints a `Stat
 use rmlib::extra::fabric::install;
 
 // Use defaults from core::config.
-install("1.20.1".into(), "0.15.0".into(), None, None, None).await;
+install("1.20.1".into(), "0.15.0".into(), None, None, None).await?;
 
 // Or override paths explicitly.
 use std::path::PathBuf;
@@ -121,7 +119,7 @@ install(
     Some(PathBuf::from("/tmp/versions")),
     Some(PathBuf::from("/tmp/libs")),
     Some(PathBuf::from("/tmp/assets")),
-).await;
+).await?;
 ```
 
 ## What ends up on disk
@@ -142,36 +140,35 @@ libs/
     └── (Fabric libraries)       # written by this module
 ```
 
-To launch with Fabric, pass `Some("0.15.0")` as the `fabric_version` argument of `core::run::run_client` (or `build_argv` / `build_command`). `load_version_data` will then find the profile at `versions/modloaders/fabric/1.20.1/0.15.0.json` and use its `mainClass` and libraries.
+To launch with Fabric, set the `fabric_version` field of `core::run::LaunchOptions` to `Some("0.15.0".to_string())`. `load_version_data` will then find the profile at `versions/modloaders/fabric/1.20.1/0.15.0.json` and use its `mainClass` and libraries.
 
 ## End-to-end flow
 
 ```rust
-use rmlib::core::run::run_client;
+use rmlib::core::run::{LaunchOptions, run_client};
 use rmlib::extra::fabric::{fetch_list, install};
 
 // 1. Pick a loader version.
-let loaders = fetch_list("1.20.1").await;
+let loaders = fetch_list("1.20.1").await?;
 let loader = loaders.first().cloned().expect("no Fabric loader for 1.20.1");
 
 // 2. Install.
-install("1.20.1".into(), loader.clone(), None, None, None).await;
+install("1.20.1".into(), loader.clone(), None, None, None).await?;
 
 // 3. Launch.
-run_client(
-    "1.20.1",
-    Some(&loader),
-    None,
-    "4G",
-    "Player",
-    "00000000-0000-0000-0000-000000000000",
-    "xuid",
-    "token",
-    false, false,
-    "~/rml/versions", "~/rml/assets", "~/rml/libs",
-    "~/rml/libs/natives", "~/.minecraft", "~/.minecraft",
-    &[], &[],
-).await;
+let opts = LaunchOptions {
+    version_id: "1.20.1".to_string(),
+    fabric_version: Some(loader),
+    ram_count: "4G".to_string(),
+    username: "Player".to_string(),
+    versions_path: "~/rml/versions".to_string(),
+    assets_path: "~/rml/assets".to_string(),
+    libs_path: "~/rml/libs".to_string(),
+    native_path: "~/rml/libs/natives".to_string(),
+    game_path: "~/.minecraft".to_string(),
+    ..Default::default()
+};
+run_client(&opts).await?;
 ```
 
 ## Interaction with other features
