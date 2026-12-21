@@ -72,13 +72,36 @@ pub async fn spawn_client(
 ) -> Result<GameHandle, String> {
     let argv = build_argv(opts, false)?;
     let spawn_dir = musutils::fs::expand(opts.spawn_dir());
-    spawn_argv(&argv, &spawn_dir, capture_output)
+    #[cfg(feature = "ely")]
+    let keep_alive: Option<Box<dyn Send>> = if opts.ely && opts.betafix {
+        Some(Box::new(
+            crate::extra::ely::start_beta_proxy(43523).ok_or_else(|| {
+                "could not start Ely.by beta skin proxy on 127.0.0.1:43523 (port may be in use)"
+                    .to_string()
+            })?,
+        ))
+    } else {
+        None
+    };
+    #[cfg(not(feature = "ely"))]
+    let keep_alive: Option<Box<dyn Send>> = None;
+    spawn_argv_with_keepalive(&argv, &spawn_dir, capture_output, keep_alive)
 }
 
+#[cfg(test)]
 pub(crate) fn spawn_argv(
     argv: &[String],
     dir: &Path,
     capture_output: bool,
+) -> Result<GameHandle, String> {
+    spawn_argv_with_keepalive(argv, dir, capture_output, None)
+}
+
+fn spawn_argv_with_keepalive(
+    argv: &[String],
+    dir: &Path,
+    capture_output: bool,
+    keep_alive: Option<Box<dyn Send>>,
 ) -> Result<GameHandle, String> {
     let (program, args) = argv
         .split_first()
@@ -113,6 +136,7 @@ pub(crate) fn spawn_argv(
     let (status_tx, status_rx) = watch::channel(None);
     let kill_requested = Arc::clone(&kill);
     tokio::spawn(async move {
+        let _keep_alive = keep_alive;
         let result = tokio::select! {
             result = child.wait() => result,
             _ = kill_requested.notified() => {
