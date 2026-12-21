@@ -257,3 +257,6 @@ When both `LaunchOptions.ely` and `LaunchOptions.betafix` are true, `spawn_clien
 - [Arguments](../core/run/arguments.md) — `ely` / `betafix` flags in `build_arguments`
 - [core::run — Command](../core/run/command.md) — `LaunchOptions` and `run_client`
 - [Features](../getting-started/features.md) — `ely` feature
+## Browser sign-in
+
+`login_with_browser` uses Ely.by's OAuth device-code flow. The caller receives the verification URL and user code through a callback, opens the URL for the user, and the library polls until authorization completes or expires. The returned `AuthResult.access_token` is the Minecraft session token. No Ely.by password passes through the launcher.

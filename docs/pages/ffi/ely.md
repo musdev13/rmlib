@@ -264,3 +264,12 @@ char *rmlib_ely_login_with_totp(const char *username, const char *password, cons
 ```
 
 It returns the same JSON `AuthResult` as `rmlib_ely_login`. The function does not prompt or retain the code. Free a successful result with `rmlib_string_free`; on error it returns `NULL` and sets `rmlib_last_error`.
+
+## Browser sign-in
+
+```c
+typedef void (*rmlib_ely_device_callback)(const char *device_json, void *user_data);
+char *rmlib_ely_login_browser(rmlib_ely_device_callback callback, void *user_data);
+```
+
+The callback receives JSON with `verification_uri`, `user_code`, and expiry details. Open the URL and show the code to the user, then return from the callback; the function polls until the user approves or the code expires. The result is an `AuthResult` JSON string, freed with `rmlib_string_free`. Do not retain `device_json`; it is valid only during the callback.

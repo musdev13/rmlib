@@ -176,7 +176,7 @@ cc example.c -Ltarget/release -lrmlib -Wl,-rpath,target/release -o example
 | [Run](run.md) | `rmlib_run_client`, `rmlib_build_argv`, `rmlib_build_command`, `rmlib_spawn_client`, `rmlib_game_pid`, `rmlib_game_next_line`, `rmlib_game_kill`, `rmlib_game_wait`, `rmlib_game_free` |
 | [Modrinth](modrinth.md) | `rmlib_modrinth_install_mrpack` and the Modrinth query functions |
 | [Java](java.md) | `rmlib_java_required`, `rmlib_java_install`, `rmlib_java_find`, `rmlib_java_find_system` |
-| [Ely.by](ely.md) | `rmlib_ely_login`, `rmlib_ely_login_with_totp`, `rmlib_ely_install_patch`, `rmlib_start_beta_proxy`, `rmlib_proxy_guard_free` |
+| [Ely.by](ely.md) | `rmlib_ely_login`, `rmlib_ely_login_with_totp`, `rmlib_ely_login_browser`, `rmlib_ely_install_patch`, `rmlib_start_beta_proxy`, `rmlib_proxy_guard_free` |
 
 ## See also
 
