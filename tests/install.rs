@@ -324,3 +324,41 @@ async fn install_without_source_errors() {
     .unwrap_err();
     assert!(matches!(err, ErrorType::NoSource), "got: {err}");
 }
+
+#[tokio::test]
+async fn rejects_invalid_assets_and_unsafe_ids() {
+    use rmlib::core::version::install::process_assets;
+    let tmp = TempDir::new("validate_meta");
+    let root = tmp.path();
+    assert!(prepare_version_files(root, root, root, "../escape", "{}", "").is_err());
+    fs::create_dir_all(root.join("indexes")).unwrap();
+    for (name, hash) in [
+        ("ok", "€"),
+        ("../escape", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
+    ] {
+        fs::write(
+            root.join("indexes/legacy.json"),
+            serde_json::json!({"objects":{(name):{"hash":hash}}}).to_string(),
+        )
+        .unwrap();
+        assert!(
+            process_assets(&serde_json::json!({}), root, 1, true)
+                .await
+                .is_err()
+        );
+    }
+}
+#[cfg(target_os = "linux")]
+#[test]
+fn extracts_only_selected_natives() {
+    use rmlib::core::version::install::extract_version_natives;
+    let tmp = TempDir::new("version_native");
+    let root = tmp.path();
+    make_jar_with_native(&root.join("native.jar"), "libx.so.1", false);
+    let mut json = serde_json::json!({"libraries":[{"name":"x:y:1.64.0:natives-linux","downloads":{"artifact":{"path":"native.jar"}}}]});
+    extract_version_natives(&json, root, "v1").unwrap();
+    assert!(root.join("natives/v1/libx.so.1").exists());
+    json["libraries"][0]["extract"] = serde_json::json!({"exclude":["libx"]});
+    extract_version_natives(&json, root, "v2").unwrap();
+    assert!(!root.join("natives/v2/libx.so.1").exists());
+}

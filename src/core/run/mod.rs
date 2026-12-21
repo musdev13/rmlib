@@ -12,7 +12,7 @@ mod prepare_paths;
 mod replace_placeholders;
 mod resolve_environment;
 mod run_client;
-mod verify_libraries;
+pub(crate) mod verify_libraries;
 
 pub mod dto;
 
@@ -29,5 +29,5 @@ pub use parse_argument_list::parse_argument_list;
 pub use prepare_paths::{LaunchPaths, prepare_paths};
 pub use replace_placeholders::replace_placeholders;
 pub use resolve_environment::{LaunchEnvironment, resolve_environment};
-pub use run_client::run_client;
+pub use run_client::{run_client, spawn_client};
 pub use verify_libraries::verify_libraries;

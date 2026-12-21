@@ -1,126 +1,147 @@
+use super::{
+    check_rules,
+    dto::{LaunchContext, ResolvedLibrary},
+    get_library_group_artifact,
+};
 use serde_json::Value;
 use std::path::Path;
 
-use crate::core::run::dto::{LaunchContext, ResolvedLibrary};
-use crate::core::run::{check_rules, get_library_group_artifact};
+pub(crate) struct Artifact<'a> {
+    pub path: String,
+    pub url: String,
+    pub sha1: Option<String>,
+    pub key: String,
+    pub native: bool,
+    pub excludes: Vec<&'a str>,
+}
 
-fn arch_matches_classifier(classifier: &str, my_arch: &str) -> bool {
-    let c = classifier.to_ascii_lowercase();
-    let has_arm64 = c.contains("arm64") || c.contains("aarch64");
-    let has_arm32 = c.contains("arm32") || (c.contains("arm") && !has_arm64);
-    let has_x86 = c.contains("x86_64") || c.contains("amd64") || c.contains("64");
-    let has_32 = c.contains("x86") && !c.contains("x86_64")
-        || c.contains("32")
-        || c.contains("i386")
-        || c.contains("i686");
-
-    match my_arch {
-        "64" => !has_arm64 && !has_arm32 && !has_32,
-        "32" => !has_arm64 && !has_arm32 && !has_x86,
-        "arm64" => has_arm64,
-        "arm32" => has_arm32,
+fn matches_native(classifier: &str, ctx: &LaunchContext) -> bool {
+    let mut parts = classifier.split('-').skip(1);
+    let os = parts.next().unwrap_or("");
+    if os != ctx.my_os && !(ctx.my_os == "osx" && mac_alias(os)) {
+        return false;
+    }
+    match parts.next() {
+        Some("arm64" | "aarch64") => ctx.my_arch == "arm64",
+        Some("arm" | "arm32") => ctx.my_arch == "arm32",
+        Some("x86" | "32" | "i386" | "i686") => ctx.my_arch == "32",
+        Some("x86_64" | "amd64" | "64" | "x64") => ctx.my_arch == "64",
         _ => true,
     }
 }
+fn mac_alias(os: &str) -> bool {
+    matches!(os, "macos" | "macosx")
+}
 
-pub fn verify_libraries(
-    version_json: &Value,
-    libs_path: &Path,
-    context: &LaunchContext,
-) -> Vec<ResolvedLibrary> {
-    let mut classpath_entries = Vec::new();
-
-    let arch_str = context.my_arch.as_str();
-
-    if let Some(libraries) = version_json.get("libraries").and_then(|l| l.as_array()) {
-        for library in libraries {
-            let mut is_allowed = true;
-
-            if let Some(rules) = library.get("rules").and_then(|r| r.as_array()) {
-                is_allowed = check_rules(rules, context);
-            }
-
-            if !is_allowed {
-                continue;
-            }
-
-            let name = library.get("name").and_then(|n| n.as_str()).unwrap_or("");
-
-            if name.is_empty() {
-                continue;
-            }
-
-            let mut rel_paths = Vec::new();
-
-            let native_classifier = library
-                .get("natives")
-                .and_then(|n| n.get(&context.my_os))
-                .and_then(|c| c.as_str())
-                .map(|c| c.replace("${arch}", arch_str));
-
-            if let Some(downloads) = library.get("downloads") {
-                if let Some(ref classifier) = native_classifier
-                    && let Some(classifier_obj) =
-                        downloads.get("classifiers").and_then(|c| c.get(classifier))
-                    && let Some(p) = classifier_obj.get("path").and_then(|v| v.as_str())
-                {
-                    rel_paths.push(p.to_string());
+pub(crate) fn artifacts<'a>(
+    json: &'a Value,
+    ctx: &LaunchContext,
+) -> std::io::Result<Vec<Artifact<'a>>> {
+    let mut out = Vec::new();
+    for lib in json["libraries"].as_array().into_iter().flatten() {
+        if lib["rules"]
+            .as_array()
+            .is_some_and(|r| !check_rules(r, ctx))
+        {
+            continue;
+        }
+        let Some(name) = lib["name"].as_str().filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let explicit = name.split(':').nth(3);
+        let classifier = lib["natives"][&ctx.my_os]
+            .as_str()
+            .map(|s| s.replace("${arch}", &ctx.my_arch));
+        let mut add =
+            |item: &Value, kind: Option<&str>, fallback: Option<&str>| -> std::io::Result<()> {
+                let native = kind.is_some_and(|k| k.starts_with("natives-"));
+                if native && !matches_native(kind.unwrap_or_default(), ctx) {
+                    return Ok(());
                 }
-
-                if let Some(artifact) = downloads.get("artifact")
-                    && let Some(p) = artifact.get("path").and_then(|v| v.as_str())
-                {
-                    rel_paths.push(p.to_string());
+                let path = item["path"]
+                    .as_str()
+                    .map(String::from)
+                    .or_else(|| crate::core::types::build_maven_path(name, fallback))
+                    .ok_or_else(|| std::io::Error::other("invalid Maven coordinate"))?;
+                if !crate::core::safe_relative(&path) {
+                    return Err(std::io::Error::other("invalid library path"));
                 }
+                let base = lib["url"]
+                    .as_str()
+                    .unwrap_or("https://libraries.minecraft.net");
+                let url = item["url"]
+                    .as_str()
+                    .filter(|s| lib.get("downloads").is_some() && !s.is_empty())
+                    .map(String::from)
+                    .unwrap_or_else(|| format!("{}/{}", base.trim_end_matches('/'), path));
+                let mut key = get_library_group_artifact(name);
+                if let Some(k) = kind {
+                    key.push(':');
+                    key.push_str(k);
+                }
+                let excludes = lib["extract"]["exclude"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .collect();
+                out.push(Artifact {
+                    path,
+                    url,
+                    key,
+                    native,
+                    excludes,
+                    sha1: item["sha1"].as_str().map(String::from),
+                });
+                Ok(())
+            };
+        if let Some(d) = lib.get("downloads") {
+            if let Some(a) = d.get("artifact") {
+                add(a, explicit, None)?
             }
-
-            if rel_paths.is_empty()
-                && let Some(maven_path) = crate::core::types::build_maven_path(name, None)
+            if let Some(c) = classifier.as_deref()
+                && let Some(a) = d["classifiers"].get(c)
             {
-                rel_paths.push(maven_path);
+                add(a, Some(c), Some(c))?
             }
-
-            let group_artifact = get_library_group_artifact(name);
-
-            for rel_path in rel_paths {
-                if rel_path.is_empty() {
-                    continue;
-                }
-
-                let is_native = native_classifier.is_some() || name.contains(":natives-");
-                if is_native
-                    && let Some(classifier) = rel_path.rsplit('/').next()
-                    && let Some(stem) = classifier.strip_suffix(".jar")
-                    && !arch_matches_classifier(stem, &context.my_arch)
-                {
-                    continue;
-                }
-
-                let key = if let Some(ref classifier) = native_classifier {
-                    format!("{}:{}", group_artifact, classifier)
-                } else if name.contains("natives-") {
-                    format!("{}:{}", group_artifact, rel_path)
-                } else {
-                    group_artifact.clone()
-                };
-
-                let full_lib_path = libs_path.join(&rel_path);
-
-                if !full_lib_path.exists() {
-                    println!(
-                        "{}: Missing library -> {}",
-                        musutils::types::Status::Warn.as_colored_str(),
-                        full_lib_path.display()
-                    );
-                } else {
-                    classpath_entries.push(ResolvedLibrary {
-                        key,
-                        path: full_lib_path,
-                    });
-                }
-            }
+        } else if lib.get("natives").is_none() || classifier.is_some() {
+            add(
+                lib,
+                classifier.as_deref().or(explicit),
+                classifier.as_deref(),
+            )?
         }
     }
+    Ok(out)
+}
+pub fn verify_libraries(json: &Value, libs: &Path, ctx: &LaunchContext) -> Vec<ResolvedLibrary> {
+    artifacts(json, ctx)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|a| {
+            let path = libs.join(a.path);
+            path.is_file()
+                .then_some(ResolvedLibrary { key: a.key, path })
+        })
+        .collect()
+}
 
-    classpath_entries
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn dual_artifact() {
+        let ctx = LaunchContext {
+            my_os: "linux".into(),
+            my_arch: "64".into(),
+            placeholders: Default::default(),
+        };
+        let mut json = serde_json::json!({"libraries":[{"name":"x:y:1.32.0","natives":{"linux":"natives-linux"},"downloads":{"artifact":{"path":"main.jar"},"classifiers":{"natives-linux":{"path":"native.jar"}}}}]});
+        let items = artifacts(&json, &ctx).unwrap();
+        assert_eq!(items.len(), 2);
+        assert_ne!(items[0].key, items[1].key);
+        assert!(!items[0].native && items[1].native);
+        json["libraries"][0]["downloads"]["artifact"]["path"] = "../bad".into();
+        assert!(artifacts(&json, &ctx).is_err());
+    }
 }

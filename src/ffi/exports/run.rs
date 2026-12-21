@@ -22,7 +22,7 @@ fn parse_run_options(v: &Value) -> Result<(LaunchOptions, bool), String> {
         libs_path: get_str_field(v, "libs_path").ok_or("missing libs_path")?,
         native_path: get_str_field(v, "native_path").unwrap_or_default(),
         game_path: get_str_field(v, "game_path").unwrap_or_default(),
-        spawn_path: Some(get_str_field(v, "spawn_path").unwrap_or_default()),
+        spawn_path: get_str_field(v, "spawn_path").filter(|s| !s.is_empty()),
         java_path: get_str_field(v, "java_path"),
         custom_jvm_args: get_string_list_field(v, "custom_jvm_args"),
         custom_game_args: get_string_list_field(v, "custom_game_args"),
@@ -61,4 +61,9 @@ pub unsafe extern "C" fn rmlib_build_command(opts_json: *const c_char) -> *mut c
         let s = crate::core::run::build_command(&opts, logs)?;
         Ok(string_to_c(s))
     })
+}
+#[test]
+fn omitted_spawn_dir() {
+    let json = serde_json::json!({"version_id":"1","username":"Test","versions_path":"v","libs_path":"l","assets_path":"a","game_path":"game"});
+    assert!(parse_run_options(&json).unwrap().0.spawn_path.is_none());
 }

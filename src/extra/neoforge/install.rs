@@ -10,12 +10,10 @@ pub async fn install(
     libs_path_option: Option<PathBuf>,
     assets_path_option: Option<PathBuf>,
 ) -> Result<(), ErrorType> {
-    let line = musutils::types::line::draw_colored('=', 35, musutils::color::Colors::Yellow);
-
-    println!(
-        "{}: soft installing base version for NeoForge...",
-        musutils::types::Status::Task.as_colored_str()
-    );
+    if !crate::core::safe_name(&version_id) || !crate::core::safe_name(&neoforge_version) {
+        return Err(ErrorType::InvalidData("invalid version identifier".into()));
+    }
+    let line = "";
 
     let soft = true;
     let iclient = true;
@@ -41,16 +39,7 @@ pub async fn install(
     .await;
 
     // Failed downloads of the base version do not stop the install, they are returned at the end
-    if !matches!(base, Ok(()) | Err(ErrorType::Incomplete { .. })) {
-        return base;
-    }
-
-    println!("{}", line.clone());
-    println!(
-        "{}: base version for NeoForge successfully soft-installed!",
-        musutils::types::Status::Ok.as_colored_str()
-    );
-    println!("{}", line.clone());
+    base?;
 
     let (_, _, _, versions_path, libs_path, _) =
         crate::core::version::install::resolve_installation_paths(
@@ -59,136 +48,68 @@ pub async fn install(
             assets_path_option,
         )?;
 
-    println!("{}", line.clone());
-
-    let temp_dir = versions_path
-        .join("modloaders")
-        .join("neoforge")
-        .join("temp");
-
-    println!(
-        "{}: creating NeoForge temp directory...",
-        musutils::types::Status::Task.as_colored_str()
-    );
-    musutils::fs::create_dir_all(&temp_dir).map_err(with_path(&temp_dir))?;
-    println!(
-        "{}: temp directory created!",
-        musutils::types::Status::Ok.as_colored_str()
-    );
-
-    println!("{}", line.clone());
-
-    let result = match run_installer(&temp_dir, &neoforge_version, &line).await {
-        Ok(()) => move_installed_files(
-            &temp_dir.join("fakemc"),
-            &versions_path,
-            &libs_path,
-            &version_id,
-            &neoforge_version,
-        ),
-        Err(e) => Err(e),
-    };
-
-    println!(
-        "{}: cleaning up temp directory...",
-        musutils::types::Status::Task.as_colored_str()
-    );
-    let _ = musutils::fs::remove_dir_all(&temp_dir);
-    result?;
-
-    println!("{}", line.clone());
-    println!(
-        "{}: NeoForge installation completed successfully!",
-        musutils::types::Status::Ok.as_colored_str()
-    );
-    println!("{}", line.clone());
-
-    base
+    let parent = versions_path.join("modloaders/neoforge");
+    std::fs::create_dir_all(&parent).map_err(with_path(&parent))?;
+    let temp_dir = tempfile::tempdir_in(parent)?;
+    run_installer(temp_dir.path(), &neoforge_version, line).await?;
+    move_installed_files(
+        &temp_dir.path().join("fakemc"),
+        &versions_path,
+        &libs_path,
+        &version_id,
+        &neoforge_version,
+    )
 }
 
 async fn run_installer(
     temp_dir: &Path,
     neoforge_version: &str,
-    line: &str,
+    _line: &str,
 ) -> Result<(), ErrorType> {
+    let artifact = if neoforge_version.starts_with("1.20.1-47.1.") {
+        "forge"
+    } else {
+        "neoforge"
+    };
     let installer_url = format!(
-        "https://maven.neoforged.net/releases/net/neoforged/neoforge/{}/neoforge-{}-installer.jar",
-        neoforge_version, neoforge_version
+        "https://maven.neoforged.net/releases/net/neoforged/{artifact}/{neoforge_version}/{artifact}-{neoforge_version}-installer.jar"
     );
-
-    println!(
-        "{}: downloading NeoForge installer for `{}`...",
-        musutils::types::Status::Task.as_colored_str(),
-        neoforge_version
-    );
-
-    let installer_bytes = musutils::http::get_file(installer_url).await?;
 
     let installer_filename = format!("neoforge-{}-installer.jar", neoforge_version);
     let installer_path = temp_dir.join(&installer_filename);
-    musutils::fs::write(&installer_path, installer_bytes).map_err(with_path(&installer_path))?;
-
-    println!(
-        "{}: NeoForge installer downloaded successfully!",
-        musutils::types::Status::Ok.as_colored_str()
-    );
-
-    println!("{}", line);
-
-    println!(
-        "{}: preparing fakemc folder...",
-        musutils::types::Status::Task.as_colored_str()
-    );
+    musutils::http::download_to(installer_url, &installer_path).await?;
 
     let fakemc_dir = temp_dir.join("fakemc");
 
-    println!(
-        "{}: creating fakemc directory...",
-        musutils::types::Status::Inf.as_colored_str()
-    );
     musutils::fs::create_dir_all(&fakemc_dir).map_err(with_path(&fakemc_dir))?;
 
     let profiles_json_path = fakemc_dir.join("launcher_profiles.json");
 
-    println!(
-        "{}: creating launcher profile json...",
-        musutils::types::Status::Inf.as_colored_str()
-    );
     musutils::fs::write(&profiles_json_path, "{}").map_err(with_path(&profiles_json_path))?;
 
-    println!(
-        "{}: fakemc folder prepared successfully!",
-        musutils::types::Status::Ok.as_colored_str()
-    );
-
-    println!("{}", line);
-
-    println!(
-        "{}: running NeoForge installer...",
-        musutils::types::Status::Task.as_colored_str()
-    );
-
-    let status = Command::new("java")
+    let temp_dir = temp_dir.to_owned();
+    let status = tokio::task::spawn_blocking(move || {
+        Command::new(
+            std::env::var_os("JAVA_HOME")
+                .map(|home| PathBuf::from(home).join("bin").join("java"))
+                .unwrap_or_else(|| "java".into()),
+        )
         .current_dir(temp_dir)
         .arg("-jar")
         .arg(&installer_filename)
         .arg("--install-client")
         .arg("./fakemc")
         .status()
-        .map_err(|e| ErrorType::Installer(format!("failed to execute java process: {e}")))?;
+    })
+    .await
+    .map_err(|e| ErrorType::Installer(e.to_string()))?
+    .map_err(|e| ErrorType::Installer(format!("failed to execute java process: {e}")))?;
 
     if !status.success() {
         return Err(ErrorType::Installer(format!(
             "NeoForge installer exited with status: {status}"
         )));
     }
-
-    println!(
-        "{}: NeoForge installer executed successfully!",
-        musutils::types::Status::Ok.as_colored_str()
-    );
-
-    println!("{}", line);
 
     Ok(())
 }
@@ -200,10 +121,6 @@ fn move_installed_files(
     version_id: &str,
     neoforge_version: &str,
 ) -> Result<(), ErrorType> {
-    println!(
-        "{}: moving libraries to destination...",
-        musutils::types::Status::Task.as_colored_str()
-    );
     let source_libs = fakemc_dir.join("libraries");
     let target_libs = libs_path.join("modloaders").join("neoforge");
 
@@ -211,10 +128,6 @@ fn move_installed_files(
     let paths = copy_paths(&source_libs, &target_libs);
     musutils::fs::copy_dir_all(&source_libs, &target_libs).map_err(with_path(&paths))?;
 
-    println!(
-        "{}: moving version json...",
-        musutils::types::Status::Task.as_colored_str()
-    );
     let source_version_json = fakemc_dir
         .join("versions")
         .join(format!("neoforge-{}", neoforge_version))

@@ -1,5 +1,5 @@
 CORE := core
-DEFAULT_FEATURES := core,ely,fabric,neoforge
+DEFAULT_FEATURES := core,ely,fabric,neoforge,profiles,modrinth,resman,resman-mods,resman-resourcepacks
 FFI_FEATURES := ffi
 MKDOCS ?= venv/bin/mkdocs
 
@@ -12,6 +12,7 @@ MKDOCS ?= venv/bin/mkdocs
 all: test
 
 test:
+	cargo test --all-features
 	cargo test
 
 test-ffi:

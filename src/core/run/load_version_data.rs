@@ -19,12 +19,46 @@ pub fn load_version_data(
     paths: &LaunchPaths,
     logs: bool,
 ) -> Result<VersionData, String> {
+    for name in [Some(version_id), fabric_version, neoforge_version]
+        .into_iter()
+        .flatten()
+    {
+        if !crate::core::safe_name(name) {
+            return Err("invalid version identifier".into());
+        }
+    }
     let json_content = fs::read_to_string(&paths.version_json)
         .map_err(|e| format!("failed to read client json: {}", e))?;
 
-    let version_json: Value = serde_json::from_str(&json_content)
+    let mut version_json: Value = serde_json::from_str(&json_content)
         .map_err(|e| format!("failed to parse client json: {}", e))?;
 
+    let mut jar_id = None;
+    let mut seen = std::collections::HashSet::from([version_id.to_owned()]);
+    while let Some(parent) = version_json["inheritsFrom"].as_str().map(str::to_owned) {
+        if !crate::core::safe_name(&parent) || !seen.insert(parent.clone()) || seen.len() > 32 {
+            return Err("invalid version inheritance".into());
+        }
+        if jar_id.is_none()
+            && paths
+                .versions
+                .join(&parent)
+                .join(format!("{parent}.jar"))
+                .is_file()
+        {
+            jar_id = Some(parent.clone())
+        }
+        let mut base = read_json(&paths.versions.join(&parent).join(format!("{parent}.json")))?;
+        version_json
+            .as_object_mut()
+            .ok_or("expected version object")?
+            .remove("inheritsFrom");
+        merge(&mut base, version_json);
+        version_json = base;
+    }
+    if let Some(id) = jar_id {
+        version_json["jar"] = id.into()
+    }
     let modloader_json = if let Some(fab_ver) = fabric_version {
         let fabric_json_path = paths
             .versions
@@ -41,9 +75,7 @@ pub fn load_version_data(
                 fabric_json_path
             );
 
-            fs::read_to_string(&fabric_json_path)
-                .ok()
-                .and_then(|content| serde_json::from_str::<Value>(&content).ok())
+            Some(read_json(&fabric_json_path)?)
         } else {
             musutils::log!(
                 logs,
@@ -72,9 +104,7 @@ pub fn load_version_data(
                 neoforge_json_path
             );
 
-            fs::read_to_string(&neoforge_json_path)
-                .ok()
-                .and_then(|content| serde_json::from_str::<Value>(&content).ok())
+            Some(read_json(&neoforge_json_path)?)
         } else {
             musutils::log!(
                 logs,
@@ -124,4 +154,27 @@ pub fn load_version_data(
         asset_index_name,
         loader_libs_path,
     })
+}
+
+fn read_json(path: &std::path::Path) -> Result<Value, String> {
+    let data = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    serde_json::from_slice(&data).map_err(|e| format!("{}: {e}", path.display()))
+}
+fn merge(base: &mut Value, child: Value) {
+    match (base, child) {
+        (Value::Object(b), Value::Object(c)) => {
+            for (k, v) in c {
+                if k == "libraries"
+                    && let Some(libs) = b.get_mut(&k).and_then(Value::as_array_mut)
+                    && let Some(child_libs) = v.as_array()
+                {
+                    libs.splice(0..0, child_libs.clone());
+                    continue;
+                }
+                merge(b.entry(k).or_insert(Value::Null), v)
+            }
+        }
+        (Value::Array(b), Value::Array(c)) => b.extend(c),
+        (b, c) => *b = c,
+    }
 }

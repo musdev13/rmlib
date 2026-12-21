@@ -1,5 +1,6 @@
 #![allow(clippy::missing_safety_doc)]
 
+#[cfg(feature = "ely")]
 pub(crate) use std::ffi::c_void;
 pub(crate) use std::os::raw::c_char;
 pub(crate) use std::panic::AssertUnwindSafe;

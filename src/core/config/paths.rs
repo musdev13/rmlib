@@ -31,9 +31,18 @@ pub struct Paths {
 
 impl Paths {
     pub fn load() -> Result<Self, ConfigError> {
-        let default =
-            serde_json::to_string_pretty(&*DEFAULT_PATHS_CONFIG).map_err(ConfigError::Parse)?;
-        let cfg = Config::load_or_create(APP_NAME, FILE_NAME, &default)?;
+        let cfg = match Config::load(APP_NAME, FILE_NAME) {
+            Ok(cfg) => cfg,
+            Err(ConfigError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(Self {
+                    versions: "~/rml/versions".into(),
+                    libs: "~/rml/libs".into(),
+                    assets: "~/rml/assets".into(),
+                    auth: DEFAULT_AUTH_PATH.into(),
+                });
+            }
+            Err(e) => return Err(e),
+        };
         let auth = match cfg.get_as::<String>("auth_path") {
             Ok(value) => value,
             Err(ConfigError::KeyNotFound(_)) => DEFAULT_AUTH_PATH.to_string(),

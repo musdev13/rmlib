@@ -92,3 +92,45 @@ pub fn extract_native_libraries(libs_path: &Path) {
         musutils::types::Status::Ok.as_colored_str()
     );
 }
+
+pub fn extract_version_natives(json: &serde_json::Value, libs: &Path, id: &str) -> io::Result<()> {
+    if !crate::core::safe_name(id) {
+        return Err(io::Error::other("invalid version id"));
+    }
+    let target = libs.join("natives").join(id);
+    fs::create_dir_all(&target)?;
+    let ctx = super::download_libraries::context();
+    for item in crate::core::run::verify_libraries::artifacts(json, &ctx)?
+        .into_iter()
+        .filter(|a| a.native)
+    {
+        let mut archive = zip::ZipArchive::new(fs::File::open(libs.join(item.path))?)?;
+        for i in 0..archive.len() {
+            let mut entry = archive.by_index(i)?;
+            let name = entry.name().map_err(io::Error::other)?;
+            if entry.is_dir()
+                || name.starts_with("META-INF/")
+                || item.excludes.iter().any(|p| name.starts_with(p))
+            {
+                continue;
+            }
+            if !crate::core::safe_relative(&name) {
+                return Err(io::Error::other("unsafe archive entry"));
+            }
+            let filename = name.rsplit('/').next().unwrap_or_default();
+            let matches = match ctx.my_os.as_str() {
+                "linux" => filename.ends_with(".so") || filename.contains(".so."),
+                "windows" => filename.ends_with(".dll"),
+                "osx" => filename.ends_with(".dylib") || filename.ends_with(".jnilib"),
+                _ => false,
+            };
+            if matches {
+                let dst = target.join(filename);
+                let mut bytes = Vec::new();
+                std::io::Read::read_to_end(&mut entry, &mut bytes)?;
+                musutils::fs::write_atomic(dst, bytes)?;
+            }
+        }
+    }
+    Ok(())
+}

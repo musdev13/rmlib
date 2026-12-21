@@ -65,7 +65,7 @@ fn load_missing_returns_none() {
 }
 
 #[test]
-fn load_corrupt_returns_none() {
+fn load_corrupt_returns_error() {
     let home = TempDir::new("auth_corrupt");
     let _guard = HomeGuard::new(home.path());
 
@@ -73,7 +73,7 @@ fn load_corrupt_returns_none() {
     fs::create_dir_all(f.parent().unwrap()).unwrap();
     fs::write(&f, b"not json").unwrap();
 
-    assert!(load_tokens().unwrap().is_none());
+    assert!(load_tokens().is_err());
 }
 
 #[test]

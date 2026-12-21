@@ -7,7 +7,7 @@ use super::store::save_tokens_at;
 const TOKEN_URL: &str = "https://login.live.com/oauth20_token.srf";
 
 pub async fn refresh_at(dir: Option<&Path>, refresh_token: &str) -> Result<MsTokens, AuthError> {
-    let client = reqwest::Client::new();
+    let client = musutils::http::client();
 
     let response = client
         .post(TOKEN_URL)

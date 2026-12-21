@@ -1,6 +1,12 @@
 pub mod auth;
 pub mod config;
 pub mod run;
-pub mod test;
 pub mod types;
 pub mod version;
+
+pub(crate) fn safe_name(s: &str) -> bool {
+    !s.is_empty() && !s.contains(['/', '\\', ':', '\0']) && !s.ends_with(['.', ' '])
+}
+pub(crate) fn safe_relative(s: &str) -> bool {
+    s.split('/').all(safe_name)
+}

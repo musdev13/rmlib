@@ -3,6 +3,7 @@ use super::dto::{ProjectType, SearchIndex, SearchParams};
 #[derive(Debug, Clone, Default)]
 pub struct FacetBuilder {
     groups: Vec<Vec<String>>,
+    keys: Vec<String>,
 }
 
 impl FacetBuilder {
@@ -21,7 +22,7 @@ impl FacetBuilder {
     }
 
     pub fn loader(mut self, l: &str) -> Self {
-        self.add("categories", l);
+        self.add("loader", l);
         self
     }
 
@@ -41,26 +42,29 @@ impl FacetBuilder {
     }
 
     fn add(&mut self, key: &str, value: &str) {
-        let facet = format!("\"{key}:{value}\"");
-        if let Some(group) = self.groups.iter_mut().find(|g| {
-            g.first()
-                .map(|f| f.starts_with(&format!("\"{key}:")))
-                .unwrap_or(false)
-        }) {
-            group.push(facet);
+        let field = if key == "loader" { "categories" } else { key };
+        let facet = format!("{field}:{value}");
+        if let Some(i) = self.keys.iter().position(|k| k == key) {
+            self.groups[i].push(facet)
         } else {
-            self.groups.push(vec![facet]);
+            self.keys.push(key.into());
+            self.groups.push(vec![facet])
         }
     }
-
     pub fn build(&self) -> String {
-        let parts: Vec<String> = self
-            .groups
-            .iter()
-            .map(|g| format!("[{}]", g.join(",")))
-            .collect();
-        format!("[{}]", parts.join(","))
+        serde_json::json!(self.groups).to_string()
     }
+}
+#[test]
+fn loader_and_category() {
+    let s = FacetBuilder::new()
+        .loader("fabric")
+        .category("a\"b")
+        .build();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&s).unwrap(),
+        serde_json::json!([["categories:fabric"], ["categories:a\"b"]])
+    );
 }
 
 pub fn build_query(params: &SearchParams) -> Vec<(&'static str, String)> {

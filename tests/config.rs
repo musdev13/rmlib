@@ -37,7 +37,7 @@ fn default_paths_config_shape() {
 }
 
 #[test]
-fn paths_load_creates_default_file() {
+fn paths_load_does_not_create_file() {
     let home = TempDir::new("cfg_load");
     let _guard = HomeGuard::new(home.path());
 
@@ -48,7 +48,7 @@ fn paths_load_creates_default_file() {
     assert_eq!(paths.auth, default_str("auth_path"));
 
     let f = cfg_file(&home);
-    assert!(f.exists(), "config file should be created");
+    assert!(!f.exists());
 }
 
 #[test]
@@ -261,7 +261,7 @@ fn get_versions_path_returns_default() {
     let home = TempDir::new("cfg_get_versions");
     let _guard = HomeGuard::new(home.path());
 
-    assert_eq!(get_versions_path(), default_str("versions_path"));
+    assert_eq!(get_versions_path().unwrap(), default_str("versions_path"));
 }
 
 #[test]
@@ -269,7 +269,7 @@ fn get_libs_path_returns_default() {
     let home = TempDir::new("cfg_get_libs");
     let _guard = HomeGuard::new(home.path());
 
-    assert_eq!(get_libs_path(), default_str("libs_path"));
+    assert_eq!(get_libs_path().unwrap(), default_str("libs_path"));
 }
 
 #[test]
@@ -277,7 +277,7 @@ fn get_assets_path_returns_default() {
     let home = TempDir::new("cfg_get_assets");
     let _guard = HomeGuard::new(home.path());
 
-    assert_eq!(get_assets_path(), default_str("assets_path"));
+    assert_eq!(get_assets_path().unwrap(), default_str("assets_path"));
 }
 
 #[test]
@@ -285,7 +285,7 @@ fn get_auth_path_returns_default() {
     let home = TempDir::new("cfg_get_auth");
     let _guard = HomeGuard::new(home.path());
 
-    assert_eq!(get_auth_path(), default_str("auth_path"));
+    assert_eq!(get_auth_path().unwrap(), default_str("auth_path"));
 }
 
 #[test]
@@ -293,8 +293,8 @@ fn config_init_does_not_panic() {
     let home = TempDir::new("cfg_init_smoke");
     let _guard = HomeGuard::new(home.path());
 
-    init(false);
-    init(true);
+    init(false).unwrap();
+    init(true).unwrap();
 
     let f = cfg_file(&home);
     assert!(f.exists());

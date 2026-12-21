@@ -58,7 +58,7 @@ pub fn save_profile_at(
     validate_username(&profile.username)?;
     let path = profile_path_at(auth_dir, kind, &profile.username)?;
     let text = serde_json::to_string_pretty(profile)?;
-    musutils::fs::write_atomic(&path, text)?;
+    musutils::fs::write_atomic_private(&path, text)?;
     Ok(path)
 }
 

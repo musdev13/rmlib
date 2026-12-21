@@ -215,7 +215,7 @@ async fn download_file(
     target_dir: &Path,
     params: &InstallParams,
 ) -> Result<InstalledFile, ModrinthError> {
-    if file.url.is_empty() || file.filename.is_empty() {
+    if file.url.is_empty() || !crate::core::safe_name(&file.filename) {
         return Err(ModrinthError::InvalidResponse(
             "version file missing url or filename".to_string(),
         ));
@@ -246,7 +246,7 @@ async fn download_file(
     let (final_path, actual_filename) =
         resolve_conflict(&candidate, params.overwrite, file.hashes.sha1.as_deref())?;
 
-    let response = client().get(&file.url).send().await?;
+    let mut response = client().get(&file.url).send().await?;
     let status = response.status();
     if !status.is_success() {
         return Err(ModrinthError::Status {
@@ -254,33 +254,45 @@ async fn download_file(
             body: format!("download failed for {}", file.url),
         });
     }
-    let bytes = response.bytes().await?;
-
-    if let Some(expected) = &file.hashes.sha1 {
-        let actual = hash::sha1_bytes(&bytes);
-        if !actual.eq_ignore_ascii_case(expected) {
+    use sha1::Digest as _;
+    use sha2::Digest as _;
+    use tokio::io::AsyncWriteExt;
+    let temp = tempfile::NamedTempFile::new_in(target_dir)?;
+    let mut output = tokio::fs::File::from_std(temp.reopen()?);
+    let mut sha1 = sha1::Sha1::new();
+    let mut sha512 = sha2::Sha512::new();
+    let mut bytes = 0;
+    while let Some(chunk) = response.chunk().await? {
+        output.write_all(&chunk).await?;
+        sha1.update(&chunk);
+        sha512.update(&chunk);
+        bytes += chunk.len() as u64;
+    }
+    output.flush().await?;
+    drop(output);
+    for (expected, actual) in [
+        (&file.hashes.sha1, hash::hex(&sha1.finalize())),
+        (&file.hashes.sha512, hash::hex(&sha512.finalize())),
+    ] {
+        if let Some(expected) = expected
+            && !actual.eq_ignore_ascii_case(expected)
+        {
             return Err(ModrinthError::HashMismatch {
                 expected: expected.clone(),
                 actual,
             });
         }
     }
-    if let Some(expected) = &file.hashes.sha512 {
-        let actual = hash::sha512_bytes(&bytes);
-        if !actual.eq_ignore_ascii_case(expected) {
-            return Err(ModrinthError::HashMismatch {
-                expected: expected.clone(),
-                actual,
-            });
-        }
+    if params.overwrite {
+        temp.persist(&final_path)
+    } else {
+        temp.persist_noclobber(&final_path)
     }
-
-    musutils::fs::write_atomic(&final_path, &bytes)?;
-
+    .map_err(|e| e.error)?;
     Ok(InstalledFile {
         path: final_path,
         filename: actual_filename,
-        bytes: bytes.len() as u64,
+        bytes,
         sha1: file.hashes.sha1.clone(),
         sha512: file.hashes.sha512.clone(),
         project_id: Some(ver.project_id.clone()),

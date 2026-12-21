@@ -17,19 +17,10 @@ pub async fn install(
     alibs: usize,
     aassets: usize,
 ) -> Result<(), ErrorType> {
-    let line = musutils::types::line::draw_colored('=', 35, musutils::color::Colors::Yellow);
+    let line = "";
 
     let (version_id, version_json_str) =
         version::install::resolve_version_data(version_id, json_path).await?;
-
-    // println!("{}\n{}\n{}", line.clone(), version_json_str.clone(), line.clone());
-    println!(
-        "{}: version `{}` found!",
-        musutils::types::Status::Ok.as_colored_str(),
-        version_id
-    );
-
-    println!("{}", line.clone());
 
     let (
         _is_custom_versions_path,
@@ -50,7 +41,7 @@ pub async fn install(
         &assets_path,
         &version_id,
         &version_json_str,
-        &line,
+        line,
     )?;
 
     let version_json: serde_json::Value = serde_json::from_str(&version_json_str)?;
@@ -59,39 +50,24 @@ pub async fn install(
     let mut failed_assets = 0;
 
     if iclient {
-        println!("{}", line.clone());
         version::install::download_client_jar(&version_json, &version_path, &version_id, soft)
             .await?;
     }
     if ilibs {
-        println!("{}", line.clone());
         if let Err(errors) =
-            version::install::download_libraries(&version_json, &libs_path, &line, alibs, soft)
-                .await
+            version::install::download_libraries(&version_json, &libs_path, line, alibs, soft).await
         {
             failed_libraries = errors.len();
-            eprintln!(
-                "{}: libraries installation finished with {} error(s); rerun install to retry failed downloads",
-                musutils::types::Status::Err.as_colored_str(),
-                errors.len()
-            );
         }
-        println!("{}", line.clone());
-        version::install::extract_native_libraries(&libs_path);
+        if failed_libraries == 0 {
+            super::extract_version_natives(&version_json, &libs_path, &version_id)?;
+        }
     }
-    if iassets {
-        println!("{}", line.clone());
-        if let Err(errors) =
+    if iassets
+        && let Err(errors) =
             version::install::process_assets(&version_json, &assets_path, aassets, soft).await
-        {
-            // The list is empty when the asset index itself could not be read
-            failed_assets = errors.len().max(1);
-            eprintln!(
-                "{}: assets installation finished with {} error(s); rerun install to retry failed downloads",
-                musutils::types::Status::Err.as_colored_str(),
-                failed_assets
-            );
-        }
+    {
+        failed_assets = errors.len().max(1);
     }
 
     if failed_libraries > 0 || failed_assets > 0 {
@@ -101,4 +77,60 @@ pub async fn install(
         });
     }
     Ok(())
+}
+
+/// Named settings for installing a version or a local manifest.
+#[derive(Clone, Debug)]
+pub struct InstallOptions {
+    pub version_id: Option<String>,
+    pub json_path: Option<PathBuf>,
+    pub versions: Option<PathBuf>,
+    pub libraries: Option<PathBuf>,
+    pub assets: Option<PathBuf>,
+    pub soft: bool,
+    pub download_client: bool,
+    pub download_libraries: bool,
+    pub download_assets: bool,
+    pub library_concurrency: usize,
+    pub asset_concurrency: usize,
+}
+impl Default for InstallOptions {
+    fn default() -> Self {
+        Self {
+            version_id: None,
+            json_path: None,
+            versions: None,
+            libraries: None,
+            assets: None,
+            soft: true,
+            download_client: true,
+            download_libraries: true,
+            download_assets: true,
+            library_concurrency: 16,
+            asset_concurrency: 32,
+        }
+    }
+}
+impl InstallOptions {
+    pub async fn install(self) -> Result<(), ErrorType> {
+        if self.version_id.is_some() && self.json_path.is_some() {
+            return Err(ErrorType::InvalidData(
+                "choose either version_id or json_path".into(),
+            ));
+        }
+        install(
+            self.version_id,
+            self.json_path,
+            self.versions,
+            self.libraries,
+            self.assets,
+            self.soft,
+            self.download_client,
+            self.download_libraries,
+            self.download_assets,
+            self.library_concurrency,
+            self.asset_concurrency,
+        )
+        .await
+    }
 }

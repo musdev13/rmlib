@@ -12,7 +12,7 @@ const TOKEN_URL: &str = "https://login.live.com/oauth20_token.srf";
 const SCOPE: &str = "XboxLive.signin offline_access";
 
 pub async fn request_device_code() -> Result<DeviceCode, AuthError> {
-    let response: DeviceCodeResponse = reqwest::Client::new()
+    let response: DeviceCodeResponse = musutils::http::client()
         .post(DEVICE_CODE_URL)
         .form(&[
             ("client_id", crate::CLIENT_ID),
@@ -37,7 +37,7 @@ pub async fn poll_device_code(
     dir: Option<&Path>,
     device: &DeviceCode,
 ) -> Result<MsTokens, AuthError> {
-    let client = reqwest::Client::new();
+    let client = musutils::http::client();
     let mut interval = device.interval.max(1);
 
     loop {

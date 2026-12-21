@@ -1,16 +1,15 @@
 use super::dto::*;
-use reqwest::Client;
 
 pub async fn login(
     login: String,
     passwd: String,
-) -> Result<AuthResult, Box<dyn std::error::Error>> {
-    let client = Client::new();
+) -> Result<AuthResult, Box<dyn std::error::Error + Send + Sync>> {
+    let client = musutils::http::client();
 
     let request_body = AuthRequest {
         username: &login,
         password: &passwd,
-        client_token: "93301754-cd11-4a00-bd50-f69dffaf4b0b",
+        client_token: crate::CLIENT_TOKEN,
         request_user: true,
     };
 
@@ -19,6 +18,7 @@ pub async fn login(
         .json(&request_body)
         .send()
         .await?
+        .error_for_status()?
         .json::<AuthApiResponse>()
         .await?;
 

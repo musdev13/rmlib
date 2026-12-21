@@ -16,7 +16,7 @@ impl ProfileKind {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Profile {
     pub username: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -28,4 +28,11 @@ pub struct Profile {
     pub xuid: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub has_license: Option<bool>,
+}
+impl std::fmt::Debug for Profile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Profile")
+            .field("username", &self.username)
+            .finish_non_exhaustive()
+    }
 }

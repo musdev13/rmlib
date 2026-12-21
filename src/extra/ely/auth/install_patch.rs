@@ -4,9 +4,10 @@ pub async fn install_patch(
     libs_path_option: Option<PathBuf>,
     is_json: bool,
 ) -> std::io::Result<()> {
-    let libs_path = musutils::fs::expand(
-        libs_path_option.unwrap_or_else(|| PathBuf::from(crate::core::config::get_libs_path())),
-    );
+    let libs_path = musutils::fs::expand(match libs_path_option {
+        Some(p) => p,
+        None => PathBuf::from(crate::core::config::get_libs_path().map_err(std::io::Error::other)?),
+    });
 
     let line = musutils::types::line::draw_colored('=', 35, musutils::color::Colors::Yellow);
 

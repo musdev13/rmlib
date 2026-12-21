@@ -1,5 +1,5 @@
 use super::paths::Paths;
 
-pub fn get_auth_path() -> String {
-    Paths::load().expect("failed to load paths config").auth
+pub fn get_auth_path() -> Result<String, musutils::fs::config::ConfigError> {
+    Ok(Paths::load()?.auth)
 }

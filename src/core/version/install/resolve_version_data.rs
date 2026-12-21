@@ -10,11 +10,6 @@ pub async fn resolve_version_data(
     json_path: Option<PathBuf>,
 ) -> Result<(String, String), ErrorType> {
     if let Some(version_id) = version_id {
-        println!(
-            "{}: fetching `{}`...",
-            musutils::types::Status::Task.as_colored_str(),
-            version_id
-        );
         let json_str = version::get_version_json(version_id.clone()).await?;
         return Ok((version_id, json_str));
     }

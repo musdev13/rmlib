@@ -22,3 +22,5 @@ pub use info_priority::info_priority;
 pub use scan::{resourcepacks_dir, scan, scan_dir};
 pub use scan_priority::{scan_priority, scan_priority_dir};
 pub use source::{FallbackPolicy, Field, Priority, Source, parse_fields};
+pub mod toggle;
+pub use toggle::{disable, enable, is_enabled, toggle};

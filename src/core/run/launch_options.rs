@@ -1,4 +1,4 @@
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct LaunchOptions {
     pub version_id: String,
     pub fabric_version: Option<String>,
@@ -52,5 +52,12 @@ impl Default for LaunchOptions {
 impl LaunchOptions {
     pub fn spawn_dir(&self) -> &str {
         self.spawn_path.as_deref().unwrap_or(&self.game_path)
+    }
+}
+impl std::fmt::Debug for LaunchOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LaunchOptions")
+            .field("username", &self.username)
+            .finish_non_exhaustive()
     }
 }

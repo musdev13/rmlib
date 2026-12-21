@@ -5,7 +5,7 @@ use super::helpers::*;
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rmlib_config_init(force: bool) -> i32 {
     catch_i32(|| {
-        crate::core::config::init(force);
+        crate::core::config::init(force).map_err(|e| e.to_string())?;
         Ok(())
     })
 }
@@ -13,25 +13,41 @@ pub unsafe extern "C" fn rmlib_config_init(force: bool) -> i32 {
 #[cfg(feature = "core")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rmlib_get_versions_path() -> *mut c_char {
-    catch_cstr(|| Ok(string_to_c(crate::core::config::get_versions_path())))
+    catch_cstr(|| {
+        Ok(string_to_c(
+            crate::core::config::get_versions_path().map_err(|e| e.to_string())?,
+        ))
+    })
 }
 
 #[cfg(feature = "core")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rmlib_get_libs_path() -> *mut c_char {
-    catch_cstr(|| Ok(string_to_c(crate::core::config::get_libs_path())))
+    catch_cstr(|| {
+        Ok(string_to_c(
+            crate::core::config::get_libs_path().map_err(|e| e.to_string())?,
+        ))
+    })
 }
 
 #[cfg(feature = "core")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rmlib_get_assets_path() -> *mut c_char {
-    catch_cstr(|| Ok(string_to_c(crate::core::config::get_assets_path())))
+    catch_cstr(|| {
+        Ok(string_to_c(
+            crate::core::config::get_assets_path().map_err(|e| e.to_string())?,
+        ))
+    })
 }
 
 #[cfg(feature = "core")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rmlib_get_auth_path() -> *mut c_char {
-    catch_cstr(|| Ok(string_to_c(crate::core::config::get_auth_path())))
+    catch_cstr(|| {
+        Ok(string_to_c(
+            crate::core::config::get_auth_path().map_err(|e| e.to_string())?,
+        ))
+    })
 }
 
 #[cfg(feature = "core")]
