@@ -19,6 +19,17 @@ pub async fn download_libraries(
     alibs: usize,
     soft: bool,
 ) -> Result<(), Vec<HttpError>> {
+    download_libraries_reporting(json, libs, _line, alibs, soft, &|_, _, _| {}).await
+}
+
+pub(crate) async fn download_libraries_reporting(
+    json: &serde_json::Value,
+    libs: &Path,
+    _line: &str,
+    alibs: usize,
+    soft: bool,
+    on_progress: &(dyn Fn(usize, usize, usize) + Send + Sync),
+) -> Result<(), Vec<HttpError>> {
     let mut downloader = AsyncDownloader::new(alibs, HashAlgo::Sha1);
     let mut seen = std::collections::HashSet::new();
     for a in artifacts(json, &context()).map_err(|e| vec![HttpError::Io(e)])? {
@@ -31,5 +42,5 @@ pub async fn download_libraries(
         }
         downloader.push(a.url, path, a.sha1, None, None);
     }
-    downloader.join().await
+    downloader.join_with_progress(on_progress).await
 }

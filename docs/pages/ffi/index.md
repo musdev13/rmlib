@@ -172,7 +172,7 @@ cc example.c -Ltarget/release -lrmlib -Wl,-rpath,target/release -o example
 | [Errors and Strings](error.md) | `rmlib_last_error`, `rmlib_string_free` |
 | [Config](config.md) | `rmlib_config_init`, `rmlib_get_versions_path`, `rmlib_get_libs_path`, `rmlib_get_assets_path`, `rmlib_paths_load`, `rmlib_paths_init` |
 | [Version](version.md) | `rmlib_version_fetch_list`, `rmlib_version_get_json`, `rmlib_version_get_json_url`, `rmlib_version_sort_by_type`, `rmlib_version_strip_version`, `rmlib_build_maven_path` |
-| [Installation](install.md) | `rmlib_version_install`, `rmlib_fabric_install`, `rmlib_fabric_fetch_list`, `rmlib_neoforge_install`, `rmlib_neoforge_fetch_list` |
+| [Installation](install.md) | `rmlib_version_install`, `rmlib_version_install_with_progress`, `rmlib_fabric_install`, `rmlib_fabric_fetch_list`, `rmlib_neoforge_install`, `rmlib_neoforge_fetch_list` |
 | [Run](run.md) | `rmlib_run_client`, `rmlib_build_argv`, `rmlib_build_command` |
 | [Ely.by](ely.md) | `rmlib_ely_login`, `rmlib_ely_install_patch`, `rmlib_start_beta_proxy`, `rmlib_proxy_guard_free` |
 

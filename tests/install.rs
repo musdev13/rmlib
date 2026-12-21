@@ -9,7 +9,7 @@ use std::path::Path;
 use common::{HomeGuard, TempDir, write_file};
 use rmlib::core::version::ErrorType;
 use rmlib::core::version::install::{
-    download_client_jar, extract_native_libraries, install, prepare_version_files,
+    InstallOptions, download_client_jar, extract_native_libraries, install, prepare_version_files,
     resolve_installation_paths,
 };
 
@@ -248,19 +248,19 @@ async fn install_from_local_json_without_downloads_ok() {
     let json_path = dir.write("1.20.1.json", br#"{"id":"1.20.1","mainClass":"Main"}"#);
     let versions = dir.join("versions");
 
-    install(
-        None,
-        Some(json_path),
-        Some(versions.clone()),
-        Some(dir.join("libs")),
-        Some(dir.join("assets")),
-        true,
-        false,
-        false,
-        false,
-        1,
-        1,
-    )
+    install(&InstallOptions {
+        version_id: None,
+        json_path: Some(json_path),
+        versions_path: Some(versions.clone()),
+        libs_path: Some(dir.join("libs")),
+        assets_path: Some(dir.join("assets")),
+        soft: true,
+        iclient: false,
+        ilibs: false,
+        iassets: false,
+        alibs: 1,
+        aassets: 1,
+    })
     .await
     .unwrap();
 
@@ -274,21 +274,22 @@ async fn install_with_broken_asset_index_is_incomplete() {
         "1.20.1.json",
         br#"{"id":"1.20.1","mainClass":"Main","assetIndex":{"id":"5"}}"#,
     );
+
     dir.write("assets/indexes/5.json", b"not json");
 
-    let err = install(
-        None,
-        Some(json_path),
-        Some(dir.join("versions")),
-        Some(dir.join("libs")),
-        Some(dir.join("assets")),
-        true,
-        false,
-        false,
-        true,
-        1,
-        1,
-    )
+    let err = install(&InstallOptions {
+        version_id: None,
+        json_path: Some(json_path),
+        versions_path: Some(dir.join("versions")),
+        libs_path: Some(dir.join("libs")),
+        assets_path: Some(dir.join("assets")),
+        soft: true,
+        iclient: false,
+        ilibs: false,
+        iassets: true,
+        alibs: 1,
+        aassets: 1,
+    })
     .await
     .unwrap_err();
     assert!(
@@ -307,19 +308,19 @@ async fn install_with_broken_asset_index_is_incomplete() {
 async fn install_without_source_errors() {
     let dir = TempDir::new("install_no_source");
 
-    let err = install(
-        None,
-        None,
-        Some(dir.join("versions")),
-        Some(dir.join("libs")),
-        Some(dir.join("assets")),
-        true,
-        false,
-        false,
-        false,
-        1,
-        1,
-    )
+    let err = install(&InstallOptions {
+        version_id: None,
+        json_path: None,
+        versions_path: Some(dir.join("versions")),
+        libs_path: Some(dir.join("libs")),
+        assets_path: Some(dir.join("assets")),
+        soft: true,
+        iclient: false,
+        ilibs: false,
+        iassets: false,
+        alibs: 1,
+        aassets: 1,
+    })
     .await
     .unwrap_err();
     assert!(matches!(err, ErrorType::NoSource), "got: {err}");

@@ -10,6 +10,16 @@ pub async fn process_assets(
     aassets: usize,
     soft: bool,
 ) -> Result<(), Vec<HttpError>> {
+    process_assets_reporting(version_json, assets_path, aassets, soft, &|_, _, _| {}).await
+}
+
+pub(crate) async fn process_assets_reporting(
+    version_json: &serde_json::Value,
+    assets_path: &Path,
+    aassets: usize,
+    soft: bool,
+    on_progress: &(dyn Fn(usize, usize, usize) + Send + Sync),
+) -> Result<(), Vec<HttpError>> {
     let asset_index_obj = version_json.get("assetIndex");
 
     let index_id = asset_index_obj
@@ -112,7 +122,7 @@ pub async fn process_assets(
         );
     }
 
-    assets_downloader.join().await?;
+    assets_downloader.join_with_progress(on_progress).await?;
     for (src, dst) in legacy_copies {
         if let Some(parent) = dst.parent() {
             fs::create_dir_all(parent).map_err(io)?;

@@ -3,6 +3,7 @@ use serde_json::Value;
 use musutils::http::HttpError;
 use std::path::PathBuf;
 
+use crate::core::version::install::InstallOptions;
 use crate::core::version::{ErrorType, with_path};
 
 pub async fn install(
@@ -25,19 +26,19 @@ pub async fn install(
     let aassets = 350;
     let json_path = None;
 
-    let base = crate::core::version::install::install(
-        Some(version_id.clone()),
+    let base = crate::core::version::install::install(&InstallOptions {
+        version_id: Some(version_id.clone()),
         json_path,
-        versions_path_option.clone(),
-        libs_path_option.clone(),
-        assets_path_option.clone(),
+        versions_path: versions_path_option.clone(),
+        libs_path: libs_path_option.clone(),
+        assets_path: assets_path_option.clone(),
         soft,
         iclient,
         ilibs,
         iassets,
         alibs,
         aassets,
-    )
+    })
     .await;
 
     // Failed downloads of the base version do not stop the install, they are returned at the end
