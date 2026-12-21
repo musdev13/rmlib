@@ -5,7 +5,7 @@ use super::helpers::*;
 use crate::core::run::LaunchOptions;
 
 #[cfg(feature = "core")]
-fn parse_run_options(v: &Value) -> Result<(LaunchOptions, bool), String> {
+pub(super) fn parse_run_options(v: &Value) -> Result<(LaunchOptions, bool), String> {
     let opts = LaunchOptions {
         version_id: get_str_field(v, "version_id").ok_or("missing version_id")?,
         fabric_version: get_str_field(v, "fabric_version"),

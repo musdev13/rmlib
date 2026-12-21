@@ -4,6 +4,8 @@ mod config;
 mod ely;
 #[cfg(feature = "fabric")]
 mod fabric;
+#[cfg(feature = "core")]
+mod game;
 mod helpers;
 mod install;
 mod lib;
@@ -27,6 +29,8 @@ pub use config::*;
 pub use ely::*;
 #[cfg(feature = "fabric")]
 pub use fabric::*;
+#[cfg(feature = "core")]
+pub use game::*;
 pub use install::*;
 pub use lib::*;
 #[cfg(feature = "modrinth")]

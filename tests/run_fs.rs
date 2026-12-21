@@ -1047,3 +1047,30 @@ async fn run_client_missing_version_json_errors() {
     let err = run_client(&options_for(&paths)).await.unwrap_err();
     assert!(err.contains("client json not found"), "got: {err}");
 }
+
+#[tokio::test]
+async fn spawn_client_missing_version_json_errors() {
+    let dir = TempDir::new("spawn_missing");
+    let paths = make_paths_with_json(&dir, minimal_version_json());
+    fs::remove_file(&paths.version_json).unwrap();
+
+    let err = rmlib::core::run::spawn_client(&options_for(&paths), true)
+        .await
+        .err()
+        .unwrap();
+    assert!(err.contains("client json not found"), "got: {err}");
+}
+
+#[tokio::test]
+async fn spawn_client_missing_java_errors() {
+    let dir = TempDir::new("spawn_no_java");
+    let paths = make_paths_with_json(&dir, minimal_version_json());
+    let mut opts = options_for(&paths);
+    opts.java_path = Some(dir.join("no-such-java").to_string_lossy().into_owned());
+
+    let err = rmlib::core::run::spawn_client(&opts, false)
+        .await
+        .err()
+        .unwrap();
+    assert!(err.contains("failed to execute java process"), "got: {err}");
+}

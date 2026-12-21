@@ -12,7 +12,7 @@ rmlib = { git = "https://github.com/musdev13/rmlib", default-features = false, f
 ```
 
 ```rust
-use rmlib::core::run::{build_argv, build_command, run_client, LaunchOptions};
+use rmlib::core::run::{build_argv, build_command, run_client, spawn_client, LaunchOptions, GameHandle, GameLine, GameStream};
 ```
 
 ## `LaunchOptions`
@@ -41,7 +41,7 @@ pub struct LaunchOptions {
 }
 ```
 
-Everything `core::config` + `core::run` need to assemble a launch. Taken by [`build_argv`](#build_argv), [`build_command`](#build_command) and [`run_client`](#run_client). Derives `Debug`, `Clone`, `PartialEq`.
+Everything `core::config` + `core::run` need to assemble a launch. Taken by [`build_argv`](#build_argv), [`build_command`](#build_command), [`run_client`](#run_client) and [`spawn_client`](#spawn_client). Derives `Debug`, `Clone`, `PartialEq`.
 
 | Field | Meaning |
 |---|---|
@@ -171,6 +171,8 @@ Assembles the command (exactly as `build_argv` would), then spawns a Java execut
 
 By default it uses `java` from `PATH`; set `java_path` to launch with a custom JDK.
 
+Same as [`spawn_client`](#spawn_client) without captured output, followed by [`GameHandle::wait`](#gamehandlewait). Waiting does **not** block a runtime thread.
+
 ### Behaviour
 
 1. Prints `Status::Task: preparing launch sequence...`.
@@ -179,10 +181,10 @@ By default it uses `java` from `PATH`; set `java_path` to launch with a custom J
 4. Resolves [`spawn_dir`](#launchoptionsspawn_dir) (tilde-expanded).
 5. Prints `Status::Inf: spawn dir - <path>`.
 6. Prints `Status::Task: spawning java process...`.
-7. Spawns `Command::new(&argv[0]).args(&argv[1..]).current_dir(spawn_dir)`.
+7. Spawns `argv[0]` with `argv[1..]` in that directory.
     - On spawn failure, returns `Err("failed to execute java process: <e>")`.
 8. Prints `Status::Ok: instance started successfully! Press Ctrl+C to exit.`.
-9. Calls `child.wait()`.
+9. Waits for the game to exit.
     - On success, prints `Status::Ok: game exited with status: <status>` and returns `Ok(status)`.
     - On error, returns `Err("error waiting for game process: <e>")`.
 
@@ -208,6 +210,124 @@ let status = run_client(&opts).await?;
 println!("game exited: {status}");
 ```
 
+## `spawn_client`
+
+```rust
+pub async fn spawn_client(opts: &LaunchOptions, capture_output: bool) -> Result<GameHandle, String>
+```
+
+Assembles the command (exactly as `build_argv` would), spawns a Java executable and returns without waiting for it to exit. Prints nothing.
+
+### Parameters
+
+| Parameter | Meaning |
+|---|---|
+| `opts` | The launch to start, see [`LaunchOptions`](#launchoptions). |
+| `capture_output` | If `true`, the game's stdout and stderr are read with [`GameHandle::next_line`](#gamehandlenext_line), stdin is closed, and on Windows no console window opens. If `false`, the game uses the stdin, stdout and stderr of the current process, as in `run_client`. |
+
+With `capture_output = true`, read the lines until `None` — unread lines accumulate in memory.
+
+### Returns
+
+- `Ok(GameHandle)` — the game was started.
+- `Err(String)` — the command could not be assembled, or `java` could not be spawned (`failed to execute java process: <e>`).
+
+Must be called from within a Tokio runtime.
+
+### Example
+
+```rust
+use std::sync::Arc;
+use rmlib::core::run::spawn_client;
+
+let game = Arc::new(spawn_client(&opts, true).await?);
+
+let log = Arc::clone(&game);
+tokio::spawn(async move {
+    while let Some(line) = log.next_line().await {
+        println!("[{:?}] {}", line.stream, line.text);
+    }
+});
+
+let status = game.wait().await?;
+println!("game exited: {status}");
+```
+
+## `GameHandle`
+
+```rust
+pub struct GameHandle { /* private */ }
+```
+
+Handle to a running game. Produced by [`spawn_client`](#spawn_client).
+
+- Every method takes `&self`, so the handle can be shared in an `Arc` — one task reads the output while another waits for the game or kills it.
+- Dropping the handle does **not** stop the game. It keeps running, but its exit status is no longer available.
+
+### `GameHandle::pid`
+
+```rust
+pub fn pid(&self) -> Option<u32>
+```
+
+Returns the process ID, or `None` if the OS did not report one.
+
+### `GameHandle::next_line`
+
+```rust
+pub async fn next_line(&self) -> Option<GameLine>
+```
+
+Waits for the next output line and returns it without the line break.
+
+- Returns `None` once the game has closed its output, or immediately if the output is not captured.
+- Bytes that are not valid UTF-8 are replaced — the game may log in the system code page.
+
+### `GameHandle::kill`
+
+```rust
+pub fn kill(&self)
+```
+
+Kills the game process. Returns immediately; use `wait` to know when the process has exited.
+
+### `GameHandle::wait`
+
+```rust
+pub async fn wait(&self) -> Result<ExitStatus, String>
+```
+
+Waits for the game to exit. Can be called more than once and from several tasks.
+
+Returns:
+
+- `Ok(ExitStatus)` — the game exited.
+- `Err(String)` — waiting for the process failed (`error waiting for game process: <e>`).
+
+### `GameHandle::try_wait`
+
+```rust
+pub fn try_wait(&self) -> Option<Result<ExitStatus, String>>
+```
+
+Same as `wait`, but does not wait — returns `None` while the game is still running.
+
+## `GameLine`
+
+```rust
+pub struct GameLine {
+    pub stream: GameStream,
+    pub text: String,
+}
+```
+
+One line of the game's output. Derives `Debug`, `Clone`, `PartialEq`, `Eq`, `Serialize`.
+
+| Field | Meaning |
+|---|---|
+| `stream` | `GameStream::Stdout` or `GameStream::Stderr`. Serialized as `"stdout"` / `"stderr"`. |
+| `text` | The line without the line break. |
+
 ## Dry-run vs real launch
 
 | Goal | Function |
@@ -215,8 +335,9 @@ println!("game exited: {status}");
 | Inspect the full argv before launching | `build_argv` → `Vec<String>` |
 | Print a shell-ish one-liner | `build_command` → `String` |
 | Actually start the game | `run_client` |
+| Start the game and read its output or kill it | `spawn_client` → `GameHandle` |
 
-`build_argv` and `build_command` do not touch the filesystem beyond reading the version JSON and checking library presence (`prepare_paths` / `verify_libraries`). `run_client` spawns a process.
+`build_argv` and `build_command` do not touch the filesystem beyond reading the version JSON and checking library presence (`prepare_paths` / `verify_libraries`). `run_client` and `spawn_client` spawn a process.
 
 ## Error handling
 
