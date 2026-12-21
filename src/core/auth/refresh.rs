@@ -6,7 +6,7 @@ use super::store::save_tokens_at;
 
 const TOKEN_URL: &str = "https://login.live.com/oauth20_token.srf";
 
-pub async fn refresh_at(dir: Option<&Path>, refresh_token: &str) -> Result<MsTokens, AuthError> {
+pub async fn refresh_tokens(refresh_token: &str) -> Result<MsTokens, AuthError> {
     let client = reqwest::Client::new();
 
     let response = client
@@ -31,11 +31,15 @@ pub async fn refresh_at(dir: Option<&Path>, refresh_token: &str) -> Result<MsTok
     }
 
     let tokens: TokenResponse = serde_json::from_str(&text)?;
-    let tokens = MsTokens {
+    Ok(MsTokens {
         access_token: tokens.access_token,
         refresh_token: tokens.refresh_token,
         expires_in: tokens.expires_in,
-    };
+    })
+}
+
+pub async fn refresh_at(dir: Option<&Path>, refresh_token: &str) -> Result<MsTokens, AuthError> {
+    let tokens = refresh_tokens(refresh_token).await?;
     save_tokens_at(dir, &tokens)?;
     Ok(tokens)
 }

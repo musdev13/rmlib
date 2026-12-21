@@ -8,8 +8,11 @@ use common::{HomeGuard, TempDir};
 use rmlib::extra::profiles::{
     InstanceConfig, Profile, ProfileError, ProfileKind, delete_profile_at, instance_default_path,
     list_profiles_at, load_instance, load_profile_at, profile_path_at, profiles_dir_at,
-    save_instance, save_profile_at,
+    refresh_ms_profile_at, save_instance, save_profile_at,
 };
+
+// 2100-01-01
+const FAR_FUTURE: u64 = 4_102_444_800;
 
 fn sample(kind: ProfileKind) -> Profile {
     match kind {
@@ -20,6 +23,8 @@ fn sample(kind: ProfileKind) -> Profile {
             client_token: Some("ely-client".to_string()),
             xuid: None,
             has_license: None,
+            refresh_token: None,
+            expires_at: None,
         },
         ProfileKind::Ms => Profile {
             username: "Musek".to_string(),
@@ -28,6 +33,8 @@ fn sample(kind: ProfileKind) -> Profile {
             client_token: None,
             xuid: Some("ms-xuid".to_string()),
             has_license: Some(true),
+            refresh_token: Some("ms-refresh".to_string()),
+            expires_at: Some(FAR_FUTURE),
         },
     }
 }
@@ -237,12 +244,157 @@ fn profile_serde_omits_optional_none() {
         client_token: None,
         xuid: None,
         has_license: None,
+        refresh_token: None,
+        expires_at: None,
     })
     .unwrap();
     assert_eq!(value["username"], "u");
     assert_eq!(value["access_token"], "t");
     assert!(value.get("uuid").is_none());
     assert!(value.get("client_token").is_none());
+    assert!(value.get("refresh_token").is_none());
+    assert!(value.get("expires_at").is_none());
+}
+
+#[test]
+fn profile_without_refresh_fields_loads() {
+    let home = TempDir::new("prof_old_format");
+    let _guard = HomeGuard::new(home.path());
+
+    let path = profile_path_at(None, ProfileKind::Ms, "Musek").unwrap();
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(
+        &path,
+        br#"{"username":"Musek","uuid":"u","access_token":"tok","xuid":"x","has_license":true}"#,
+    )
+    .unwrap();
+
+    let loaded = load_profile_at(None, ProfileKind::Ms, "Musek")
+        .unwrap()
+        .expect("profile");
+    assert_eq!(loaded.access_token, "tok");
+    assert!(loaded.refresh_token.is_none());
+    assert!(loaded.expires_at.is_none());
+}
+
+#[test]
+fn profile_refresh_fields_are_saved() {
+    let home = TempDir::new("prof_refresh_fields");
+    let _guard = HomeGuard::new(home.path());
+
+    let path = save_profile_at(None, ProfileKind::Ms, &sample(ProfileKind::Ms)).unwrap();
+    let value: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
+    assert_eq!(value["refresh_token"], "ms-refresh");
+    assert_eq!(value["expires_at"], FAR_FUTURE);
+}
+
+#[tokio::test]
+async fn refresh_ms_fresh_profile_is_returned_as_is() {
+    let dir = TempDir::new("prof_refresh_fresh");
+
+    let profile = sample(ProfileKind::Ms);
+    let path = save_profile_at(Some(dir.path()), ProfileKind::Ms, &profile).unwrap();
+    let before = fs::read_to_string(&path).unwrap();
+
+    let refreshed = refresh_ms_profile_at(Some(dir.path()), "Musek")
+        .await
+        .unwrap();
+    assert_eq!(refreshed, profile);
+    assert_eq!(fs::read_to_string(&path).unwrap(), before);
+}
+
+#[tokio::test]
+async fn refresh_ms_expired_without_refresh_token_errors() {
+    let dir = TempDir::new("prof_refresh_no_token");
+
+    let profile = Profile {
+        refresh_token: None,
+        expires_at: Some(0),
+        ..sample(ProfileKind::Ms)
+    };
+    let path = save_profile_at(Some(dir.path()), ProfileKind::Ms, &profile).unwrap();
+    let before = fs::read_to_string(&path).unwrap();
+
+    let err = refresh_ms_profile_at(Some(dir.path()), "Musek")
+        .await
+        .unwrap_err();
+    assert!(matches!(err, ProfileError::NoRefreshToken), "got: {err}");
+    assert_eq!(fs::read_to_string(&path).unwrap(), before);
+}
+
+#[tokio::test]
+async fn refresh_ms_old_profile_without_refresh_token_errors() {
+    let dir = TempDir::new("prof_refresh_old");
+
+    let profile = Profile {
+        refresh_token: None,
+        expires_at: None,
+        ..sample(ProfileKind::Ms)
+    };
+    save_profile_at(Some(dir.path()), ProfileKind::Ms, &profile).unwrap();
+
+    let err = refresh_ms_profile_at(Some(dir.path()), "Musek")
+        .await
+        .unwrap_err();
+    assert!(matches!(err, ProfileError::NoRefreshToken), "got: {err}");
+}
+
+#[tokio::test]
+async fn refresh_ms_missing_profile_errors() {
+    let dir = TempDir::new("prof_refresh_missing");
+
+    let err = refresh_ms_profile_at(Some(dir.path()), "Ghost")
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, ProfileError::NotFound(ref name) if name == "Ghost"),
+        "got: {err}"
+    );
+}
+
+#[tokio::test]
+async fn refresh_ms_ignores_ely_profile() {
+    let dir = TempDir::new("prof_refresh_ely");
+
+    save_profile_at(
+        Some(dir.path()),
+        ProfileKind::Ely,
+        &sample(ProfileKind::Ely),
+    )
+    .unwrap();
+
+    let err = refresh_ms_profile_at(Some(dir.path()), "Musek")
+        .await
+        .unwrap_err();
+    assert!(matches!(err, ProfileError::NotFound(_)), "got: {err}");
+}
+
+#[tokio::test]
+async fn refresh_ms_invalid_username_errors() {
+    let dir = TempDir::new("prof_refresh_bad_name");
+
+    let err = refresh_ms_profile_at(Some(dir.path()), "../evil")
+        .await
+        .unwrap_err();
+    assert!(matches!(err, ProfileError::Io(_)), "got: {err}");
+}
+
+#[test]
+fn profile_error_new_variants_display() {
+    assert_eq!(
+        ProfileError::NotFound("Ghost".to_string()).to_string(),
+        "profile not found: Ghost"
+    );
+    assert_eq!(
+        ProfileError::NoRefreshToken.to_string(),
+        "profile has no refresh token"
+    );
+
+    let err = ProfileError::from(rmlib::core::auth::AuthError::DeviceCodeExpired);
+    assert!(matches!(err, ProfileError::Auth(_)));
+    assert_eq!(err.to_string(), "auth error: device code expired");
+    assert!(std::error::Error::source(&err).is_some());
 }
 
 #[test]

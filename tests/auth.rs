@@ -113,6 +113,7 @@ fn mc_profile_serializes_all_fields() {
         access_token: "token".to_string(),
         xuid: "xuid".to_string(),
         has_license: true,
+        expires_in: Some(86400),
     };
     let value = serde_json::to_value(&profile).unwrap();
     assert_eq!(value["username"], "Steve");
@@ -120,6 +121,7 @@ fn mc_profile_serializes_all_fields() {
     assert_eq!(value["access_token"], "token");
     assert_eq!(value["xuid"], "xuid");
     assert_eq!(value["has_license"], true);
+    assert_eq!(value["expires_in"], 86400);
 }
 
 #[test]
@@ -130,11 +132,13 @@ fn no_license_profile_shape() {
         access_token: "no_license".to_string(),
         xuid: "real_xuid".to_string(),
         has_license: false,
+        expires_in: None,
     };
     let value = serde_json::to_value(&profile).unwrap();
     assert_eq!(value["username"], "no_license");
     assert_eq!(value["has_license"], false);
     assert_eq!(value["xuid"], "real_xuid");
+    assert!(value["expires_in"].is_null());
 }
 
 #[test]

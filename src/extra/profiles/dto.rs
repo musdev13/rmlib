@@ -28,4 +28,8 @@ pub struct Profile {
     pub xuid: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub has_license: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refresh_token: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<u64>,
 }

@@ -66,6 +66,7 @@ pub async fn get_profile(ms_access_token: &str) -> Result<McProfile, AuthError> 
             access_token: "no_license".to_string(),
             xuid,
             has_license: false,
+            expires_in: None,
         });
     }
 
@@ -84,6 +85,7 @@ pub async fn get_profile(ms_access_token: &str) -> Result<McProfile, AuthError> 
             access_token: mc_login.access_token,
             xuid,
             has_license: false,
+            expires_in: mc_login.expires_in,
         });
     }
 
@@ -95,5 +97,6 @@ pub async fn get_profile(ms_access_token: &str) -> Result<McProfile, AuthError> 
         access_token: mc_login.access_token,
         xuid,
         has_license: true,
+        expires_in: mc_login.expires_in,
     })
 }
