@@ -7,6 +7,8 @@ const DEVICE_URL: &str = "https://account.ely.by/api/oauth2/v1/devicecode";
 const TOKEN_URL: &str = "https://account.ely.by/api/oauth2/v1/token";
 const PROFILE_URL: &str = "https://account.ely.by/api/mojang/services/minecraft/profile";
 const SCOPE: &str = "account_info minecraft_server_session";
+/// Public OAuth client registered for the rml launcher. This identifier is not a secret.
+pub const ELY_CLIENT_ID: &str = "rml";
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct ElyDeviceCode {
@@ -31,10 +33,7 @@ pub async fn login_with_browser<F>(on_code: F) -> Result<AuthResult, Box<dyn Err
 where
     F: FnOnce(&ElyDeviceCode),
 {
-    let client_id = std::env::var("RML_ELY_CLIENT_ID").map_err(
-        |_| "Ely.by browser login needs a registered public OAuth client; set RML_ELY_CLIENT_ID",
-    )?;
-    login_with_browser_with_client_id(&client_id, on_code).await
+    login_with_browser_with_client_id(ELY_CLIENT_ID, on_code).await
 }
 
 /// Authorize with a registered Ely.by public OAuth client and return an Ely.by Minecraft session.
