@@ -1,6 +1,6 @@
 # core::version::install
 
-Downloading and installing a Minecraft version: client JAR, libraries, assets, native libraries.
+Downloading and installing a Minecraft version: client JAR, libraries, assets, native libraries and Java.
 
 The full install process for a vanilla version:
 
@@ -11,6 +11,7 @@ The full install process for a vanilla version:
 5. `download_libraries` — fetch all libraries (with SHA-1 verification).
 6. `extract_native_libraries` — unpack `.so` / `.dll` / `.dylib` from the libraries into `natives/`.
 7. `process_assets` — fetch the asset index and all asset objects.
+8. [`install_java`](java.md#install_java) — install the Java the version needs into `runtime_path`.
 
 `install` orchestrates all of the above; `install_with` does the same and reports progress.
 
@@ -49,11 +50,13 @@ Installs a vanilla Minecraft version. Same as [`install_with`](#install_with) wi
 - Prints progress messages (`Status::Ok` / `Status::Task` / `Status::Err` in colored output) to stdout / stderr.
 - Stops at the first fatal error — in `resolve_version_data`, `resolve_installation_paths`, `prepare_version_files`, the version JSON itself, or `download_client_jar`.
 - Library and asset downloads are **not** fatal. Each phase collects errors and prints them; the install continues and completes with a summary. Rerunning with the same parameters (and `soft = true`) resumes from where it left off.
+- Java is installed last and is **not** fatal either: the game files are useful with any Java. A failure is printed and returned at the end.
 
 ### Returns
 
 - `Ok(())` — every requested component was installed.
 - `Err(ErrorType::Incomplete { libraries, assets })` — the install completed, but some downloads failed. The fields hold the number of failed libraries and assets. An asset index that cannot be read counts as one asset.
+- `Err(ErrorType::Java(_))` — the game files are installed, but Java is not, see [`install_java`](java.md#install_java). If downloads failed too, `Incomplete` is returned instead.
 - `Err(ErrorType)` — a fatal error, see [Error type](version.md#error-type).
 
 ### Example
@@ -125,6 +128,8 @@ pub struct InstallOptions {
     pub iclient: bool,
     pub ilibs: bool,
     pub iassets: bool,
+    pub ijava: bool,
+    pub runtime_path: Option<PathBuf>,
     pub alibs: usize,
     pub aassets: usize,
 }
@@ -143,10 +148,12 @@ The settings of [`install`](#install) and [`install_with`](#install_with). Deriv
 | `iclient` | Download the client JAR. |
 | `ilibs` | Download libraries and extract natives. |
 | `iassets` | Download the asset index and asset objects. |
+| `ijava` | Install the Java the version needs, see [`core::java`](java.md). |
+| `runtime_path` | Override the Java runtimes directory. `None` uses `runtime_path` from `paths.json`. |
 | `alibs` | Max concurrent library downloads. Suggested `150`. |
 | `aassets` | Max concurrent asset downloads. Suggested `350`. |
 
-`Default` sets `soft`, `iclient`, `ilibs` and `iassets` to `true`, `alibs` to `150` and `aassets` to `350`; every other field is `None`. These are the same defaults as in [`rmlib_version_install`](../ffi/install.md#rmlib_version_install).
+`Default` sets `soft`, `iclient`, `ilibs`, `iassets` and `ijava` to `true`, `alibs` to `150` and `aassets` to `350`; every other field is `None`. These are the same defaults as in [`rmlib_version_install`](../ffi/install.md#rmlib_version_install).
 
 ## `InstallEvent`
 
@@ -179,6 +186,7 @@ pub enum InstallStage {
     Libraries,
     Natives,
     Assets,
+    Java,
 }
 ```
 
@@ -191,6 +199,7 @@ The stages of an install, in the order they run.
 | `Libraries` | `ilibs = false` |
 | `Natives` | `ilibs = false` |
 | `Assets` | `iassets = false` |
+| `Java` | `ijava = false` |
 
 ## `resolve_version_data`
 

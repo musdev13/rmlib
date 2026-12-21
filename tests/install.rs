@@ -256,6 +256,7 @@ async fn install_from_local_json_without_downloads_ok() {
         iclient: false,
         ilibs: false,
         iassets: false,
+        ijava: false,
         alibs: 1,
         aassets: 1,
         ..InstallOptions::default()
@@ -283,6 +284,7 @@ async fn install_with_broken_asset_index_is_incomplete() {
         iclient: false,
         ilibs: false,
         iassets: true,
+        ijava: false,
         alibs: 1,
         aassets: 1,
         ..InstallOptions::default()
@@ -366,6 +368,7 @@ fn local_install(dir: &TempDir, version_json: &serde_json::Value) -> InstallOpti
         assets_path: Some(dir.join("assets")),
         iclient: false,
         iassets: false,
+        ijava: false,
         alibs: 1,
         ..Default::default()
     }
@@ -376,7 +379,8 @@ fn install_options_default_values() {
     let d = InstallOptions::default();
     assert_eq!(d.version_id, None);
     assert_eq!(d.json_path, None);
-    assert!(d.soft && d.iclient && d.ilibs && d.iassets);
+    assert!(d.soft && d.iclient && d.ilibs && d.iassets && d.ijava);
+    assert_eq!(d.runtime_path, None);
     assert_eq!((d.alibs, d.aassets), (150, 350));
 }
 

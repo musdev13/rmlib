@@ -8,6 +8,8 @@ mod fabric;
 mod game;
 mod helpers;
 mod install;
+#[cfg(feature = "core")]
+mod java;
 mod lib;
 #[cfg(feature = "modrinth")]
 mod modrinth;
@@ -32,6 +34,8 @@ pub use fabric::*;
 #[cfg(feature = "core")]
 pub use game::*;
 pub use install::*;
+#[cfg(feature = "core")]
+pub use java::*;
 pub use lib::*;
 #[cfg(feature = "modrinth")]
 pub use modrinth::*;

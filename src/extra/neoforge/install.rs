@@ -38,11 +38,15 @@ pub async fn install(
         iassets,
         alibs,
         aassets,
+        ..InstallOptions::default()
     })
     .await;
 
-    // Failed downloads of the base version do not stop the install, they are returned at the end
-    if !matches!(base, Ok(()) | Err(ErrorType::Incomplete { .. })) {
+    // Failed downloads and Java of the base version are returned at the end, the install goes on
+    if !matches!(
+        base,
+        Ok(()) | Err(ErrorType::Incomplete { .. }) | Err(ErrorType::Java(_))
+    ) {
         return base;
     }
 
@@ -79,7 +83,9 @@ pub async fn install(
 
     println!("{}", line.clone());
 
-    let result = match run_installer(&temp_dir, &neoforge_version, &line).await {
+    // The installer needs the Java of the base version, which the base install has set up
+    let java = installed_java(&versions_path, &version_id).unwrap_or_else(|| PathBuf::from("java"));
+    let result = match run_installer(&temp_dir, &neoforge_version, &java, &line).await {
         Ok(()) => move_installed_files(
             &temp_dir.join("fakemc"),
             &versions_path,
@@ -110,6 +116,7 @@ pub async fn install(
 async fn run_installer(
     temp_dir: &Path,
     neoforge_version: &str,
+    java: &Path,
     line: &str,
 ) -> Result<(), ErrorType> {
     let installer_url = format!(
@@ -169,7 +176,7 @@ async fn run_installer(
         musutils::types::Status::Task.as_colored_str()
     );
 
-    let status = Command::new("java")
+    let status = Command::new(java)
         .current_dir(temp_dir)
         .arg("-jar")
         .arg(&installer_filename)
@@ -192,6 +199,17 @@ async fn run_installer(
     println!("{}", line);
 
     Ok(())
+}
+
+fn installed_java(versions_path: &Path, version_id: &str) -> Option<PathBuf> {
+    let json_path = versions_path
+        .join(version_id)
+        .join(format!("{version_id}.json"));
+    let json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(json_path).ok()?).ok()?;
+    let runtime_path = crate::core::config::Paths::load().ok()?.runtime_pathbuf();
+    let req = crate::core::java::required_java(&json);
+    crate::core::java::find_java(&req.component, &runtime_path)
 }
 
 fn move_installed_files(

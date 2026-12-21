@@ -133,11 +133,40 @@ where
         }
     }
 
+    let mut java_error = None;
+    if opts.ijava {
+        println!("{}", line.clone());
+        let runtime_path = match &opts.runtime_path {
+            Some(path) => Ok(musutils::fs::expand(path)),
+            // Only the Java stage fails: the other paths may be given without a config
+            None => crate::core::config::Paths::load()
+                .map(|p| p.runtime_pathbuf())
+                .map_err(|e| ErrorType::Java(format!("cannot read runtime_path: {e}"))),
+        };
+        let req = crate::core::java::required_java(&version_json);
+        let result = match runtime_path {
+            Ok(path) => {
+                crate::core::java::install_java(&req, &path, opts.soft, opts.alibs, &on_event)
+                    .await
+                    .map(|_| ())
+            }
+            Err(e) => Err(e),
+        };
+        if let Err(e) = result {
+            eprintln!("{}: {}", musutils::types::Status::Err.as_colored_str(), e);
+            java_error = Some(e);
+        }
+    }
+
     if failed_libraries > 0 || failed_assets > 0 {
         return Err(ErrorType::Incomplete {
             libraries: failed_libraries,
             assets: failed_assets,
         });
     }
-    Ok(())
+    // Java goes last and does not stop the install: the game files are useful with any Java
+    match java_error {
+        Some(e) => Err(e),
+        None => Ok(()),
+    }
 }

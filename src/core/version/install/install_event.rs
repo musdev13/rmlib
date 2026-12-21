@@ -8,6 +8,7 @@ pub enum InstallStage {
     Libraries,
     Natives,
     Assets,
+    Java,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

@@ -6,20 +6,28 @@ use serde_json::{Value, json};
 use musutils::fs::config::{Config, ConfigError};
 
 const DEFAULT_AUTH_PATH: &str = "~/rml/auth";
+const DEFAULT_RUNTIME_PATH: &str = "~/rml/runtime";
 
 pub static DEFAULT_PATHS_CONFIG: LazyLock<Value> = LazyLock::new(|| {
     json!({
         "versions_path": "~/rml/versions",
         "assets_path": "~/rml/assets",
         "libs_path": "~/rml/libs",
-        "auth_path": DEFAULT_AUTH_PATH
+        "auth_path": DEFAULT_AUTH_PATH,
+        "runtime_path": DEFAULT_RUNTIME_PATH
     })
 });
 
 pub(crate) const APP_NAME: &str = "rml";
 pub(crate) const FILE_NAME: &str = "paths.json";
 
-const REQUIRED_KEYS: [&str; 4] = ["versions_path", "libs_path", "assets_path", "auth_path"];
+const REQUIRED_KEYS: [&str; 5] = [
+    "versions_path",
+    "libs_path",
+    "assets_path",
+    "auth_path",
+    "runtime_path",
+];
 
 #[derive(Debug, Clone)]
 pub struct Paths {
@@ -27,6 +35,7 @@ pub struct Paths {
     pub libs: String,
     pub assets: String,
     pub auth: String,
+    pub runtime: String,
 }
 
 impl Paths {
@@ -34,16 +43,19 @@ impl Paths {
         let default =
             serde_json::to_string_pretty(&*DEFAULT_PATHS_CONFIG).map_err(ConfigError::Parse)?;
         let cfg = Config::load_or_create(APP_NAME, FILE_NAME, &default)?;
-        let auth = match cfg.get_as::<String>("auth_path") {
-            Ok(value) => value,
-            Err(ConfigError::KeyNotFound(_)) => DEFAULT_AUTH_PATH.to_string(),
-            Err(e) => return Err(e),
+        let optional = |key: &str, default: &str| match cfg.get_as::<String>(key) {
+            Ok(value) => Ok(value),
+            Err(ConfigError::KeyNotFound(_)) => Ok(default.to_string()),
+            Err(e) => Err(e),
         };
+        let auth = optional("auth_path", DEFAULT_AUTH_PATH)?;
+        let runtime = optional("runtime_path", DEFAULT_RUNTIME_PATH)?;
         Ok(Self {
             versions: cfg.get_as::<String>("versions_path")?,
             libs: cfg.get_as::<String>("libs_path")?,
             assets: cfg.get_as::<String>("assets_path")?,
             auth,
+            runtime,
         })
     }
 
@@ -90,5 +102,9 @@ impl Paths {
 
     pub fn auth_pathbuf(&self) -> PathBuf {
         musutils::fs::expand(&self.auth)
+    }
+
+    pub fn runtime_pathbuf(&self) -> PathBuf {
+        musutils::fs::expand(&self.runtime)
     }
 }

@@ -36,6 +36,7 @@ pub struct LaunchOptions {
     pub game_path: String,
     pub spawn_path: Option<String>,
     pub java_path: Option<String>,
+    pub runtime_path: Option<String>,
     pub custom_jvm_args: Vec<String>,
     pub custom_game_args: Vec<String>,
 }
@@ -61,7 +62,8 @@ Everything `core::config` + `core::run` need to assemble a launch. Taken by [`bu
 | `native_path` | Natives directory. |
 | `game_path` | Game directory. |
 | `spawn_path` | The working directory for the spawned `java` process. `None` uses `game_path`. `~` and `..` are handled by `musutils::fs::expand`. |
-| `java_path` | Path to a Java executable (e.g. `/usr/lib/jvm/temurin-21/bin/java`), used as `argv[0]`. `None` (or an empty string) uses `java` from `PATH`. |
+| `java_path` | Path to a Java executable (e.g. `/usr/lib/jvm/temurin-21/bin/java`), used as `argv[0]`. `None` (or an empty string) uses the Java installed in `runtime_path`, then a fitting Java on the system (see [`find_system_java`](../java.md#find_system_java)), else `java` from `PATH`. |
+| `runtime_path` | Java runtimes directory (see [`core::java`](../java.md)). If set and `java_path` is not, the Java of the version installed there is used, else a fitting Java on the system. `None` looks for neither and uses `java` from `PATH`. |
 | `custom_jvm_args` | Extra JVM args appended at the end. |
 | `custom_game_args` | Extra game args appended at the end. |
 
@@ -119,7 +121,7 @@ Internally:
 5. `build_launch_context(...)`.
 6. `build_arguments(...)`.
 7. `assemble_argv(main_class, arguments, &context)`.
-8. If `java_path` is set and non-empty, it replaces `argv[0]`.
+8. If `java_path` is set and non-empty, it replaces `argv[0]`. Otherwise, if `runtime_path` is set and the Java of the version is installed there, that Java does.
 
 ### Returns
 
@@ -169,7 +171,7 @@ pub async fn run_client(opts: &LaunchOptions) -> Result<ExitStatus, String>
 
 Assembles the command (exactly as `build_argv` would), then spawns a Java executable and waits for it to exit.
 
-By default it uses `java` from `PATH`; set `java_path` to launch with a custom JDK.
+By default it uses `java` from `PATH`; set `runtime_path` to use the Java installed by [`core::java`](../java.md), or `java_path` to launch with a custom JDK.
 
 Same as [`spawn_client`](#spawn_client) without captured output, followed by [`GameHandle::wait`](#gamehandlewait). Waiting does **not** block a runtime thread.
 

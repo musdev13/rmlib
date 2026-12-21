@@ -42,6 +42,8 @@ Installs a vanilla Minecraft version — same as `core::version::install::instal
   "iclient": true,
   "ilibs": true,
   "iassets": true,
+  "ijava": true,
+  "runtime_path": null,
   "alibs": 150,
   "aassets": 350
 }
@@ -58,6 +60,8 @@ Installs a vanilla Minecraft version — same as `core::version::install::instal
 | `iclient` | bool | `true` | Download the client JAR. |
 | `ilibs` | bool | `true` | Download libraries + extract natives. |
 | `iassets` | bool | `true` | Download assets. |
+| `ijava` | bool | `true` | Install the Java the version needs, see [FFI — Java](java.md). |
+| `runtime_path` | string or `null` | config default | Override the Java runtimes directory. |
 | `alibs` | number | `150` | Max concurrent library downloads. |
 | `aassets` | number | `350` | Max concurrent asset downloads. |
 
@@ -96,7 +100,7 @@ if rc != 0:
     lib.rmlib_string_free(err)
 ```
 
-**Network required.** The install downloads the version JSON, client JAR, libraries and assets.
+**Network required.** The install downloads the version JSON, client JAR, libraries, assets and Java.
 
 ## `rmlib_version_install_with_progress`
 
@@ -153,7 +157,7 @@ opts = {"version_id": "1.20.1"}
 rc = lib.rmlib_version_install_with_progress(json.dumps(opts).encode(), on_event, None)
 ```
 
-**Network required.** The install downloads the version JSON, client JAR, libraries and assets.
+**Network required.** The install downloads the version JSON, client JAR, libraries, assets and Java.
 
 ## `rmlib_fabric_install`
 

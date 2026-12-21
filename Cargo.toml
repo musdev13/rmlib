@@ -20,6 +20,8 @@ clap = { version = "4.6", features = ["derive"] }
 zip = "9.1"
 sha1 = "0.11.0"
 sha2 = "0.10"
+flate2 = "1.1"
+tar = { version = "0.4", default-features = false }
 reqwest = { version = "0.13.5", features = ["blocking", "json", "form", "query"] }
 roxmltree = "=0.18.1"
 toml = "0.8"
