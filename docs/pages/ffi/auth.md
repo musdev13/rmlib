@@ -211,3 +211,18 @@ Pass a `dir` to any `_at` variant to keep a separate account/session in a custom
 - [Errors and Strings](error.md) — reading `rmlib_last_error` and freeing strings
 - [Auth](../core/auth.md) — the Rust-side behavior, token storage and `McProfile` shape
 - [Ely.by](ely.md) — the alternative (non-official) auth flow
+## Step-by-step device-code authentication
+
+These exports let a host application display Microsoft's device code and poll for completion itself. All returned strings are allocated by `rmlib`; release them with `rmlib_string_free`. On failure, string-returning functions return `NULL` and set `rmlib_last_error`.
+
+```c
+char *rmlib_ms_auth_request_device_code(void);
+char *rmlib_ms_auth_poll_device_code(const char *device_code_json);
+char *rmlib_ms_auth_get_profile(const char *access_token);
+char *rmlib_ms_auth_load_tokens(void);
+int32_t rmlib_ms_auth_save_tokens(const char *tokens_json);
+```
+
+`request_device_code` returns the serialized `DeviceCode` (including `user_code`, `verification_uri`, and `expires_in`). Pass that JSON unchanged to `poll_device_code`; it returns the serialized `MsTokens` once authentication completes. Pass `MsTokens.access_token` to `get_profile` for the Minecraft profile. `load_tokens` reads the saved `ms.json`; `save_tokens` accepts the serialized `MsTokens` and writes it to the configured auth directory. These calls do not perform interactive terminal I/O.
+
+The `device_code_json` and `tokens_json` arguments must be valid NUL-terminated UTF-8 JSON for the corresponding Rust type. The token strings are credentials; avoid logging or exposing them.
