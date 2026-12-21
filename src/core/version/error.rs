@@ -16,6 +16,7 @@ pub enum ErrorType {
     Incomplete { libraries: usize, assets: usize },
     Installer(String),
     Java(String),
+    Cancelled,
 }
 
 impl fmt::Display for ErrorType {
@@ -34,6 +35,7 @@ impl fmt::Display for ErrorType {
             ),
             ErrorType::Installer(msg) => write!(f, "mod loader installer failed: {msg}"),
             ErrorType::Java(msg) => write!(f, "java runtime install failed: {msg}"),
+            ErrorType::Cancelled => write!(f, "operation cancelled"),
         }
     }
 }

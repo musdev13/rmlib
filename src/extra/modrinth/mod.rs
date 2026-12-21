@@ -15,4 +15,5 @@ pub use error::ModrinthError;
 pub use facets::{
     FacetBuilder, build_query, normalize_limit, page_to_offset, search_index_from_str,
 };
+pub use install::install_mrpack;
 pub use search::{SearchOptions, search};

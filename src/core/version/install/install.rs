@@ -136,3 +136,22 @@ where
         None => Ok(()),
     }
 }
+
+/// Like [`install_with`], but cancels in-flight work when the token is cancelled.
+pub async fn install_with_cancel<F>(
+    opts: &InstallOptions,
+    cancellation: &crate::core::cancellation::CancellationToken,
+    on_event: F,
+) -> Result<(), ErrorType>
+where
+    F: Fn(InstallEvent) + Send + Sync,
+{
+    if cancellation.is_cancelled() {
+        return Err(ErrorType::Cancelled);
+    }
+    tokio::select! {
+        biased;
+        _ = cancellation.cancelled() => Err(ErrorType::Cancelled),
+        result = install_with(opts, on_event) => result,
+    }
+}

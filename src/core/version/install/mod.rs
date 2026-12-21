@@ -13,7 +13,7 @@ pub use download_client_jar::download_client_jar;
 pub use download_libraries::download_libraries;
 pub(crate) use download_libraries::download_libraries_reporting;
 pub use extract_native_libraries::{extract_native_libraries, extract_version_natives};
-pub use install::{install, install_with};
+pub use install::{install, install_with, install_with_cancel};
 pub use install_event::{InstallEvent, InstallStage};
 pub use install_options::InstallOptions;
 pub use prepare_version_files::prepare_version_files;
