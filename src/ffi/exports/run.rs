@@ -24,6 +24,7 @@ pub(super) fn parse_run_options(v: &Value) -> Result<(LaunchOptions, bool), Stri
         game_path: get_str_field(v, "game_path").unwrap_or_default(),
         spawn_path: get_str_field(v, "spawn_path").filter(|s| !s.is_empty()),
         java_path: get_str_field(v, "java_path"),
+        runtime_path: get_str_field(v, "runtime_path"),
         custom_jvm_args: get_string_list_field(v, "custom_jvm_args"),
         custom_game_args: get_string_list_field(v, "custom_game_args"),
     };

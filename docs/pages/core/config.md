@@ -1,20 +1,21 @@
 # core::config
 
-Launcher configuration: where versions, libraries and assets live on disk.
+Launcher configuration: where versions, libraries, assets and Java runtimes live on disk.
 
 The configuration file is a small JSON document stored under the platform config directory:
 
 - Linux / macOS: `~/.config/rml/paths.json`
 - Windows: `%APPDATA%\rml\paths.json`
 
-It contains four string fields:
+It contains five string fields:
 
 ```json
 {
   "versions_path": "~/rml/versions",
   "assets_path": "~/rml/assets",
   "libs_path": "~/rml/libs",
-  "auth_path": "~/rml/auth"
+  "auth_path": "~/rml/auth",
+  "runtime_path": "~/rml/runtime"
 }
 ```
 
@@ -28,7 +29,7 @@ rmlib = { git = "https://github.com/musdev13/rmlib", default-features = false, f
 ```
 
 ```rust
-use rmlib::core::config::{init, Paths, check_config, get_versions_path, get_libs_path, get_assets_path, get_auth_path};
+use rmlib::core::config::{init, Paths, check_config, get_versions_path, get_libs_path, get_assets_path, get_auth_path, get_runtime_path};
 ```
 
 ## `DEFAULT_PATHS_CONFIG`
@@ -44,7 +45,8 @@ The default configuration content, as a `serde_json::Value`:
   "versions_path": "~/rml/versions",
   "assets_path": "~/rml/assets",
   "libs_path": "~/rml/libs",
-  "auth_path": "~/rml/auth"
+  "auth_path": "~/rml/auth",
+  "runtime_path": "~/rml/runtime"
 }
 ```
 
@@ -64,6 +66,7 @@ pub struct Paths {
     pub libs: String,
     pub assets: String,
     pub auth: String,
+    pub runtime: String,
 }
 ```
 
@@ -73,6 +76,7 @@ The raw (unexpanded) values from `paths.json`. Derives `Debug`, `Clone`.
 - `libs` — the `libs_path` field.
 - `assets` — the `assets_path` field.
 - `auth` — the `auth_path` field.
+- `runtime` — the `runtime_path` field: where [`core::java`](java.md) installs Java.
 
 ### `Paths::load`
 
@@ -84,10 +88,10 @@ Loads `paths.json`, creating it from `DEFAULT_PATHS_CONFIG` if it does not exist
 
 Returns:
 
-- `Ok(Paths { versions, libs, assets, auth })` — the four fields as stored (possibly `~/rml/...`).
+- `Ok(Paths { versions, libs, assets, auth, runtime })` — the five fields as stored (possibly `~/rml/...`).
 - `Err(ConfigError)` — I/O error while creating or reading the file, parse error, or a missing or mistyped field (mapped to `ConfigError::KeyNotFound` / `ConfigError::TypeMismatch`).
 
-`auth_path` is soft-migrated: if the file predates it and the key is absent, `load` returns the default `~/rml/auth` **without rewriting the file**. A present-but-wrong-typed `auth_path` is still reported as `TypeMismatch`. Use `Paths::init(false)` to persist the field, or `check_config` to require it strictly.
+`auth_path` and `runtime_path` are soft-migrated: if the file predates them and a key is absent, `load` returns its default (`~/rml/auth`, `~/rml/runtime`) **without rewriting the file**. A present-but-wrong-typed field is still reported as `TypeMismatch`. Use `Paths::init(false)` to persist the fields, or `check_config` to require `auth_path` strictly.
 
 ```rust
 use rmlib::core::config::Paths;
@@ -161,6 +165,14 @@ pub fn auth_pathbuf(&self) -> PathBuf
 
 Same as `versions_pathbuf`, but for `auth`.
 
+### `Paths::runtime_pathbuf`
+
+```rust
+pub fn runtime_pathbuf(&self) -> PathBuf
+```
+
+Same as `versions_pathbuf`, but for `runtime`.
+
 ## `init`
 
 ```rust
@@ -228,15 +240,27 @@ Shorthand for `Paths::load().unwrap().auth`. Panics on failure.
 let auth = rmlib::core::config::get_auth_path();
 ```
 
+## `get_runtime_path`
+
+```rust
+pub fn get_runtime_path() -> String
+```
+
+Shorthand for `Paths::load().unwrap().runtime`. Panics on failure.
+
+```rust
+let runtime = rmlib::core::config::get_runtime_path();
+```
+
 ## `check_config`
 
 ```rust
 pub fn check_config() -> Result<(), ConfigError>
 ```
 
-Strictly validates `paths.json`: the file must exist, parse as JSON, and contain all four string fields (`versions_path`, `libs_path`, `assets_path`, `auth_path`).
+Strictly validates `paths.json`: the file must exist, parse as JSON, and contain the four string fields `versions_path`, `libs_path`, `assets_path` and `auth_path`. `runtime_path` may be absent, but if present it must be a string.
 
-Unlike `Paths::load`, no defaults are substituted — a file created before `auth_path` existed is reported as invalid. Use this to diagnose a broken configuration; use `Paths::load` to read it.
+Unlike `Paths::load`, no defaults are substituted — a file created before `auth_path` existed is reported as invalid. A file created before `runtime_path` existed is still valid. Use this to diagnose a broken configuration; use `Paths::load` to read it.
 
 Returns `Ok(())` when the configuration is valid, or the first `ConfigError` describing the problem:
 
@@ -270,9 +294,10 @@ println!("versions: {:?}", paths.versions_pathbuf());
 println!("libs:     {:?}", paths.libs_pathbuf());
 println!("assets:   {:?}", paths.assets_pathbuf());
 println!("auth:     {:?}", paths.auth_pathbuf());
+println!("runtime:  {:?}", paths.runtime_pathbuf());
 ```
 
-After this, the four directories are the values the launcher will use for installation, launches and authentication. They are not created — `core::version::install` creates them on demand.
+After this, the five directories are the values the launcher will use for installation, launches and authentication. They are not created — `core::version::install` creates them on demand.
 
 ## Error type
 
@@ -282,7 +307,7 @@ Functions that can fail return `musutils::fs::config::ConfigError`:
 |---|---|
 | `ConfigError::Io(_)` | The file cannot be created, read or written. |
 | `ConfigError::Parse(_)` | The file is not valid JSON, or `DEFAULT_PATHS_CONFIG` failed to serialize (should not happen). |
-| `ConfigError::KeyNotFound(_)` | A required field is missing. `Paths::load` soft-migrates a missing `auth_path`; `check_config` reports it. |
+| `ConfigError::KeyNotFound(_)` | A required field is missing. `Paths::load` soft-migrates a missing `auth_path` and `runtime_path`; `check_config` reports a missing `auth_path`. |
 | `ConfigError::TypeMismatch { .. }` | A field exists but is not a string. |
 | `ConfigError::InvalidKeyPath(_)` | Not expected from this module. |
 

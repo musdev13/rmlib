@@ -34,6 +34,7 @@ fn default_paths_config_shape() {
     assert_eq!(DEFAULT_PATHS_CONFIG["libs_path"], "~/rml/libs");
     assert_eq!(DEFAULT_PATHS_CONFIG["assets_path"], "~/rml/assets");
     assert_eq!(DEFAULT_PATHS_CONFIG["auth_path"], "~/rml/auth");
+    assert_eq!(DEFAULT_PATHS_CONFIG["runtime_path"], "~/rml/runtime");
 }
 
 #[test]
@@ -184,6 +185,34 @@ fn paths_init_soft_migrates_missing_auth() {
 }
 
 #[test]
+fn paths_load_soft_migrates_missing_runtime() {
+    let home = TempDir::new("cfg_soft_migrate_runtime");
+    let _guard = HomeGuard::new(home.path());
+
+    let f = cfg_file(&home);
+    fs::create_dir_all(f.parent().unwrap()).unwrap();
+    fs::write(
+        &f,
+        br#"{"versions_path":"/v","libs_path":"/l","assets_path":"/a","auth_path":"/auth"}"#,
+    )
+    .unwrap();
+
+    let p = Paths::load().unwrap();
+    assert_eq!(p.auth, "/auth");
+    assert_eq!(p.runtime, "~/rml/runtime");
+    assert!(
+        !fs::read_to_string(&f).unwrap().contains("runtime_path"),
+        "load must not rewrite the file"
+    );
+
+    Paths::init(false).unwrap();
+    assert!(
+        fs::read_to_string(&f).unwrap().contains("runtime_path"),
+        "init must persist runtime_path"
+    );
+}
+
+#[test]
 fn paths_init_soft_migrates_all_missing() {
     let home = TempDir::new("cfg_init_migrate_all");
     let _guard = HomeGuard::new(home.path());
@@ -208,8 +237,7 @@ fn paths_init_valid_config_is_unchanged() {
 
     let f = cfg_file(&home);
     fs::create_dir_all(f.parent().unwrap()).unwrap();
-    let original =
-        br#"{"versions_path":"/v","libs_path":"/l","assets_path":"/a","auth_path":"/auth"}"#;
+    let original = br#"{"versions_path":"/v","libs_path":"/l","assets_path":"/a","auth_path":"/auth","runtime_path":"/r"}"#;
     fs::write(&f, original).unwrap();
 
     Paths::init(false).unwrap();
@@ -307,6 +335,7 @@ fn paths_struct_is_clone_debug() {
         libs: "b".to_string(),
         assets: "c".to_string(),
         auth: "d".to_string(),
+        runtime: "e".to_string(),
     };
     let q = p.clone();
     assert_eq!(p.versions, q.versions);
@@ -324,6 +353,7 @@ fn paths_pathbuf_relative_path_kept_relative() {
         libs: "relative/libs".to_string(),
         assets: "relative/assets".to_string(),
         auth: "relative/auth".to_string(),
+        runtime: "relative/runtime".to_string(),
     };
     let v = p.versions_pathbuf();
     assert!(v.is_absolute());
@@ -382,6 +412,42 @@ fn check_config_err_when_auth_missing() {
         ConfigError::KeyNotFound(k) => assert_eq!(k, "auth_path"),
         other => panic!("expected KeyNotFound, got: {other:?}"),
     }
+}
+
+#[test]
+fn check_config_ok_without_runtime() {
+    let home = TempDir::new("check_cfg_no_runtime");
+    let _guard = HomeGuard::new(home.path());
+
+    let f = cfg_file(&home);
+    fs::create_dir_all(f.parent().unwrap()).unwrap();
+    fs::write(
+        &f,
+        br#"{"versions_path":"/v","libs_path":"/l","assets_path":"/a","auth_path":"/auth"}"#,
+    )
+    .unwrap();
+
+    assert!(check_config().is_ok());
+}
+
+#[test]
+fn check_config_err_on_wrong_type_runtime() {
+    let home = TempDir::new("check_cfg_runtime_type");
+    let _guard = HomeGuard::new(home.path());
+
+    let f = cfg_file(&home);
+    fs::create_dir_all(f.parent().unwrap()).unwrap();
+    fs::write(
+        &f,
+        br#"{"versions_path":"/v","libs_path":"/l","assets_path":"/a","auth_path":"/auth","runtime_path":1}"#,
+    )
+    .unwrap();
+
+    let err = check_config().unwrap_err();
+    assert!(
+        matches!(err, ConfigError::TypeMismatch { .. }),
+        "got: {err:?}"
+    );
 }
 
 #[test]

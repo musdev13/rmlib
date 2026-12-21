@@ -52,6 +52,12 @@ pub unsafe extern "C" fn rmlib_get_auth_path() -> *mut c_char {
 
 #[cfg(feature = "core")]
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn rmlib_get_runtime_path() -> *mut c_char {
+    catch_cstr(|| Ok(string_to_c(crate::core::config::get_runtime_path())))
+}
+
+#[cfg(feature = "core")]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn rmlib_paths_load() -> *mut c_char {
     catch_cstr(|| {
         let p = crate::core::config::Paths::load().map_err(|e| e.to_string())?;
@@ -60,6 +66,7 @@ pub unsafe extern "C" fn rmlib_paths_load() -> *mut c_char {
             "libs": p.libs,
             "assets": p.assets,
             "auth": p.auth,
+            "runtime": p.runtime,
         });
         json_out(&v)
     })

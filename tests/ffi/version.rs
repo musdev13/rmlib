@@ -116,6 +116,7 @@ fn ffi_version_install_with_progress_reports_stages() {
         "assets_path": dir.join("assets"),
         "iclient": false,
         "iassets": false,
+        "ijava": false,
     })
     .to_string();
     let opts = CString::new(opts).unwrap();
@@ -151,6 +152,7 @@ fn ffi_version_install_with_progress_null_callback_ok() {
         "iclient": false,
         "ilibs": false,
         "iassets": false,
+        "ijava": false,
     })
     .to_string();
     let opts = CString::new(opts).unwrap();

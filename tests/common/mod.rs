@@ -105,6 +105,47 @@ impl Drop for HomeGuard {
     }
 }
 
+// Java 99 does not exist, so a fake JDK of that version is the only match on any machine
+pub fn fake_jdk(home: &Path, os_arch: &str) -> PathBuf {
+    let exe = if cfg!(windows) { "java.exe" } else { "java" };
+    let java = home.join("bin").join(exe);
+    write_file(&java, b"");
+    let release = format!("JAVA_VERSION=\"99.0.1\"\nOS_ARCH=\"{os_arch}\"\n");
+    write_file(&home.join("release"), release.as_bytes());
+    java
+}
+
+// HOME is moved too, so ~/.jdks and .minecraft of the real user are not searched
+pub struct JavaHomeGuard {
+    _home: HomeGuard,
+    saved: Option<OsString>,
+}
+
+impl JavaHomeGuard {
+    pub fn new(java_home: &Path, home: &Path) -> Self {
+        let guard = HomeGuard::new(home);
+        let saved = std::env::var_os("JAVA_HOME");
+        unsafe {
+            std::env::set_var("JAVA_HOME", java_home);
+        }
+        Self {
+            _home: guard,
+            saved,
+        }
+    }
+}
+
+impl Drop for JavaHomeGuard {
+    fn drop(&mut self) {
+        unsafe {
+            match &self.saved {
+                Some(v) => std::env::set_var("JAVA_HOME", v),
+                None => std::env::remove_var("JAVA_HOME"),
+            }
+        }
+    }
+}
+
 pub fn write_file(path: &Path, content: &[u8]) {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).expect("failed to create parent");

@@ -13,6 +13,9 @@ pub struct InstallOptions {
     pub iclient: bool,
     pub ilibs: bool,
     pub iassets: bool,
+    pub ijava: bool,
+    // None uses runtime_path from paths.json
+    pub runtime_path: Option<PathBuf>,
     pub alibs: usize,
     pub aassets: usize,
 }
@@ -30,6 +33,8 @@ impl Default for InstallOptions {
             iclient: true,
             ilibs: true,
             iassets: true,
+            ijava: true,
+            runtime_path: None,
             alibs: 150,
             aassets: 350,
         }

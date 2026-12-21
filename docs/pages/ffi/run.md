@@ -40,6 +40,7 @@ Builds the full `java` argument vector for a launch — same as `core::run::buil
   "custom_jvm_args": [],
   "custom_game_args": [],
   "java_path": null,
+  "runtime_path": null,
   "logs": false
 }
 ```
@@ -63,7 +64,8 @@ Builds the full `java` argument vector for a launch — same as `core::run::buil
 | `game_path` | string | `""` | Game directory. |
 | `custom_jvm_args` | array of strings | `[]` | Extra JVM args. |
 | `custom_game_args` | array of strings | `[]` | Extra game args. |
-| `java_path` | string or `null` | `null` | Path to a Java executable (e.g. `/usr/lib/jvm/temurin-21/bin/java`). Becomes `argv[0]`; when absent or empty, `java` from `PATH` is used. |
+| `java_path` | string or `null` | `null` | Path to a Java executable (e.g. `/usr/lib/jvm/temurin-21/bin/java`). Becomes `argv[0]`; when absent or empty, the Java installed in `runtime_path` is used, then a fitting Java on the system, else `java` from `PATH`. |
+| `runtime_path` | string or `null` | `null` | Java runtimes directory, see [FFI — Java](java.md). `null` looks for neither installed nor system Java. |
 | `logs` | bool | `false` | If `true`, suppresses informational messages during assembly. |
 
 ### Returns

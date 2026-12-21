@@ -38,13 +38,19 @@ pub async fn install(
         iassets,
         alibs,
         aassets,
+        ..InstallOptions::default()
     })
     .await;
 
-    // Failed downloads of the base version do not stop the install, they are returned at the end
+    // Failed downloads and Java of the base version are returned at the end, the install goes on
+    let mut java_error = None;
     let (mut failed_libraries, failed_assets) = match base {
         Ok(()) => (0, 0),
         Err(ErrorType::Incomplete { libraries, assets }) => (libraries, assets),
+        Err(e @ ErrorType::Java(_)) => {
+            java_error = Some(e);
+            (0, 0)
+        }
         Err(e) => return Err(e),
     };
 
@@ -91,7 +97,10 @@ pub async fn install(
             assets: failed_assets,
         });
     }
-    Ok(())
+    match java_error {
+        Some(e) => Err(e),
+        None => Ok(()),
+    }
 }
 
 pub async fn download_fabric_libraries(

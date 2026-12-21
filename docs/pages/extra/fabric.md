@@ -95,6 +95,7 @@ Installs a Fabric-enabled version.
 
 - `Ok(())` — the vanilla base, the Fabric profile and all libraries are installed.
 - `Err(ErrorType::Incomplete { libraries, assets })` — Fabric is installed, but some library or asset downloads failed, including those of the vanilla base. The fields hold the number of failed libraries and assets.
+- `Err(ErrorType::Java(_))` — Fabric is installed, but the Java of the vanilla base is not, see [`core::java`](../core/java.md#install_java).
 - `Err(ErrorType)` — a fatal error: the vanilla base (see [Version installation](../core/version-install.md#install)), the profile fetch → `Http`, or a directory or file that cannot be written → `Io`.
 
 See [Error type](../core/version.md#error-type).

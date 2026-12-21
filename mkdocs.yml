@@ -35,6 +35,7 @@ nav:
   - Core:
       - Auth: pages/core/auth.md
       - Config: pages/core/config.md
+      - Java: pages/core/java.md
       - Types: pages/core/types.md
       - Version:
           - Overview: pages/core/version.md
@@ -63,6 +64,7 @@ nav:
       - Version: pages/ffi/version.md
       - Installation: pages/ffi/install.md
       - Run: pages/ffi/run.md
+      - Java: pages/ffi/java.md
       - Ely.by: pages/ffi/ely.md
       - Profiles: pages/ffi/profiles.md
       - Modrinth: pages/ffi/modrinth.md

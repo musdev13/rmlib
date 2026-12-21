@@ -10,7 +10,7 @@ pub type RmlibEventCallback =
 
 // The callback runs on the calling thread (block_on), so passing user_data through is sound
 #[cfg(feature = "core")]
-struct UserData(*mut c_void);
+pub(super) struct UserData(*mut c_void);
 #[cfg(feature = "core")]
 unsafe impl Send for UserData {}
 #[cfg(feature = "core")]
@@ -37,6 +37,8 @@ fn parse_install_options(v: &Value) -> InstallOptions {
         iclient: get_bool_field(v, "iclient", d.iclient),
         ilibs: get_bool_field(v, "ilibs", d.ilibs),
         iassets: get_bool_field(v, "iassets", d.iassets),
+        ijava: get_bool_field(v, "ijava", d.ijava),
+        runtime_path: get_opt_pathbuf(v, "runtime_path"),
         alibs: get_u32_field(v, "alibs", d.alibs as u32) as usize,
         aassets: get_u32_field(v, "aassets", d.aassets as u32) as usize,
     }
@@ -57,17 +59,24 @@ pub unsafe extern "C" fn rmlib_version_install_with_progress(
 ) -> i32 {
     catch_i32(|| {
         let opts = parse_install_options(&parse_json_arg(opts_json)?);
-        let user_data = UserData(user_data);
-        let emit = |event: InstallEvent| {
-            let Some(cb) = on_event else { return };
-            let Ok(json) = serde_json::to_string(&event) else {
-                return;
-            };
-            let Ok(json) = std::ffi::CString::new(json) else {
-                return;
-            };
-            unsafe { cb(json.as_ptr(), user_data.ptr()) };
-        };
-        block_on(install_with(&opts, emit)).map_err(|e| e.to_string())
+        block_on(install_with(&opts, emitter(on_event, user_data))).map_err(|e| e.to_string())
     })
+}
+
+#[cfg(feature = "core")]
+pub(super) fn emitter(
+    on_event: RmlibEventCallback,
+    user_data: *mut c_void,
+) -> impl Fn(InstallEvent) + Send + Sync {
+    let user_data = UserData(user_data);
+    move |event| {
+        let Some(cb) = on_event else { return };
+        let Ok(json) = serde_json::to_string(&event) else {
+            return;
+        };
+        let Ok(json) = std::ffi::CString::new(json) else {
+            return;
+        };
+        unsafe { cb(json.as_ptr(), user_data.ptr()) };
+    }
 }

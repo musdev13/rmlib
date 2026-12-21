@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 
-use common::TempDir;
+use common::{JavaHomeGuard, TempDir, fake_jdk};
 use rmlib::core::run::dto::LaunchContext;
 use rmlib::core::run::{
     LaunchEnvironment, LaunchOptions, VersionData, build_arguments, build_argv, build_classpath,
@@ -962,6 +962,7 @@ fn launch_options_default_values() {
     };
     assert_eq!(opts.ram_count, "2G");
     assert!(opts.java_path.is_none());
+    assert!(opts.runtime_path.is_none());
     assert_eq!(opts.spawn_dir(), "game");
 
     let opts = LaunchOptions {
@@ -993,6 +994,69 @@ fn build_argv_puts_account_fields_in_their_arguments() {
     assert_eq!(value_of("--uuid"), "uuid-1");
     assert_eq!(value_of("--xuid"), "xuid-1");
     assert_eq!(value_of("--accessToken"), "token");
+}
+
+fn install_fake_java(dir: &TempDir) -> PathBuf {
+    let exe = if cfg!(windows) { "java.exe" } else { "java" };
+    // The minimal version has no javaVersion, so it needs jre-legacy
+    let java = dir.write(&format!("runtime/jre-legacy/bin/{exe}"), b"");
+    dir.write("runtime/jre-legacy/.version", b"8");
+    java
+}
+
+#[test]
+fn build_argv_uses_installed_java() {
+    let dir = TempDir::new("argv_installed_java");
+    let paths = make_paths_with_json(&dir, minimal_version_json());
+    let java = install_fake_java(&dir);
+    let opts = LaunchOptions {
+        runtime_path: Some(dir.join("runtime").to_str().unwrap().into()),
+        ..options_for(&paths)
+    };
+
+    assert_eq!(PathBuf::from(&build_argv(&opts, false).unwrap()[0]), java);
+
+    // Without runtime_path the installed Java is not looked for
+    assert_eq!(build_argv(&options_for(&paths), false).unwrap()[0], "java");
+}
+
+#[test]
+fn build_argv_uses_system_java_without_installed_one() {
+    let dir = TempDir::new("argv_system_java");
+    let mut version = minimal_version_json();
+    version["javaVersion"] = json!({ "component": "java-runtime-test", "majorVersion": 99 });
+    let paths = make_paths_with_json(&dir, version);
+    let system = fake_jdk(&dir.join("jdk"), musutils::os::get_arch().as_str());
+    let _env = JavaHomeGuard::new(&dir.join("jdk"), &dir.join("home"));
+    let opts = LaunchOptions {
+        runtime_path: Some(dir.join("runtime").to_str().unwrap().into()),
+        ..options_for(&paths)
+    };
+
+    assert_eq!(PathBuf::from(&build_argv(&opts, false).unwrap()[0]), system);
+
+    // The installed build comes first
+    let exe = if cfg!(windows) { "java.exe" } else { "java" };
+    let installed = dir.write(&format!("runtime/java-runtime-test/bin/{exe}"), b"");
+    dir.write("runtime/java-runtime-test/.version", b"99");
+    assert_eq!(
+        PathBuf::from(&build_argv(&opts, false).unwrap()[0]),
+        installed
+    );
+}
+
+#[test]
+fn build_argv_java_path_wins_over_installed_java() {
+    let dir = TempDir::new("argv_java_path_wins");
+    let paths = make_paths_with_json(&dir, minimal_version_json());
+    install_fake_java(&dir);
+    let opts = LaunchOptions {
+        runtime_path: Some(dir.join("runtime").to_str().unwrap().into()),
+        java_path: Some("/opt/jdk/bin/java".into()),
+        ..options_for(&paths)
+    };
+
+    assert_eq!(build_argv(&opts, false).unwrap()[0], "/opt/jdk/bin/java");
 }
 
 #[test]

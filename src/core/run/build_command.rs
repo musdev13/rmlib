@@ -79,9 +79,22 @@ fn build(opts: &LaunchOptions, logs: bool) -> Result<BuiltCommand, String> {
         logs,
     );
 
+    let custom_java = opts
+        .java_path
+        .clone()
+        .filter(|p| !p.is_empty())
+        .or_else(|| {
+            let dir = opts.runtime_path.as_deref()?;
+            let req = crate::core::java::required_java(&version_data.version_json);
+            // A system Java of the same version beats a blind `java` from PATH
+            crate::core::java::find_java(&req.component, &musutils::fs::expand(dir))
+                .or_else(|| crate::core::java::find_system_java(req.major))
+                .map(|p| p.to_string_lossy().into_owned())
+        });
+
     let mut argv = assemble_argv(&version_data.main_class, arguments, &context);
     if let Some(first) = argv.first_mut() {
-        *first = resolve_java_executable(opts.java_path.as_deref(), first).to_string();
+        *first = resolve_java_executable(custom_java.as_deref(), first).to_string();
     }
     Ok(BuiltCommand { argv })
 }

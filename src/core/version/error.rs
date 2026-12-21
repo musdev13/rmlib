@@ -15,6 +15,7 @@ pub enum ErrorType {
     // Install finished, but some files failed to download; rerunning retries only them
     Incomplete { libraries: usize, assets: usize },
     Installer(String),
+    Java(String),
 }
 
 impl fmt::Display for ErrorType {
@@ -32,6 +33,7 @@ impl fmt::Display for ErrorType {
                 "installation incomplete: {libraries} library and {assets} asset download(s) failed; rerun install to retry"
             ),
             ErrorType::Installer(msg) => write!(f, "mod loader installer failed: {msg}"),
+            ErrorType::Java(msg) => write!(f, "java runtime install failed: {msg}"),
         }
     }
 }

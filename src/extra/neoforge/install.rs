@@ -36,6 +36,7 @@ pub async fn install(
         iassets,
         alibs,
         aassets,
+        ..InstallOptions::default()
     })
     .await;
 
@@ -52,7 +53,8 @@ pub async fn install(
     let parent = versions_path.join("modloaders/neoforge");
     std::fs::create_dir_all(&parent).map_err(with_path(&parent))?;
     let temp_dir = tempfile::tempdir_in(parent)?;
-    run_installer(temp_dir.path(), &neoforge_version, line).await?;
+    let java = installed_java(&versions_path, &version_id).unwrap_or_else(|| "java".into());
+    run_installer(temp_dir.path(), &neoforge_version, &java, line).await?;
     move_installed_files(
         &temp_dir.path().join("fakemc"),
         &versions_path,
@@ -65,6 +67,7 @@ pub async fn install(
 async fn run_installer(
     temp_dir: &Path,
     neoforge_version: &str,
+    java: &Path,
     _line: &str,
 ) -> Result<(), ErrorType> {
     let artifact = if neoforge_version.starts_with("1.20.1-47.1.") {
@@ -89,18 +92,15 @@ async fn run_installer(
     musutils::fs::write(&profiles_json_path, "{}").map_err(with_path(&profiles_json_path))?;
 
     let temp_dir = temp_dir.to_owned();
+    let java = java.to_owned();
     let status = tokio::task::spawn_blocking(move || {
-        Command::new(
-            std::env::var_os("JAVA_HOME")
-                .map(|home| PathBuf::from(home).join("bin").join("java"))
-                .unwrap_or_else(|| "java".into()),
-        )
-        .current_dir(temp_dir)
-        .arg("-jar")
-        .arg(&installer_filename)
-        .arg("--install-client")
-        .arg("./fakemc")
-        .status()
+        Command::new(java)
+            .current_dir(temp_dir)
+            .arg("-jar")
+            .arg(&installer_filename)
+            .arg("--install-client")
+            .arg("./fakemc")
+            .status()
     })
     .await
     .map_err(|e| ErrorType::Installer(e.to_string()))?
@@ -113,6 +113,17 @@ async fn run_installer(
     }
 
     Ok(())
+}
+
+fn installed_java(versions_path: &Path, version_id: &str) -> Option<PathBuf> {
+    let json_path = versions_path
+        .join(version_id)
+        .join(format!("{version_id}.json"));
+    let json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(json_path).ok()?).ok()?;
+    let runtime_path = crate::core::config::Paths::load().ok()?.runtime_pathbuf();
+    let req = crate::core::java::required_java(&json);
+    crate::core::java::find_java(&req.component, &runtime_path)
 }
 
 fn move_installed_files(

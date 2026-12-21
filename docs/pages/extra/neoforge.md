@@ -105,7 +105,7 @@ Installs a NeoForge-enabled version.
 3. Creates `versions/modloaders/neoforge/temp/`.
 4. Downloads `https://maven.neoforged.net/releases/net/neoforged/neoforge/<neoforge_version>/neoforge-<neoforge_version>-installer.jar` into `temp/`.
 5. Creates a `temp/fakemc/` directory and writes `temp/fakemc/launcher_profiles.json` with `{}` — the NeoForge installer requires a launcher profile file to exist.
-6. Runs `java -jar neoforge-<version>-installer.jar --install-client ./fakemc` from inside `temp/`.
+6. Runs `java -jar neoforge-<version>-installer.jar --install-client ./fakemc` from inside `temp/`, with the Java of the base version installed in `runtime_path` (see [`core::java`](../core/java.md)), else `java` from `PATH`.
 7. Moves `temp/fakemc/libraries/` into `libs/modloaders/neoforge/`.
 8. Moves `temp/fakemc/versions/neoforge-<version>/neoforge-<version>.json` into `versions/modloaders/neoforge/<version_id>/<neoforge_version>/<neoforge_version>.json`.
 9. Removes `temp/`.
@@ -116,6 +116,7 @@ On failure at steps 4–8, `install` cleans up `temp/` and returns the error.
 
 - `Ok(())` — the vanilla base and NeoForge are installed.
 - `Err(ErrorType::Incomplete { libraries, assets })` — NeoForge is installed, but some library or asset downloads failed for the vanilla base. The fields hold the number of failed libraries and assets.
+- `Err(ErrorType::Java(_))` — NeoForge is installed, but the Java of the vanilla base is not, see [`core::java`](../core/java.md#install_java). The installer ran with `java` from `PATH`.
 - `Err(ErrorType::Installer)` — `java` could not be started, or the NeoForge installer exited with an error.
 - `Err(ErrorType)` — another fatal error: the vanilla base (see [Version installation](../core/version-install.md#install)), the installer download → `Http`, or a directory or file that cannot be written, copied or found in the installer output → `Io`.
 
@@ -123,7 +124,7 @@ See [Error type](../core/version.md#error-type).
 
 ### Requirements
 
-- **`java` must be on `PATH`.** The installer JAR is executed as a subprocess.
+- **Java.** The installer JAR is executed as a subprocess. The base install puts the right Java into `runtime_path`; if it could not, `java` must be on `PATH`.
 - **Network access** to `maven.neoforged.net`.
 - **Disk space** for the installer and the NeoForge libraries it extracts (a few hundred MB).
 
