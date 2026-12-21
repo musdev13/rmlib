@@ -80,3 +80,23 @@ pub(super) fn emitter(
         unsafe { cb(json.as_ptr(), user_data.ptr()) };
     }
 }
+
+#[cfg(feature = "core")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rmlib_version_install_cancelable(
+    opts_json: *const c_char,
+    token: *const crate::ffi::exports::RmlibCancellation,
+) -> i32 {
+    catch_i32(|| {
+        let token =
+            unsafe { token.as_ref() }.ok_or_else(|| "cancellation token is null".to_string())?;
+        let options = parse_install_options(&parse_json_arg(opts_json)?);
+        block_on(crate::core::version::install::install_with_cancel(
+            &options,
+            token,
+            |_| {},
+        ))
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    })
+}

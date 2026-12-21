@@ -175,3 +175,10 @@ if (!result) {
 
 - [Errors and Strings](error.md) — reading `rmlib_last_error` and freeing strings
 - [Modrinth](../extra/modrinth.md) — the Rust-side API
+## `rmlib_modrinth_install_mrpack`
+
+```c
+char *rmlib_modrinth_install_mrpack(const char *archive, const char *game_dir);
+```
+
+Installs client files and overrides from a local `.mrpack` archive. Returns a JSON array of written paths. Free it with `rmlib_string_free`; on failure returns `NULL` and sets `rmlib_last_error`.

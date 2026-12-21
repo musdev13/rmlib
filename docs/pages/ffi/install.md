@@ -338,3 +338,13 @@ All three install functions print progress to stdout / stderr, exactly as the Ru
 - [Version installation](../core/version-install.md)
 - [Fabric](../extra/fabric.md), [NeoForge](../extra/neoforge.md)
 - [Run](run.md) — launching after install
+## Cancellable installation
+
+```c
+void *rmlib_cancellation_new(void);
+int32_t rmlib_cancellation_cancel(const void *token);
+void rmlib_cancellation_free(void *token);
+int32_t rmlib_version_install_cancelable(const char *options_json, const void *token);
+```
+
+Create a token, pass it to `rmlib_version_install_cancelable` from one thread, and call `rmlib_cancellation_cancel` from another to stop the install. The install returns a nonzero error code on cancellation. The token is a shared handle; only free it after the install call has returned.

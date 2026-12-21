@@ -243,3 +243,19 @@ pub unsafe extern "C" fn rmlib_modrinth_install_datapack(
         json_out(&r)
     })
 }
+
+#[cfg(feature = "modrinth")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rmlib_modrinth_install_mrpack(
+    archive: *const std::ffi::c_char,
+    game_dir: *const std::ffi::c_char,
+) -> *mut std::ffi::c_char {
+    use super::helpers::*;
+    catch_cstr(|| {
+        let archive = std::path::PathBuf::from(unsafe { cstr_to_string(archive) }?);
+        let game_dir = std::path::PathBuf::from(unsafe { cstr_to_string(game_dir) }?);
+        let paths = block_on(crate::extra::modrinth::install_mrpack(&archive, &game_dir))
+            .map_err(|e| e.to_string())?;
+        json_out(&paths)
+    })
+}

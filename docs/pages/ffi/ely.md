@@ -255,3 +255,12 @@ lib.rmlib_proxy_guard_free(handle)
 - [Errors and Strings](error.md)
 - [Ely.by](../extra/ely.md) — Rust-side semantics and end-to-end flow
 - [Run](run.md) — `rmlib_run_client` options schema (includes `ely` / `betafix`)
+## Ely.by two-factor authentication
+
+When Ely.by requires a TOTP code, pass it using the dedicated export:
+
+```c
+char *rmlib_ely_login_with_totp(const char *username, const char *password, const char *totp);
+```
+
+It returns the same JSON `AuthResult` as `rmlib_ely_login`. The function does not prompt or retain the code. Free a successful result with `rmlib_string_free`; on error it returns `NULL` and sets `rmlib_last_error`.

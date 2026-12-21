@@ -55,3 +55,20 @@ pub unsafe extern "C" fn rmlib_proxy_guard_free(ptr: *mut c_void) {
         }
     }
 }
+
+#[cfg(feature = "ely")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rmlib_ely_login_with_totp(
+    username: *const c_char,
+    password: *const c_char,
+    totp: *const c_char,
+) -> *mut c_char {
+    catch_cstr(|| {
+        let user = unsafe { cstr_to_string(username) }?;
+        let pass = unsafe { cstr_to_string(password) }?;
+        let code = unsafe { cstr_to_string(totp) }?;
+        let res = block_on(crate::extra::ely::login_with_totp(user, pass, Some(&code)))
+            .map_err(|e| e.to_string())?;
+        json_out(&res)
+    })
+}

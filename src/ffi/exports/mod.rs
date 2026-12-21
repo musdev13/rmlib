@@ -1,4 +1,6 @@
 mod auth;
+#[cfg(feature = "core")]
+mod cancellation;
 mod config;
 #[cfg(feature = "ely")]
 mod ely;
@@ -26,6 +28,8 @@ mod types;
 mod version;
 
 pub use auth::*;
+#[cfg(feature = "core")]
+pub use cancellation::*;
 pub use config::*;
 #[cfg(feature = "ely")]
 pub use ely::*;
