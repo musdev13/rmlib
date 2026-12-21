@@ -259,4 +259,6 @@ When both `LaunchOptions.ely` and `LaunchOptions.betafix` are true, `spawn_clien
 - [Features](../getting-started/features.md) — `ely` feature
 ## Browser sign-in
 
-`login_with_browser` uses Ely.by's OAuth device-code flow. The caller receives the verification URL and user code through a callback, opens the URL for the user, and the library polls until authorization completes or expires. The returned `AuthResult.access_token` is the Minecraft session token. No Ely.by password passes through the launcher.
+`login_with_browser` uses Ely.by's OAuth device-code flow. It reads the registered public OAuth client ID from `RML_ELY_CLIENT_ID`; the placeholder `ely` is not a working default. Register a public client in the Ely.by developer area and configure its ID before calling this function. The caller receives the verification URL and user code through a callback, opens the URL for the user, and the library polls until authorization completes or expires. The returned `AuthResult.access_token` is the Minecraft session token. No Ely.by password passes through the launcher.
+
+Applications that manage configuration themselves can call `login_with_browser_with_client_id(client_id, callback)` to pass the registered client ID directly. Ely.by does not document the device-code flow publicly; its device and token endpoints still require a valid registered client ID.

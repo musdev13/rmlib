@@ -272,4 +272,4 @@ typedef void (*rmlib_ely_device_callback)(const char *device_json, void *user_da
 char *rmlib_ely_login_browser(rmlib_ely_device_callback callback, void *user_data);
 ```
 
-The callback receives JSON with `verification_uri`, `user_code`, and expiry details. Open the URL and show the code to the user, then return from the callback; the function polls until the user approves or the code expires. The result is an `AuthResult` JSON string, freed with `rmlib_string_free`. Do not retain `device_json`; it is valid only during the callback.
+The callback receives JSON with `verification_uri`, `user_code`, and expiry details. Set `RML_ELY_CLIENT_ID` to a public OAuth client ID registered in Ely.by's developer area before calling this function. Open the URL and show the code to the user, then return from the callback; the function polls until the user approves or the code expires. The result is an `AuthResult` JSON string, freed with `rmlib_string_free`. Do not retain `device_json`; it is valid only during the callback. If the client ID is missing or invalid, the function reports that error; no usable code can be issued for an unregistered client.

@@ -3,7 +3,6 @@ use std::{error::Error, time::Duration};
 use super::dto::AuthResult;
 use serde::{Deserialize, Serialize};
 
-const CLIENT_ID: &str = "ely";
 const DEVICE_URL: &str = "https://account.ely.by/api/oauth2/v1/devicecode";
 const TOKEN_URL: &str = "https://account.ely.by/api/oauth2/v1/token";
 const PROFILE_URL: &str = "https://account.ely.by/api/mojang/services/minecraft/profile";
@@ -32,10 +31,27 @@ pub async fn login_with_browser<F>(on_code: F) -> Result<AuthResult, Box<dyn Err
 where
     F: FnOnce(&ElyDeviceCode),
 {
+    let client_id = std::env::var("RML_ELY_CLIENT_ID").map_err(
+        |_| "Ely.by browser login needs a registered public OAuth client; set RML_ELY_CLIENT_ID",
+    )?;
+    login_with_browser_with_client_id(&client_id, on_code).await
+}
+
+/// Authorize with a registered Ely.by public OAuth client and return an Ely.by Minecraft session.
+pub async fn login_with_browser_with_client_id<F>(
+    client_id: &str,
+    on_code: F,
+) -> Result<AuthResult, Box<dyn Error + Send + Sync>>
+where
+    F: FnOnce(&ElyDeviceCode),
+{
+    if client_id.trim().is_empty() {
+        return Err("Ely.by OAuth client ID cannot be empty".into());
+    }
     let client = musutils::http::client();
     let device: ElyDeviceCode = client
         .post(DEVICE_URL)
-        .form(&[("client_id", CLIENT_ID), ("scope", SCOPE)])
+        .form(&[("client_id", client_id), ("scope", SCOPE)])
         .send()
         .await?
         .error_for_status()?
@@ -54,7 +70,7 @@ where
             .post(TOKEN_URL)
             .form(&[
                 ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
-                ("client_id", CLIENT_ID),
+                ("client_id", client_id),
                 ("device_code", device.device_code.as_str()),
             ])
             .send()
@@ -69,7 +85,15 @@ where
                 interval += 5;
                 continue;
             }
-            err => return Err(format!("Ely.by browser authorization failed: {err}").into()),
+            err => {
+                let description = value
+                    .get("error_description")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("no description returned");
+                return Err(
+                    format!("Ely.by browser authorization failed: {err}: {description}").into(),
+                );
+            }
         }
     };
 
@@ -87,4 +111,19 @@ where
         profile_id: profile.id,
         profile_name: profile.name,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::login_with_browser_with_client_id;
+
+    #[tokio::test]
+    async fn empty_client_id_fails_before_request_or_callback() {
+        let mut called = false;
+        let error = login_with_browser_with_client_id("  ", |_| called = true)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("cannot be empty"));
+        assert!(!called);
+    }
 }
