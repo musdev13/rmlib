@@ -15,6 +15,7 @@ pub struct McProfile {
     pub access_token: String,
     pub xuid: String,
     pub has_license: bool,
+    pub expires_in: Option<u64>,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -77,6 +78,8 @@ pub(crate) struct XstsResponse {
 #[derive(Debug, Deserialize)]
 pub(crate) struct McLoginResponse {
     pub access_token: String,
+    #[serde(default)]
+    pub expires_in: Option<u64>,
 }
 
 #[derive(Debug, Deserialize)]

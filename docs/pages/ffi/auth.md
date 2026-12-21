@@ -135,7 +135,8 @@ NUL-terminated UTF-8 JSON object — the `McProfile`:
   "uuid": "…",
   "access_token": "…",
   "xuid": "…",
-  "has_license": true
+  "has_license": true,
+  "expires_in": 86400
 }
 ```
 

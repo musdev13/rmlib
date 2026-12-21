@@ -59,6 +59,16 @@ pub async fn get_profile(ms_access_token: &str) -> Result<McProfile, AuthError> 
         .send()
         .await?;
 
+    if mc_response.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(McProfile {
+            username: "no_license".into(),
+            uuid: "no_license".into(),
+            access_token: "no_license".into(),
+            xuid,
+            has_license: false,
+            expires_in: None,
+        });
+    }
     let mc_login: McLoginResponse = mc_response.error_for_status()?.json().await?;
 
     let profile_response = client
@@ -74,6 +84,7 @@ pub async fn get_profile(ms_access_token: &str) -> Result<McProfile, AuthError> 
             access_token: mc_login.access_token,
             xuid,
             has_license: false,
+            expires_in: mc_login.expires_in,
         });
     }
 
@@ -85,5 +96,6 @@ pub async fn get_profile(ms_access_token: &str) -> Result<McProfile, AuthError> 
         access_token: mc_login.access_token,
         xuid,
         has_license: true,
+        expires_in: mc_login.expires_in,
     })
 }

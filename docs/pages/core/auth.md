@@ -41,6 +41,7 @@ pub struct McProfile {
     pub access_token: String,
     pub xuid: String,
     pub has_license: bool,
+    pub expires_in: Option<u64>,
 }
 
 pub struct DeviceCode {
@@ -53,6 +54,8 @@ pub struct DeviceCode {
 
 `MsTokens` is what is written to `ms.json`. `McProfile` is the result of the Minecraft-side flow. `DeviceCode` is an in-progress login (see below).
 
+`McProfile.expires_in` is the lifetime of the Minecraft access token in seconds, as returned by Minecraft Services (about a day). It is `None` if there is no Minecraft token or the response has no lifetime.
+
 `has_license` is `false` when the account has no Minecraft license. In that case the fields that require a license are set to the `"no_license"` placeholder, while values that could still be obtained (for example `xuid`) are kept:
 
 | Field | With license | Without license (early failure) | Without license (MC profile 404) |
@@ -62,6 +65,7 @@ pub struct DeviceCode {
 | `access_token` | Minecraft access token | `"no_license"` | Minecraft access token |
 | `xuid` | Xbox user id | Xbox user id | Xbox user id |
 | `has_license` | `true` | `false` | `false` |
+| `expires_in` | token lifetime | `None` | token lifetime |
 
 ## Device-code login: two steps
 
@@ -104,6 +108,16 @@ pub async fn refresh_at(dir: Option<&Path>, refresh_token: &str) -> Result<MsTok
 ```
 
 Exchanges a `refresh_token` for a new `MsTokens` without user interaction, and saves the refreshed tokens to `ms.json` in `dir` or the configured `auth_path` (Microsoft rotates the refresh token, so persisting it matters).
+
+Returns `Err(AuthError::Status { .. })` if the token is expired or revoked.
+
+## `refresh_tokens`
+
+```rust
+pub async fn refresh_tokens(refresh_token: &str) -> Result<MsTokens, AuthError>
+```
+
+The same exchange as `refresh`, but nothing is saved: `ms.json` is not touched. Use it when the refresh token is stored elsewhere — for example, in a [saved profile](../extra/profiles.md#refresh_ms_profile-refresh_ms_profile_at), which keeps its own token for each account. Store the returned `refresh_token`, since Microsoft rotates it.
 
 Returns `Err(AuthError::Status { .. })` if the token is expired or revoked.
 
