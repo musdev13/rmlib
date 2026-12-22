@@ -4,11 +4,81 @@ use musutils::os::{Arch, OS};
 
 const JAVA_EXE: &str = if cfg!(windows) { "java.exe" } else { "java" };
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SystemJava {
+    pub name: String,
+    pub version: String,
+    pub arch: Option<String>,
+    pub executable: PathBuf,
+}
+
 // Java is never run: its version and architecture come from the release file of the JDK or JRE
 pub fn find_system_java(major: u32) -> Option<PathBuf> {
     let os = musutils::os::get_os();
     let (major, arch) = wanted_java(os, musutils::os::get_arch(), major)?;
     pick_java(&candidate_homes(os), major, arch)
+}
+
+/// Enumerate system JDK/JRE installations found through JAVA_HOME, PATH and common roots.
+pub fn list_system_java() -> Vec<SystemJava> {
+    let os = musutils::os::get_os();
+    let mut homes = candidate_homes(os)
+        .into_iter()
+        .map(|home| home.canonicalize().unwrap_or(home))
+        .collect::<Vec<_>>();
+    homes.sort();
+    homes.dedup();
+
+    let mut found = homes
+        .into_iter()
+        .filter_map(|home| {
+            let release = std::fs::read_to_string(home.join("release")).ok()?;
+            let value = |key: &str| {
+                release.lines().find_map(|line| {
+                    let v = line.strip_prefix(key)?.strip_prefix('=')?;
+                    Some(v.trim().trim_matches('"'))
+                })
+            };
+            let version = value("JAVA_VERSION")?.to_owned();
+            let major = major_of(&version_numbers(&version))?;
+            let executable = home.join("bin").join(JAVA_EXE);
+            if !executable.is_file() {
+                return None;
+            }
+            Some((
+                major,
+                home,
+                version,
+                value("OS_ARCH").and_then(arch_of).map(str::to_owned),
+                executable,
+            ))
+        })
+        .collect::<Vec<_>>();
+    found.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
+
+    let mut counts = std::collections::HashMap::<u32, usize>::new();
+    let mut totals = std::collections::HashMap::<u32, usize>::new();
+    for (major, ..) in &found {
+        *totals.entry(*major).or_default() += 1;
+    }
+    found
+        .into_iter()
+        .map(|(major, _home, version, arch, executable)| {
+            let count = counts.entry(major).or_default();
+            *count += 1;
+            let name = if totals[&major] == 1 {
+                format!("system-java-{major}")
+            } else {
+                format!("system-java-{major}-{}", *count)
+            };
+            SystemJava {
+                name,
+                version,
+                arch,
+                executable,
+            }
+        })
+        .collect()
 }
 
 // The same Java that install_java would download
