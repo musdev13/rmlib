@@ -96,6 +96,16 @@ fn ffi_version_install_without_source_errors() {
     );
 }
 
+#[test]
+fn ffi_version_verify_requires_paths() {
+    unsafe { clear_error() };
+    let opts = CString::new(r#"{"version_id":"1.20.1"}"#).unwrap();
+    let ptr = unsafe { rmlib_version_verify_installation(opts.as_ptr()) };
+    assert!(ptr.is_null());
+    let error = unsafe { take_error() }.expect("expected error");
+    assert!(error.contains("missing versions_path"), "got: {error}");
+}
+
 unsafe extern "C" fn collect_event(
     event_json: *const std::os::raw::c_char,
     user_data: *mut std::ffi::c_void,

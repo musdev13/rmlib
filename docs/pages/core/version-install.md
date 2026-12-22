@@ -468,6 +468,12 @@ let _ = process_assets(&version_json, &assets, 350, true).await;
 | `extract_native_libraries` | Silent on I/O errors (best effort). |
 | `process_assets` | Returns `Err(Vec<HttpError>)`. |
 
+## Verify and repair an installed version
+
+`verify_installation(version_id, versions, libs, assets, repair)` checks the client JAR and library hashes from the installed version JSON, plus asset object hashes from the local asset index. It reports missing and corrupt paths. When `repair` is `true`, it runs only the affected client, library or asset install stages, then checks again; any remaining problem stays in the returned report.
+
+The CLI exposes the same operation as `rml verify <VERSION_ID> [--repair]`; the FFI export is `rmlib_version_verify_installation`.
+
 ## See also
 
 - [Version](version.md) — `get_version_json` feeds `resolve_version_data`

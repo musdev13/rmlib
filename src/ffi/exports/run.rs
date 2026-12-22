@@ -44,6 +44,24 @@ pub unsafe extern "C" fn rmlib_run_client(opts_json: *const c_char) -> i32 {
 
 #[cfg(feature = "core")]
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn rmlib_run_client_to_log(
+    opts_json: *const c_char,
+    log_path: *const c_char,
+) -> i32 {
+    catch_i32(|| {
+        let v = parse_json_arg(opts_json)?;
+        let (opts, _) = parse_run_options(&v)?;
+        let log_path = unsafe { cstr_to_string(log_path) }?;
+        block_on(crate::core::run::run_client_to_log(
+            &opts,
+            std::path::Path::new(&log_path),
+        ))?;
+        Ok(())
+    })
+}
+
+#[cfg(feature = "core")]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn rmlib_build_argv(opts_json: *const c_char) -> *mut c_char {
     catch_cstr(|| {
         let v = parse_json_arg(opts_json)?;

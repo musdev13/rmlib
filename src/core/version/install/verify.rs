@@ -1,0 +1,228 @@
+use serde::{Deserialize, Serialize};
+use sha1::{Digest, Sha1};
+use std::path::{Path, PathBuf};
+
+use super::{InstallOptions, install};
+use crate::core::run::dto::LaunchContext;
+use crate::core::run::{resolve_environment, verify_libraries::artifacts};
+use crate::core::version::ErrorType;
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct InstallVerification {
+    pub version_id: String,
+    pub missing: Vec<String>,
+    pub corrupt: Vec<String>,
+    pub repaired: bool,
+}
+
+fn sha1_file(path: &Path) -> Result<String, ErrorType> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path).map_err(crate::core::version::with_path(path))?;
+    let mut hasher = Sha1::new();
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let count = file
+            .read(&mut buffer)
+            .map_err(crate::core::version::with_path(path))?;
+        if count == 0 {
+            break;
+        }
+        hasher.update(&buffer[..count]);
+    }
+    Ok(hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect())
+}
+
+fn check_file(path: &Path, expected: Option<&str>, report: &mut InstallVerification) -> bool {
+    if !path.is_file() {
+        report.missing.push(path.display().to_string());
+        return false;
+    }
+    if let Some(expected) = expected {
+        if !sha1_file(path).is_ok_and(|actual| actual.eq_ignore_ascii_case(expected)) {
+            report.corrupt.push(path.display().to_string());
+            return false;
+        }
+    }
+    true
+}
+
+fn diagnose(
+    json: &serde_json::Value,
+    version_id: &str,
+    versions: &Path,
+    libs: &Path,
+    assets: &Path,
+) -> Result<InstallVerification, ErrorType> {
+    let mut report = InstallVerification {
+        version_id: version_id.to_string(),
+        ..Default::default()
+    };
+    let client = json.get("downloads").and_then(|d| d.get("client"));
+    let client_path = versions.join(version_id).join(format!("{version_id}.jar"));
+    check_file(
+        &client_path,
+        client.and_then(|c| c.get("sha1")).and_then(|x| x.as_str()),
+        &mut report,
+    );
+
+    let env = resolve_environment();
+    let ctx = LaunchContext {
+        my_os: env.my_os,
+        my_arch: env.my_arch,
+        placeholders: Default::default(),
+    };
+    for item in artifacts(json, &ctx).map_err(ErrorType::Io)? {
+        check_file(&libs.join(item.path), item.sha1.as_deref(), &mut report);
+    }
+
+    let asset_index = &json["assetIndex"];
+    let index_id = asset_index
+        .get("id")
+        .and_then(|x| x.as_str())
+        .unwrap_or("legacy");
+    if !crate::core::safe_name(index_id) {
+        return Err(ErrorType::InvalidData("invalid asset index id".into()));
+    }
+    let index_path = assets.join("indexes").join(format!("{index_id}.json"));
+    let index_ok = check_file(
+        &index_path,
+        asset_index.get("sha1").and_then(|x| x.as_str()),
+        &mut report,
+    );
+    if index_ok {
+        let index: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(&index_path).map_err(crate::core::version::with_path(&index_path))?,
+        )?;
+        let objects = index["objects"]
+            .as_object()
+            .ok_or_else(|| ErrorType::InvalidData("asset index has no objects map".into()))?;
+        for (name, object) in objects {
+            let hash = object
+                .get("hash")
+                .and_then(|x| x.as_str())
+                .ok_or_else(|| ErrorType::InvalidData(format!("asset {name} has no hash")))?;
+            if hash.len() != 40 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err(ErrorType::InvalidData(format!(
+                    "asset {name} has invalid SHA-1"
+                )));
+            }
+            check_file(
+                &assets.join("objects").join(&hash[..2]).join(hash),
+                Some(hash),
+                &mut report,
+            );
+        }
+    }
+    report.missing.sort();
+    report.corrupt.sort();
+    Ok(report)
+}
+
+/// Checks the installed client JAR, libraries and assets. With `repair`, only
+/// affected download stages run, and the returned report reflects the final state.
+pub async fn verify_installation(
+    version_id: &str,
+    versions: &Path,
+    libs: &Path,
+    assets: &Path,
+    repair: bool,
+) -> Result<InstallVerification, ErrorType> {
+    if !crate::core::safe_name(version_id) {
+        return Err(ErrorType::InvalidData("invalid version id".into()));
+    }
+    let json_path: PathBuf = versions.join(version_id).join(format!("{version_id}.json"));
+    let json: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(&json_path).map_err(crate::core::version::with_path(&json_path))?,
+    )?;
+    let mut report = diagnose(&json, version_id, versions, libs, assets)?;
+    if !repair || (report.missing.is_empty() && report.corrupt.is_empty()) {
+        return Ok(report);
+    }
+    let affected = |base: &Path, report: &InstallVerification| {
+        report
+            .missing
+            .iter()
+            .chain(&report.corrupt)
+            .any(|p| Path::new(p).starts_with(base))
+    };
+    let options = InstallOptions {
+        version_id: None,
+        json_path: Some(json_path),
+        versions_path: Some(versions.to_path_buf()),
+        libs_path: Some(libs.to_path_buf()),
+        assets_path: Some(assets.to_path_buf()),
+        soft: true,
+        iclient: affected(&versions.join(version_id), &report),
+        ilibs: affected(libs, &report),
+        iassets: affected(assets, &report),
+        ijava: false,
+        runtime_path: None,
+        alibs: 16,
+        aassets: 32,
+    };
+    install(&options).await?;
+    report = diagnose(&json, version_id, versions, libs, assets)?;
+    report.repaired = true;
+    Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sha1(bytes: &[u8]) -> String {
+        Sha1::digest(bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn verify_installation_reports_missing_and_corrupt_files() {
+        let temp = tempfile::tempdir().unwrap();
+        let versions = temp.path().join("versions");
+        let libs = temp.path().join("libs");
+        let assets = temp.path().join("assets");
+        let version_dir = versions.join("test");
+        std::fs::create_dir_all(&version_dir).unwrap();
+        std::fs::create_dir_all(libs.join("x/y/1")).unwrap();
+        std::fs::create_dir_all(assets.join("indexes")).unwrap();
+        std::fs::create_dir_all(assets.join("objects").join(&sha1(b"asset")[..2])).unwrap();
+        std::fs::write(version_dir.join("test.jar"), b"wrong-client").unwrap();
+        std::fs::write(libs.join("x/y/1/y-1.jar"), b"correct-lib").unwrap();
+        std::fs::write(
+            assets
+                .join("objects")
+                .join(&sha1(b"asset")[..2])
+                .join(sha1(b"asset")),
+            b"asset",
+        )
+        .unwrap();
+        let index = serde_json::json!({"objects":{"textures/a.png":{"hash":sha1(b"asset")}}});
+        let index_bytes = serde_json::to_vec(&index).unwrap();
+        std::fs::write(assets.join("indexes/test-assets.json"), &index_bytes).unwrap();
+        let version = serde_json::json!({
+            "downloads":{"client":{"sha1":sha1(b"client")}},
+            "assetIndex":{"id":"test-assets","sha1":sha1(&index_bytes)},
+            "libraries":[{"name":"x:y:1","downloads":{"artifact":{"path":"x/y/1/y-1.jar","sha1":sha1(b"correct-lib")}}}]
+        });
+        std::fs::write(
+            version_dir.join("test.json"),
+            serde_json::to_vec(&version).unwrap(),
+        )
+        .unwrap();
+
+        let report = verify_installation("test", &versions, &libs, &assets, false)
+            .await
+            .unwrap();
+        assert_eq!(report.missing.len(), 0);
+        assert_eq!(
+            report.corrupt,
+            vec![version_dir.join("test.jar").display().to_string()]
+        );
+    }
+}

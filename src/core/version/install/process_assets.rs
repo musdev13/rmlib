@@ -42,7 +42,10 @@ pub(crate) async fn process_assets_reporting(
     }
     let index_file_path = indexes_dir.join(format!("{}.json", index_id));
 
-    if !musutils::fs::exists(&index_file_path)
+    let index_sha1 = asset_index_obj
+        .and_then(|i| i.get("sha1"))
+        .and_then(|s| s.as_str());
+    if !super::cached(&index_file_path, index_sha1).await
         && let Some(index_url) = asset_index_obj
             .and_then(|i| i.get("url"))
             .and_then(|u| u.as_str())
@@ -54,14 +57,16 @@ pub(crate) async fn process_assets_reporting(
         index_downloader.push(
             index_url.to_string(),
             index_file_path.clone(),
-            asset_index_obj
-                .and_then(|i| i.get("sha1"))
-                .and_then(|s| s.as_str())
-                .map(|s| s.to_string()),
+            index_sha1.map(str::to_string),
             None,
             None,
         );
         index_downloader.join().await?;
+    }
+    if !super::cached(&index_file_path, index_sha1).await {
+        return Err(io(std::io::Error::other(
+            "asset index is missing or corrupt and no download URL is available",
+        )));
     }
     let data = fs::read(index_file_path).map_err(io)?;
     let index: serde_json::Value =

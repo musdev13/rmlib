@@ -114,16 +114,19 @@ pub(crate) fn artifacts<'a>(
     }
     Ok(out)
 }
-pub fn verify_libraries(json: &Value, libs: &Path, ctx: &LaunchContext) -> Vec<ResolvedLibrary> {
-    artifacts(json, ctx)
-        .unwrap_or_default()
+pub fn verify_libraries(
+    json: &Value,
+    libs: &Path,
+    ctx: &LaunchContext,
+) -> std::io::Result<Vec<ResolvedLibrary>> {
+    Ok(artifacts(json, ctx)?
         .into_iter()
         .filter_map(|a| {
             let path = libs.join(a.path);
             path.is_file()
                 .then_some(ResolvedLibrary { key: a.key, path })
         })
-        .collect()
+        .collect())
 }
 
 #[cfg(test)]

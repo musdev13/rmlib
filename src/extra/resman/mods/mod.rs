@@ -5,6 +5,7 @@ pub mod format;
 pub mod icon;
 pub mod info;
 pub mod info_priority;
+pub mod lock;
 pub mod parse;
 pub mod scan;
 pub mod scan_priority;
@@ -20,6 +21,9 @@ pub use format::{
 pub use icon::{icons_dir, save_icon};
 pub use info::{info_by_id, info_from_file};
 pub use info_priority::info_priority;
+pub use lock::{
+    ModLock, ModLockEntry, ModLockReport, create_lock, load_lock, save_lock, verify_lock,
+};
 pub use scan::{mods_dir, scan, scan_dir};
 pub use scan_priority::{scan_priority, scan_priority_dir};
 pub use source::{FallbackPolicy, Field, Priority, Source, parse_fields};

@@ -10,6 +10,7 @@ pub enum ProjectType {
     Datapack,
     World,
     Plugin,
+    Unknown,
 }
 
 impl ProjectType {
@@ -22,6 +23,7 @@ impl ProjectType {
             ProjectType::Datapack => "datapack",
             ProjectType::World => "world",
             ProjectType::Plugin => "plugin",
+            ProjectType::Unknown => "unknown",
         }
     }
 
@@ -34,6 +36,7 @@ impl ProjectType {
             ProjectType::Datapack => Some("datapacks"),
             ProjectType::World => None,
             ProjectType::Plugin => None,
+            ProjectType::Unknown => None,
         }
     }
 }

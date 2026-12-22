@@ -64,8 +64,9 @@ impl GameHandle {
     }
 }
 
-/// With `capture_output` read the lines from `next_line`, or they pile up in memory.
-/// Needs a running tokio runtime
+/// With `capture_output`, read lines from `next_line` to keep the bounded output
+/// channel drained. If it fills, reading pauses and applies backpressure to the child.
+/// Needs a running tokio runtime.
 pub async fn spawn_client(
     opts: &LaunchOptions,
     capture_output: bool,
@@ -173,7 +174,11 @@ async fn forward_lines<R: AsyncRead + Unpin>(
                 let text = String::from_utf8_lossy(&buf)
                     .trim_end_matches(['\r', '\n'])
                     .to_string();
-                let _ = tx.try_send(GameLine { stream, text });
+                // Apply backpressure instead of silently dropping game output when
+                // the consumer is slower than the process.
+                if tx.send(GameLine { stream, text }).await.is_err() {
+                    break;
+                }
             }
         }
     }

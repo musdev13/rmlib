@@ -50,7 +50,8 @@ fn build(opts: &LaunchOptions, logs: bool) -> Result<BuiltCommand, String> {
         &paths,
         &version_data.loader_libs_path,
         &environment,
-    );
+    )
+    .map_err(|e| format!("invalid library metadata: {e}"))?;
 
     let context = build_launch_context(
         &opts.version_id,

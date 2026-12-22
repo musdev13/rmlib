@@ -1,7 +1,10 @@
 use std::process::ExitStatus;
 
+use crate::core::run::GameStream;
 use crate::core::run::LaunchOptions;
 use crate::core::run::game_handle::spawn_client;
+use std::path::Path;
+use tokio::io::AsyncWriteExt;
 
 pub(crate) fn resolve_java_executable<'a>(custom: Option<&'a str>, fallback: &'a str) -> &'a str {
     match custom {
@@ -27,6 +30,42 @@ pub async fn run_client(opts: &LaunchOptions) -> Result<ExitStatus, String> {
         status
     );
     Ok(status)
+}
+
+/// Launches the client and writes captured stdout and stderr lines to `log_path`.
+pub async fn run_client_to_log(
+    opts: &LaunchOptions,
+    log_path: &Path,
+) -> Result<ExitStatus, String> {
+    if let Some(parent) = log_path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        tokio::fs::create_dir_all(parent)
+            .await
+            .map_err(|e| format!("could not create log directory: {e}"))?;
+    }
+    let mut log = tokio::fs::File::create(log_path)
+        .await
+        .map_err(|e| format!("could not create log file: {e}"))?;
+    let game = spawn_client(opts, true).await?;
+    while let Some(line) = game.next_line().await {
+        let stream = match line.stream {
+            GameStream::Stdout => "stdout",
+            GameStream::Stderr => "stderr",
+        };
+        if let Err(error) = log
+            .write_all(format!("[{stream}] {}\n", line.text).as_bytes())
+            .await
+        {
+            game.kill();
+            let _ = game.wait().await;
+            return Err(format!("could not write game log: {error}"));
+        }
+    }
+    log.flush()
+        .await
+        .map_err(|e| format!("could not flush game log: {e}"))?;
+    game.wait().await
 }
 #[cfg(test)]
 mod tests {

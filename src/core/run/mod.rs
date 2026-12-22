@@ -31,5 +31,5 @@ pub use parse_argument_list::parse_argument_list;
 pub use prepare_paths::{LaunchPaths, prepare_paths};
 pub use replace_placeholders::replace_placeholders;
 pub use resolve_environment::{LaunchEnvironment, resolve_environment};
-pub use run_client::run_client;
+pub use run_client::{run_client, run_client_to_log};
 pub use verify_libraries::verify_libraries;

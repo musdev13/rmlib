@@ -237,6 +237,14 @@ rc = lib.rmlib_run_client(json.dumps(opts).encode())
 
 **Blocks until the game exits.** If `java_path` is omitted, `java` must be on `PATH`.
 
+## `rmlib_run_client_to_log`
+
+```c
+int32_t rmlib_run_client_to_log(const char *opts_json, const char *log_path);
+```
+
+Like `rmlib_run_client`, but captures the game's stdout and stderr and writes them to `log_path` as `[stdout] ...` / `[stderr] ...` lines. It creates the parent directory when needed and blocks until the game exits. Returns `0` on success and `-1` on launch or log I/O errors; read the message with `rmlib_last_error`.
+
 ## `rmlib_spawn_client`
 
 ```c
@@ -255,7 +263,7 @@ Same as `rmlib_run_client`, plus:
 |---|---|---|---|
 | `capture_output` | bool | `false` | Read the game's stdout and stderr with `rmlib_game_next_line`; stdin is closed, and on Windows no console window opens. When `false`, the game uses the stdin, stdout and stderr of the current process. |
 
-With `"capture_output": true`, read the lines until `NULL` — unread lines accumulate in memory.
+With `"capture_output": true`, read the lines until `NULL`. Output uses a bounded 4096-line channel; if the caller stops reading, the forwarding tasks pause and apply backpressure to the game process instead of dropping lines.
 
 ### Returns
 

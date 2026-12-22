@@ -166,7 +166,7 @@ pub fn resolve_install_dir(
         ProjectType::Datapack => Err(ModrinthError::UnsupportedContentType(
             "datapack requires a world; use install_datapack".to_string(),
         )),
-        ProjectType::Modpack | ProjectType::World | ProjectType::Plugin => {
+        ProjectType::Modpack | ProjectType::World | ProjectType::Plugin | ProjectType::Unknown => {
             Err(ModrinthError::UnsupportedContentType(format!(
                 "{} requires an explicit install_dir",
                 project_type.as_str()
@@ -184,7 +184,7 @@ pub fn parse_project_type(s: &str) -> ProjectType {
         "datapack" => ProjectType::Datapack,
         "world" => ProjectType::World,
         "plugin" => ProjectType::Plugin,
-        _ => ProjectType::Mod,
+        _ => ProjectType::Unknown,
     }
 }
 
@@ -515,8 +515,20 @@ pub async fn install_mrpack(
             .error_for_status()?
             .bytes()
             .await?;
-        if let Some(expected) = entry.hashes.get("sha1") {
-            let actual = super::hash::sha1_bytes(&bytes);
+        if !entry.hashes.contains_key("sha1") {
+            return Err(ModrinthError::InvalidResponse(format!(
+                "missing SHA-1 for mrpack file {}",
+                entry.path
+            )));
+        }
+        use sha2::Digest as _;
+        for (algorithm, expected) in &entry.hashes {
+            let actual = match algorithm.as_str() {
+                "sha1" => super::hash::sha1_bytes(&bytes),
+                "sha256" => format!("{:x}", sha2::Sha256::digest(&bytes)),
+                "sha512" => format!("{:x}", sha2::Sha512::digest(&bytes)),
+                _ => continue,
+            };
             if !actual.eq_ignore_ascii_case(expected) {
                 return Err(ModrinthError::HashMismatch {
                     expected: expected.clone(),
@@ -524,7 +536,7 @@ pub async fn install_mrpack(
                 });
             }
         }
-        std::fs::write(&target, &bytes)?;
+        musutils::fs::write_atomic(&target, &bytes)?;
         installed.push(target);
     }
     let overrides = manifest.overrides.unwrap_or_else(|| "overrides".into());
@@ -552,7 +564,7 @@ pub async fn install_mrpack(
             }
             let mut bytes = Vec::new();
             entry.read_to_end(&mut bytes)?;
-            std::fs::write(&target, bytes)?;
+            musutils::fs::write_atomic(&target, bytes)?;
         }
         copied.push(target);
     }

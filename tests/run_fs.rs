@@ -301,7 +301,7 @@ fn verify_libraries_only_existing_files_are_returned() {
         ]
     });
 
-    let out = verify_libraries(&version_json, &libs, &context());
+    let out = verify_libraries(&version_json, &libs, &context()).unwrap();
     assert_eq!(out.len(), 1);
     assert_eq!(out[0].key, "com.example:lib");
     assert_eq!(out[0].path, jar_path);
@@ -325,7 +325,7 @@ fn verify_libraries_skips_by_rules() {
         ]
     });
 
-    let out = verify_libraries(&version_json, &libs, &context());
+    let out = verify_libraries(&version_json, &libs, &context()).unwrap();
     assert!(out.is_empty());
 }
 
@@ -334,7 +334,7 @@ fn verify_libraries_no_libraries_field() {
     let dir = TempDir::new("vl_empty");
     let libs = dir.join("libs");
     fs::create_dir_all(&libs).unwrap();
-    let out = verify_libraries(&json!({}), &libs, &context());
+    let out = verify_libraries(&json!({}), &libs, &context()).unwrap();
     assert!(out.is_empty());
 }
 
@@ -370,7 +370,7 @@ fn build_classpath_deduplicates_and_adds_client_jar() {
         ]
     });
 
-    let cp = build_classpath(&version_json, None, &paths, &libs, &env());
+    let cp = build_classpath(&version_json, None, &paths, &libs, &env()).unwrap();
     let sep = if cfg!(windows) { ";" } else { ":" };
     assert_eq!(cp.separator, sep);
 
@@ -924,7 +924,7 @@ fn verify_libraries_keeps_non_native_with_digits_in_name() {
         .collect();
 
     let version_json = json!({ "libraries": libraries });
-    let out = verify_libraries(&version_json, &libs, &context());
+    let out = verify_libraries(&version_json, &libs, &context()).unwrap();
     assert_eq!(out.len(), 2, "both non-native libs must be kept");
 }
 
@@ -950,7 +950,7 @@ fn verify_libraries_still_filters_native_by_arch() {
     });
 
     // context() is x86_64 ("64"), so arm64 native must be dropped.
-    let out = verify_libraries(&version_json, &libs, &context());
+    let out = verify_libraries(&version_json, &libs, &context()).unwrap();
     assert!(out.is_empty(), "arm64 native must be filtered on x86_64");
 }
 

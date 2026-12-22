@@ -60,6 +60,7 @@ Modrinth API v2 client: search, project/version metadata, users, tags, dependenc
 Local content manager for installed mods and resource packs. `resman` is only a namespace; the submodules carry the API and each has its own feature (both imply `resman`, which implies `core`).
 
 - `resman::mods` (`resman-mods`) — `scan`, `scan_dir`, `info_from_file`, `info_by_id`, `enable` / `disable` / `toggle` (`.disabled` suffix), `Priority` / `FallbackPolicy`, field selection, `json` / `table` / `plain` rendering.
+- `resman::mods::lock` — create and verify a JSON snapshot of installed mod filenames, enabled states, SHA-1 hashes and available local metadata.
 - `resman::resourcepacks` (`resman-resourcepacks`) — `scan`, `scan_dir`, `info_from_file`, `Priority` / `FallbackPolicy`, field selection, `pack_format` → Minecraft mapping.
 - Both extract icons into the OS temp directory and can resolve metadata from `local` and (with the `modrinth` feature) `modrinth` sources.
 
