@@ -65,9 +65,9 @@ Functions reject `NULL` with an error where a value is required, and return an e
 
 ### JSON for complex arguments
 
-Functions that would otherwise take more than three arguments (`rmlib_version_install`, `rmlib_fabric_install`, `rmlib_neoforge_install`, `rmlib_run_client`, `rmlib_build_argv`, `rmlib_build_command`, `rmlib_ely_install_patch`) take a single **JSON string**. See [Installation](install.md) and [Run](run.md) for the schema.
+Functions that would otherwise take more than three arguments (`rmlib_version_install`, `rmlib_fabric_install`, `rmlib_neoforge_install`, `rmlib_run_client`, `rmlib_spawn_client`, `rmlib_build_argv`, `rmlib_build_command`, `rmlib_ely_install_patch`) take a single **JSON string**. See [Installation](install.md) and [Run](run.md) for the schema.
 
-Functions that return lists or structs (`rmlib_available_modules`, `rmlib_paths_load`, `rmlib_version_fetch_list`, `rmlib_version_sort_by_type`, `rmlib_version_strip_version`, `rmlib_build_argv`, `rmlib_ely_login`) return a **JSON string**. The schema matches the Rust types.
+Functions that return lists or structs (`rmlib_available_modules`, `rmlib_paths_load`, `rmlib_version_fetch_list`, `rmlib_version_sort_by_type`, `rmlib_version_strip_version`, `rmlib_build_argv`, `rmlib_ely_login`, `rmlib_ely_login_with_totp`) return a **JSON string**. The schema matches the Rust types.
 
 ## Panics
 
@@ -170,11 +170,14 @@ cc example.c -Ltarget/release -lrmlib -Wl,-rpath,target/release -o example
 |---|---|
 | [Library Info](lib.md) | `rmlib_version`, `rmlib_name`, `rmlib_client_token`, `rmlib_client_id`, `rmlib_available_modules` |
 | [Errors and Strings](error.md) | `rmlib_last_error`, `rmlib_string_free` |
-| [Config](config.md) | `rmlib_config_init`, `rmlib_get_versions_path`, `rmlib_get_libs_path`, `rmlib_get_assets_path`, `rmlib_paths_load`, `rmlib_paths_init` |
-| [Version](version.md) | `rmlib_version_fetch_list`, `rmlib_version_get_json`, `rmlib_version_get_json_url`, `rmlib_version_sort_by_type`, `rmlib_version_strip_version`, `rmlib_build_maven_path` |
-| [Installation](install.md) | `rmlib_version_install`, `rmlib_fabric_install`, `rmlib_fabric_fetch_list`, `rmlib_neoforge_install`, `rmlib_neoforge_fetch_list` |
-| [Run](run.md) | `rmlib_run_client`, `rmlib_build_argv`, `rmlib_build_command` |
-| [Ely.by](ely.md) | `rmlib_ely_login`, `rmlib_ely_install_patch`, `rmlib_start_beta_proxy`, `rmlib_proxy_guard_free` |
+| [Config](config.md) | `rmlib_config_init`, `rmlib_get_versions_path`, `rmlib_get_libs_path`, `rmlib_get_assets_path`, `rmlib_get_runtime_path`, `rmlib_paths_load`, `rmlib_paths_init` |
+| [Version](version.md) | `rmlib_version_fetch_list`, `rmlib_version_get_json`, `rmlib_version_verify_installation`, `rmlib_version_get_json_url`, `rmlib_version_sort_by_type`, `rmlib_version_strip_version`, `rmlib_build_maven_path` |
+| [Installation](install.md) | `rmlib_version_install`, `rmlib_version_install_with_progress`, `rmlib_version_install_cancelable`, `rmlib_cancellation_new`, `rmlib_cancellation_cancel`, `rmlib_cancellation_free`, `rmlib_fabric_install`, `rmlib_fabric_fetch_list`, `rmlib_neoforge_install`, `rmlib_neoforge_fetch_list` |
+| [Run](run.md) | `rmlib_run_client`, `rmlib_run_client_to_log`, `rmlib_build_argv`, `rmlib_build_command`, `rmlib_spawn_client`, `rmlib_game_pid`, `rmlib_game_next_line`, `rmlib_game_kill`, `rmlib_game_wait`, `rmlib_game_free` |
+| [resman::mods](resman-mods.md) | `rmlib_resman_mods_scan`, `rmlib_resman_mods_info`, `rmlib_resman_mods_enable`, `rmlib_resman_mods_disable`, `rmlib_resman_mods_toggle`, `rmlib_resman_mods_lock_create`, `rmlib_resman_mods_lock_verify` |
+| [Modrinth](modrinth.md) | `rmlib_modrinth_install_mrpack` and the Modrinth query functions |
+| [Java](java.md) | `rmlib_java_required`, `rmlib_java_install`, `rmlib_java_install_runtime`, `rmlib_java_install_for_version`, `rmlib_java_list`, `rmlib_java_verify`, `rmlib_java_remove`, `rmlib_java_find`, `rmlib_java_find_system` |
+| [Ely.by](ely.md) | `rmlib_ely_login`, `rmlib_ely_login_with_totp`, `rmlib_ely_login_browser`, `rmlib_ely_install_patch`, `rmlib_start_beta_proxy`, `rmlib_proxy_guard_free` |
 
 ## See also
 

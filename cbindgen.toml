@@ -1,0 +1,5 @@
+language = "C"
+include_guard = "RMLIB_H"
+cpp_compat = true
+[export]
+item_types = ["functions"]

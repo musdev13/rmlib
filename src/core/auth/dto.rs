@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct MsTokens {
     pub access_token: String,
     pub refresh_token: String,
@@ -8,16 +8,17 @@ pub struct MsTokens {
     pub expires_in: Option<u64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Clone, PartialEq, Eq, Serialize)]
 pub struct McProfile {
     pub username: String,
     pub uuid: String,
     pub access_token: String,
     pub xuid: String,
     pub has_license: bool,
+    pub expires_in: Option<u64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeviceCode {
     pub device_code: String,
     pub user_code: String,
@@ -77,10 +78,27 @@ pub(crate) struct XstsResponse {
 #[derive(Debug, Deserialize)]
 pub(crate) struct McLoginResponse {
     pub access_token: String,
+    #[serde(default)]
+    pub expires_in: Option<u64>,
 }
 
 #[derive(Debug, Deserialize)]
 pub(crate) struct McProfileResponse {
     pub id: String,
     pub name: String,
+}
+impl std::fmt::Debug for MsTokens {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MsTokens").finish_non_exhaustive()
+    }
+}
+impl std::fmt::Debug for McProfile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("McProfile").finish_non_exhaustive()
+    }
+}
+impl std::fmt::Debug for DeviceCode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DeviceCode").finish_non_exhaustive()
+    }
 }

@@ -1,6 +1,6 @@
 [package]
 name = "rmlib"
-version = "0.15.2"
+version = "0.16.0"
 edition = "2024"
 authors = ["Mus <cuteemus@gmail.com>"]
 description = "Rust Minecraft Launcher library"
@@ -13,23 +13,26 @@ categories = ["game-engines"]
 crate-type = ["rlib", "cdylib"]
 
 [dependencies]
+tempfile = "3.20"
 serde_json = "1.0.154"
 serde = { version = "1.0", features = ["derive"] }
-musutils = { path = "../musutils", features = ["fs-v2", "http-v2", "os-v2", "types-v2", "color-v2", "vec-v2"] }
-clap = { version = "4.6", features = ["derive"] }
+musutils = { version = "0.8", path = "../musutils", features = ["fs", "http", "os", "types", "color", "vec"] }
+clap = { optional=true, version = "4.6", features = ["derive"] }
 zip = "9.1"
 sha1 = "0.11.0"
 sha2 = "0.10"
+flate2 = "1.1"
+tar = { version = "0.4", default-features = false }
 reqwest = { version = "0.13.5", features = ["blocking", "json", "form", "query"] }
 roxmltree = "=0.18.1"
 toml = "0.8"
-tokio = { version = "1", features = ["time", "rt-multi-thread"] }
+tokio = { version = "1", features = ["time", "rt-multi-thread", "process", "io-util", "sync", "macros"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt", "macros"] }
 serde_json = "1.0.154"
 zip = "9.1"
-musutils = { path = "../musutils", features = ["fs-v2", "http-v2", "os-v2", "types-v2", "color-v2", "vec-v2"] }
+musutils = { version = "0.8", path = "../musutils", features = ["fs", "http", "os", "types", "color", "vec"] }
 
 [features]
 default = ["core", "ely", "fabric", "neoforge", "profiles", "modrinth", "resman", "resman-mods", "resman-resourcepacks"]
@@ -42,4 +45,4 @@ modrinth = ["core"]
 resman = ["core"]
 resman-mods = ["resman"]
 resman-resourcepacks = ["resman"]
-ffi = []
+ffi = ["core"]

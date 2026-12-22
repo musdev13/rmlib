@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use super::error::ModError;
 
 pub fn icons_dir() -> PathBuf {
-    std::env::temp_dir().join("rmlib_icons")
+    musutils::fs::config::config_dir("rml").join("icons/mods")
 }
 
 pub fn save_icon(id: &str, bytes: &[u8]) -> Result<PathBuf, ModError> {
@@ -20,6 +20,8 @@ pub fn save_icon(id: &str, bytes: &[u8]) -> Result<PathBuf, ModError> {
         })
         .collect::<String>();
     let path = dir.join(format!("{safe}.png"));
-    std::fs::write(&path, bytes)?;
+    if std::fs::read(&path).as_deref().ok() != Some(bytes) {
+        musutils::fs::write_atomic(&path, bytes)?;
+    }
     Ok(path)
 }

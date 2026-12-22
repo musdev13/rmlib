@@ -78,3 +78,40 @@ pub unsafe extern "C" fn rmlib_ms_auth_clear_at(dir: *const c_char) -> i32 {
 pub unsafe extern "C" fn rmlib_ms_auth_clear() -> i32 {
     unsafe { rmlib_ms_auth_clear_at(std::ptr::null()) }
 }
+
+use crate::core::auth;
+#[unsafe(no_mangle)]
+pub extern "C" fn rmlib_ms_auth_request_device_code() -> *mut c_char {
+    catch_cstr(|| json_out(&block_on(auth::request_device_code()).map_err(|e| e.to_string())?))
+}
+/// # Safety
+/// JSON must point to a valid NUL-terminated UTF-8 DeviceCode for the duration of this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rmlib_ms_auth_poll_device_code(json: *const c_char) -> *mut c_char {
+    catch_cstr(|| {
+        let device = serde_json::from_value(parse_json_arg(json)?).map_err(|e| e.to_string())?;
+        json_out(&block_on(auth::poll_device_code(None, &device)).map_err(|e| e.to_string())?)
+    })
+}
+/// # Safety
+/// The access token must be a valid NUL-terminated UTF-8 string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rmlib_ms_auth_get_profile(token: *const c_char) -> *mut c_char {
+    catch_cstr(|| {
+        let token = unsafe { cstr_to_string(token) }?;
+        json_out(&block_on(auth::get_profile(&token)).map_err(|e| e.to_string())?)
+    })
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rmlib_ms_auth_load_tokens() -> *mut c_char {
+    catch_cstr(|| json_out(&auth::load_tokens().map_err(|e| e.to_string())?))
+}
+/// # Safety
+/// JSON must point to a valid NUL-terminated UTF-8 MsTokens object.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rmlib_ms_auth_save_tokens(json: *const c_char) -> i32 {
+    catch_i32(|| {
+        let tokens = serde_json::from_value(parse_json_arg(json)?).map_err(|e| e.to_string())?;
+        auth::save_tokens(&tokens).map_err(|e| e.to_string())
+    })
+}

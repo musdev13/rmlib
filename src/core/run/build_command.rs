@@ -11,7 +11,7 @@ pub struct BuiltCommand {
 }
 
 fn build(opts: &LaunchOptions, logs: bool) -> Result<BuiltCommand, String> {
-    let paths = prepare_paths(
+    let mut paths = prepare_paths(
         &opts.version_id,
         &opts.versions_path,
         &opts.assets_path,
@@ -31,6 +31,17 @@ fn build(opts: &LaunchOptions, logs: bool) -> Result<BuiltCommand, String> {
         logs,
     )?;
 
+    if !paths.client_jar.is_file()
+        && let Some(id) = version_data.version_json["jar"].as_str()
+    {
+        if !crate::core::safe_name(id) {
+            return Err("invalid jar id".into());
+        }
+        paths.client_jar = paths.versions.join(id).join(format!("{id}.jar"));
+        if opts.native_path.is_empty() {
+            paths.native = paths.libs.join("natives").join(id)
+        }
+    }
     let environment = resolve_environment();
 
     let classpath = build_classpath(
@@ -39,7 +50,8 @@ fn build(opts: &LaunchOptions, logs: bool) -> Result<BuiltCommand, String> {
         &paths,
         &version_data.loader_libs_path,
         &environment,
-    );
+    )
+    .map_err(|e| format!("invalid library metadata: {e}"))?;
 
     let context = build_launch_context(
         &opts.version_id,
@@ -68,9 +80,22 @@ fn build(opts: &LaunchOptions, logs: bool) -> Result<BuiltCommand, String> {
         logs,
     );
 
+    let custom_java = opts
+        .java_path
+        .clone()
+        .filter(|p| !p.is_empty())
+        .or_else(|| {
+            let dir = opts.runtime_path.as_deref()?;
+            let req = crate::core::java::required_java(&version_data.version_json);
+            // A system Java of the same version beats a blind `java` from PATH
+            crate::core::java::find_java(&req.component, &musutils::fs::expand(dir))
+                .or_else(|| crate::core::java::find_system_java(req.major))
+                .map(|p| p.to_string_lossy().into_owned())
+        });
+
     let mut argv = assemble_argv(&version_data.main_class, arguments, &context);
     if let Some(first) = argv.first_mut() {
-        *first = resolve_java_executable(opts.java_path.as_deref(), first).to_string();
+        *first = resolve_java_executable(custom_java.as_deref(), first).to_string();
     }
     Ok(BuiltCommand { argv })
 }
@@ -83,13 +108,7 @@ pub fn build_command(opts: &LaunchOptions, logs: bool) -> Result<String, String>
     build(opts, logs).map(|c| {
         c.argv
             .into_iter()
-            .map(|arg| {
-                if arg.contains(' ') {
-                    format!("\"{}\"", arg)
-                } else {
-                    arg
-                }
-            })
+            .map(super::assemble_command::quote)
             .collect::<Vec<_>>()
             .join(" ")
     })

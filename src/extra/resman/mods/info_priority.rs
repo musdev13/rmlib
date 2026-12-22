@@ -137,7 +137,7 @@ async fn try_modrinth(path: &Path) -> Option<ModInfo> {
 
     let project = match version.as_ref() {
         Some(v) => mr::project::get_project(&v.project_id).await.ok(),
-        None => mr::project::get_project_by_hash(&hash).await.ok(),
+        None => None,
     }?;
 
     let version_number = version.as_ref().map(|v| v.version_number.clone());

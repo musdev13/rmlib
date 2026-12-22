@@ -25,11 +25,33 @@ jobs:
             echo "::error::tag '${tag}' must be of the form v<X.Y.Z>-<X.Y.Z>, e.g. v0.10.0-0.5.0"
             exit 1
           fi
+          echo "musutils=v${musutils_ver}" >> "$GITHUB_OUTPUT"
           title="v${rmlib_ver} (musutils: ${musutils_ver})"
           echo "title=${title}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        with:
+          path: rmlib
+      - uses: actions/checkout@v4
+        with:
+          repository: musdev13/musutils
+          ref: ${{ steps.parse.outputs.musutils }}
+          path: musutils
+      - name: Build and validate Linux FFI
+        working-directory: rmlib
+        run: |
+          cargo build --locked --release --features ffi
+          cargo install cbindgen --version 0.29.4 --locked
+          cbindgen --config cbindgen.toml --output rmlib.h
+          cc -x c -fsyntax-only rmlib.h
+          grep -q rmlib_version rmlib.h
 
       - name: Create GitHub release
         uses: softprops/action-gh-release@v2
         with:
           name: ${{ steps.parse.outputs.title }}
+          fail_on_unmatched_files: true
+          files: |
+            rmlib/target/release/librmlib.so
+            rmlib/rmlib.h
           generate_release_notes: true

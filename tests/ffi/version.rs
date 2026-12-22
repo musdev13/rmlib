@@ -95,3 +95,84 @@ fn ffi_version_install_without_source_errors() {
         "got: {err}"
     );
 }
+
+#[test]
+fn ffi_version_verify_requires_paths() {
+    unsafe { clear_error() };
+    let opts = CString::new(r#"{"version_id":"1.20.1"}"#).unwrap();
+    let ptr = unsafe { rmlib_version_verify_installation(opts.as_ptr()) };
+    assert!(ptr.is_null());
+    let error = unsafe { take_error() }.expect("expected error");
+    assert!(error.contains("missing versions_path"), "got: {error}");
+}
+
+unsafe extern "C" fn collect_event(
+    event_json: *const std::os::raw::c_char,
+    user_data: *mut std::ffi::c_void,
+) {
+    let events = unsafe { &mut *(user_data as *mut Vec<String>) };
+    let json = unsafe { std::ffi::CStr::from_ptr(event_json) };
+    events.push(json.to_string_lossy().into_owned());
+}
+
+#[test]
+fn ffi_version_install_with_progress_reports_stages() {
+    let dir = crate::common::TempDir::new("ffi_install_events");
+    let json_path = dir.write("1.20.1.json", br#"{"id":"1.20.1","mainClass":"Main"}"#);
+    let opts = serde_json::json!({
+        "json_path": json_path,
+        "versions_path": dir.join("versions"),
+        "libs_path": dir.join("libs"),
+        "assets_path": dir.join("assets"),
+        "iclient": false,
+        "iassets": false,
+        "ijava": false,
+    })
+    .to_string();
+    let opts = CString::new(opts).unwrap();
+
+    let mut events: Vec<String> = Vec::new();
+    let rc = unsafe {
+        rmlib_version_install_with_progress(
+            opts.as_ptr(),
+            Some(collect_event),
+            &mut events as *mut Vec<String> as *mut std::ffi::c_void,
+        )
+    };
+    assert_eq!(rc, 0);
+    assert_eq!(
+        events,
+        vec![
+            r#"{"type":"stage","stage":"resolve"}"#,
+            r#"{"type":"stage","stage":"libraries"}"#,
+            r#"{"type":"stage","stage":"natives"}"#,
+        ]
+    );
+}
+
+#[test]
+fn ffi_version_install_with_progress_null_callback_ok() {
+    let dir = crate::common::TempDir::new("ffi_install_null_cb");
+    let json_path = dir.write("1.20.1.json", br#"{"id":"1.20.1","mainClass":"Main"}"#);
+    let opts = serde_json::json!({
+        "json_path": json_path,
+        "versions_path": dir.join("versions"),
+        "libs_path": dir.join("libs"),
+        "assets_path": dir.join("assets"),
+        "iclient": false,
+        "ilibs": false,
+        "iassets": false,
+        "ijava": false,
+    })
+    .to_string();
+    let opts = CString::new(opts).unwrap();
+    let rc =
+        unsafe { rmlib_version_install_with_progress(opts.as_ptr(), None, std::ptr::null_mut()) };
+    assert_eq!(rc, 0);
+    assert!(
+        dir.join("versions")
+            .join("1.20.1")
+            .join("1.20.1.json")
+            .is_file()
+    );
+}

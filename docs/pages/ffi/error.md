@@ -132,9 +132,10 @@ Every `*mut c_char` returned by an `rmlib_*` export must be freed:
 | `rmlib_neoforge_fetch_list` | Yes |
 | `rmlib_build_argv` | Yes |
 | `rmlib_build_command` | Yes |
+| `rmlib_game_next_line` | Yes (when non-`NULL`) |
 | `rmlib_ely_login` | Yes |
 
-The opaque `*mut c_void` handles (`rmlib_start_beta_proxy`) are **not** strings — free them with `rmlib_proxy_guard_free` (see [Ely.by](ely.md)).
+The opaque `*mut c_void` handles (`rmlib_start_beta_proxy`) are **not** strings — free them with `rmlib_proxy_guard_free` (see [Ely.by](ely.md)). The same goes for the game handle (`rmlib_spawn_client`) — free it with `rmlib_game_free` (see [Run](run.md#rmlib_spawn_client)).
 
 ### Example (Python)
 

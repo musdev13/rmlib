@@ -59,6 +59,35 @@ pub unsafe extern "C" fn rmlib_resman_mods_scan_dir(dir: *const c_char) -> *mut 
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn rmlib_resman_mods_lock_create(
+    mods_dir: *const c_char,
+    lock_path: *const c_char,
+) -> i32 {
+    catch_i32(|| {
+        let dir = unsafe { cstr_to_string(mods_dir) }?;
+        let path = unsafe { cstr_to_string(lock_path) }?;
+        let lock = mods::create_lock(std::path::Path::new(&dir)).map_err(|e| e.to_string())?;
+        mods::save_lock(std::path::Path::new(&path), &lock).map_err(|e| e.to_string())?;
+        Ok(())
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rmlib_resman_mods_lock_verify(
+    mods_dir: *const c_char,
+    lock_path: *const c_char,
+) -> *mut c_char {
+    catch_cstr(|| {
+        let dir = unsafe { cstr_to_string(mods_dir) }?;
+        let path = unsafe { cstr_to_string(lock_path) }?;
+        let lock = mods::load_lock(std::path::Path::new(&path)).map_err(|e| e.to_string())?;
+        let report =
+            mods::verify_lock(std::path::Path::new(&dir), &lock).map_err(|e| e.to_string())?;
+        json_out(&report)
+    })
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn rmlib_resman_mods_scan_priority(
     game_path: *const c_char,
     priority: *const c_char,

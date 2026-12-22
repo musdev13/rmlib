@@ -26,7 +26,7 @@ pub fn tokens_file_at(dir: Option<&Path>) -> Result<PathBuf, AuthError> {
 pub fn save_tokens_at(dir: Option<&Path>, tokens: &MsTokens) -> Result<(), AuthError> {
     let path = tokens_file_at(dir)?;
     let text = serde_json::to_string_pretty(tokens)?;
-    musutils::fs::write_atomic(&path, text)?;
+    musutils::fs::write_atomic_private(&path, text)?;
     Ok(())
 }
 
@@ -36,10 +36,7 @@ pub fn load_tokens_at(dir: Option<&Path>) -> Result<Option<MsTokens>, AuthError>
         return Ok(None);
     }
     let text = std::fs::read_to_string(&path)?;
-    match serde_json::from_str::<MsTokens>(&text) {
-        Ok(tokens) => Ok(Some(tokens)),
-        Err(_) => Ok(None),
-    }
+    Ok(Some(serde_json::from_str(&text)?))
 }
 
 pub fn clear_tokens_at(dir: Option<&Path>) -> Result<(), AuthError> {

@@ -220,6 +220,7 @@ Functions that can fail return `ErrorType`. It is also the error type of [`core:
 | `NoSource` | `install` was called without `version_id` and `json_path`. |
 | `Incomplete { .. }` | `install` finished, but some library or asset downloads failed. The fields hold the number of failed downloads. |
 | `Installer(_)` | The NeoForge installer could not be started or exited with an error. |
+| `Java(_)` | Java could not be installed: no build for this platform, a failed download, a broken runtime manifest, or `runtime_path` could not be read. |
 
 Implements `Display`, `Error` (with `source()` returning the inner error for `Http`, `Io`, `Json` and `Config`), `From<HttpError>`, `From<std::io::Error>`, `From<serde_json::Error>` and `From<ConfigError>`.
 

@@ -28,7 +28,9 @@ All exports on this page require the `profiles` feature **and** the `ffi` featur
   "access_token": "…",
   "client_token": "…",
   "xuid": "…",
-  "has_license": true
+  "has_license": true,
+  "refresh_token": "…",
+  "expires_at": 1767225600
 }
 ```
 
@@ -145,6 +147,47 @@ Deletes `profiles/<kind>/<username>.json`.
 |---|---|
 | `0` | The file was removed, or did not exist. |
 | `-1` | Invalid `kind` / username, I/O error, or panic. The message is available via `rmlib_last_error`. |
+
+## `rmlib_profile_refresh_ms` / `rmlib_profile_refresh_ms_at`
+
+```c
+char *rmlib_profile_refresh_ms(const char *username);
+char *rmlib_profile_refresh_ms_at(const char *dir, const char *username);
+```
+
+Renews the token of a saved Microsoft profile (`extra::profiles::refresh_ms_profile` / `refresh_ms_profile_at`) and returns the profile. If the token is valid for more than an hour, the stored profile is returned without network access; otherwise the profile's `refresh_token` is exchanged and the file is updated. `ms.json` is not used.
+
+**This call blocks** while the token is refreshed.
+
+### Returns
+
+NUL-terminated UTF-8 JSON object (the refreshed or still fresh `Profile`). Free with `rmlib_string_free`.
+
+### Errors
+
+Returns `NULL` and sets `rmlib_last_error` if:
+
+- there is no Microsoft profile with this name (`profile not found: <name>`),
+- the token expires within an hour and the profile has no `refresh_token` (`profile has no refresh token`),
+- the refresh token is expired or revoked, or the network fails,
+- the username is invalid or the file cannot be read or written.
+
+### Example (Python)
+
+```python
+import json
+
+lib.rmlib_profile_refresh_ms.restype = ctypes.c_void_p
+ptr = lib.rmlib_profile_refresh_ms(b"Musek")
+if not ptr:
+    err = lib.rmlib_last_error()
+    print("refresh failed:", ctypes.string_at(err).decode())
+    lib.rmlib_string_free(err)
+else:
+    profile = json.loads(ctypes.string_at(ptr).decode())
+    lib.rmlib_string_free(ptr)
+    print("token expires at", profile.get("expires_at"))
+```
 
 ## `rmlib_profile_path`
 

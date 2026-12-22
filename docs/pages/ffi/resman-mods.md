@@ -180,6 +180,15 @@ if (rmlib_resman_mods_is_enabled("./game/mods/sodium.jar") == -1) {
 }
 ```
 
+## `rmlib_resman_mods_lock_create` / `rmlib_resman_mods_lock_verify`
+
+```c
+int32_t rmlib_resman_mods_lock_create(const char *mods_dir, const char *lock_path);
+char *rmlib_resman_mods_lock_verify(const char *mods_dir, const char *lock_path);
+```
+
+Create writes a JSON snapshot with each mod filename, enabled state, SHA-1 and parsed ID/version where available. Verify returns a JSON report with `missing`, `changed` and `extra` filename arrays. The returned string is owned by the caller and must be freed with `rmlib_string_free`.
+
 ## See also
 
 - [Errors and Strings](error.md)

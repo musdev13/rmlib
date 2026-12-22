@@ -189,3 +189,65 @@ fn ffi_profile_load_at_custom_dir() {
     let v: serde_json::Value = serde_json::from_str(&loaded).unwrap();
     assert_eq!(v["access_token"], "at-tok");
 }
+
+#[test]
+fn ffi_profile_refresh_ms_fresh_returns_profile() {
+    let home = TempDir::new("ffi_prof_refresh_fresh");
+    let _guard = HomeGuard::new(home.path());
+
+    let custom = home.join("custom_auth");
+    let dir = CString::new(custom.to_string_lossy().to_string()).unwrap();
+    let kind = CString::new("ms").unwrap();
+    let user = CString::new("Musek").unwrap();
+    let json = CString::new(
+        r#"{"username":"Musek","access_token":"fresh-tok","refresh_token":"r","expires_at":4102444800}"#,
+    )
+    .unwrap();
+
+    unsafe {
+        take_string(rmlib_profile_save_at(
+            dir.as_ptr(),
+            kind.as_ptr(),
+            json.as_ptr(),
+        ))
+    }
+    .unwrap();
+    let raw = unsafe { take_string(rmlib_profile_refresh_ms_at(dir.as_ptr(), user.as_ptr())) }
+        .expect("refresh should return json");
+    let v: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(v["access_token"], "fresh-tok");
+    assert_eq!(v["refresh_token"], "r");
+    assert_eq!(v["expires_at"], 4102444800u64);
+}
+
+#[test]
+fn ffi_profile_refresh_ms_missing_sets_error() {
+    let home = TempDir::new("ffi_prof_refresh_missing");
+    let _guard = HomeGuard::new(home.path());
+
+    let user = CString::new("Ghost").unwrap();
+
+    unsafe { clear_error() };
+    let ptr = unsafe { rmlib_profile_refresh_ms(user.as_ptr()) };
+    assert!(ptr.is_null());
+    let err = unsafe { take_error() }.expect("last_error");
+    assert!(err.contains("profile not found"), "unexpected error: {err}");
+}
+
+#[test]
+fn ffi_profile_refresh_ms_without_refresh_token_sets_error() {
+    let home = TempDir::new("ffi_prof_refresh_no_token");
+    let _guard = HomeGuard::new(home.path());
+
+    let kind = CString::new("ms").unwrap();
+    let user = CString::new("Musek").unwrap();
+    let json = CString::new(r#"{"username":"Musek","access_token":"old-tok"}"#).unwrap();
+
+    unsafe { take_string(rmlib_profile_save(kind.as_ptr(), json.as_ptr())) }.unwrap();
+
+    unsafe { clear_error() };
+    let ptr = unsafe { rmlib_profile_refresh_ms(user.as_ptr()) };
+    assert!(ptr.is_null());
+    let err = unsafe { take_error() }.expect("last_error");
+    assert!(err.contains("no refresh token"), "unexpected error: {err}");
+}

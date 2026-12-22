@@ -12,6 +12,11 @@ static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 pub(crate) fn client() -> &'static reqwest::Client {
     CLIENT.get_or_init(|| {
         reqwest::Client::builder()
+            .user_agent(concat!(
+                "musdev13/rmlib/",
+                env!("CARGO_PKG_VERSION"),
+                " (https://github.com/musdev13/rmlib)"
+            ))
             .timeout(Duration::from_secs(30))
             .connect_timeout(Duration::from_secs(10))
             .build()
@@ -33,6 +38,12 @@ pub(crate) async fn get_json<T: DeserializeOwned>(
 }
 
 pub(crate) fn build_error(status: u16, body: &str) -> ModrinthError {
+    if status == 429 {
+        return ModrinthError::RateLimited { retry_after: None };
+    }
+    if status == 404 {
+        return ModrinthError::NotFound(body.to_string());
+    }
     if let Ok(value) = serde_json::from_str::<Value>(body) {
         let code = value
             .get("error")
@@ -48,12 +59,6 @@ pub(crate) fn build_error(status: u16, body: &str) -> ModrinthError {
             return ModrinthError::Api { code, description };
         }
     }
-    if status == 429 {
-        return ModrinthError::RateLimited { retry_after: None };
-    }
-    if status == 404 {
-        return ModrinthError::NotFound(body.to_string());
-    }
     ModrinthError::Status {
         code: status,
         body: body.to_string(),
@@ -64,6 +69,14 @@ pub(crate) async fn parse_response<T: DeserializeOwned>(
     response: reqwest::Response,
 ) -> Result<T, ModrinthError> {
     let status = response.status();
+    if status.as_u16() == 429 {
+        return Err(ModrinthError::RateLimited {
+            retry_after: response
+                .headers()
+                .get("retry-after")
+                .and_then(|h| h.to_str().ok()?.parse().ok()),
+        });
+    }
     let text = response.text().await?;
     if !status.is_success() {
         return Err(build_error(status.as_u16(), &text));

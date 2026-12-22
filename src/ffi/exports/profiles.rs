@@ -119,6 +119,30 @@ pub unsafe extern "C" fn rmlib_profile_list(kind: *const c_char) -> *mut c_char 
 
 #[cfg(feature = "profiles")]
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn rmlib_profile_refresh_ms_at(
+    dir: *const c_char,
+    username: *const c_char,
+) -> *mut c_char {
+    catch_cstr(|| {
+        let dir = profile_dir_arg(dir)?;
+        let username = unsafe { cstr_to_string(username) }?;
+        let profile = block_on(crate::extra::profiles::refresh_ms_profile_at(
+            dir.as_deref(),
+            &username,
+        ))
+        .map_err(|e| e.to_string())?;
+        json_out(&profile)
+    })
+}
+
+#[cfg(feature = "profiles")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rmlib_profile_refresh_ms(username: *const c_char) -> *mut c_char {
+    unsafe { rmlib_profile_refresh_ms_at(std::ptr::null(), username) }
+}
+
+#[cfg(feature = "profiles")]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn rmlib_profile_path(
     kind: *const c_char,
     username: *const c_char,

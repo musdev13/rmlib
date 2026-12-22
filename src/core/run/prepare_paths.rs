@@ -18,10 +18,17 @@ pub fn prepare_paths(
     native_path: &str,
     game_path: &str,
 ) -> Result<LaunchPaths, String> {
+    if !crate::core::safe_name(version_id) {
+        return Err("invalid version id".into());
+    }
     let versions = musutils::fs::tilda_desir(versions_path);
     let assets = musutils::fs::tilda_desir(assets_path);
     let libs = musutils::fs::tilda_desir(libs_path);
-    let native = musutils::fs::tilda_desir(native_path);
+    let native = if native_path.is_empty() {
+        libs.join("natives").join(version_id)
+    } else {
+        musutils::fs::tilda_desir(native_path)
+    };
     let game = musutils::fs::tilda_desir(game_path);
 
     let version_json = versions

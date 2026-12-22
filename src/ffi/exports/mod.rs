@@ -1,11 +1,17 @@
 mod auth;
+#[cfg(feature = "core")]
+mod cancellation;
 mod config;
 #[cfg(feature = "ely")]
 mod ely;
 #[cfg(feature = "fabric")]
 mod fabric;
+#[cfg(feature = "core")]
+mod game;
 mod helpers;
 mod install;
+#[cfg(feature = "core")]
+mod java;
 mod lib;
 #[cfg(feature = "modrinth")]
 mod modrinth;
@@ -22,12 +28,18 @@ mod types;
 mod version;
 
 pub use auth::*;
+#[cfg(feature = "core")]
+pub use cancellation::*;
 pub use config::*;
 #[cfg(feature = "ely")]
 pub use ely::*;
 #[cfg(feature = "fabric")]
 pub use fabric::*;
+#[cfg(feature = "core")]
+pub use game::*;
 pub use install::*;
+#[cfg(feature = "core")]
+pub use java::*;
 pub use lib::*;
 #[cfg(feature = "modrinth")]
 pub use modrinth::*;

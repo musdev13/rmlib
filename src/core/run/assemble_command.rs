@@ -34,13 +34,27 @@ pub fn assemble_command(
 ) -> String {
     assemble_argv(main_class, arguments, context)
         .into_iter()
-        .map(|arg| {
-            if arg.contains(' ') {
-                format!("\"{}\"", arg)
-            } else {
-                arg
-            }
-        })
+        .map(super::assemble_command::quote)
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// POSIX shell representation. Use assemble_argv for process creation.
+pub(super) fn quote(arg: String) -> String {
+    if !arg.is_empty()
+        && arg
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_@%+=:,./-".contains(&b))
+    {
+        return arg;
+    }
+    let mut s = String::from("\"");
+    for c in arg.chars() {
+        if matches!(c, '"' | '\\' | '$' | '\x60') {
+            s.push('\\')
+        }
+        s.push(c)
+    }
+    s.push('"');
+    s
 }

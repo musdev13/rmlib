@@ -8,15 +8,26 @@ pub async fn fetch_list(version_id: &str) -> Result<Vec<String>, ErrorType> {
         None => return Ok(Vec::new()),
     };
 
-    let url = "https://maven.neoforged.net/releases/net/neoforged/neoforge/maven-metadata.xml"
-        .to_string();
+    let url = if prefix == "47.1." {
+        "https://maven.neoforged.net/releases/net/neoforged/forge/maven-metadata.xml"
+    } else {
+        "https://maven.neoforged.net/releases/net/neoforged/neoforge/maven-metadata.xml"
+    }
+    .to_string();
 
     let bytes = musutils::http::get_file(url).await?;
 
     let response_str = String::from_utf8(bytes)
         .map_err(|e| ErrorType::InvalidData(format!("NeoForge response is not UTF-8: {e}")))?;
 
-    parse_list(&response_str, &prefix)
+    parse_list(
+        &response_str,
+        if prefix == "47.1." {
+            "1.20.1-47.1."
+        } else {
+            &prefix
+        },
+    )
 }
 
 fn parse_list(response_str: &str, prefix: &str) -> Result<Vec<String>, ErrorType> {
@@ -34,16 +45,19 @@ fn parse_list(response_str: &str, prefix: &str) -> Result<Vec<String>, ErrorType
 }
 
 fn extract_neoforge_prefix(version_id: &str) -> Option<String> {
-    if let Some(stripped) = version_id.strip_prefix("1.") {
-        if stripped.chars().all(|c| c.is_ascii_digit() || c == '.') {
-            Some(format!("{}.", stripped))
-        } else {
-            None
-        }
-    } else if version_id.chars().all(|c| c.is_ascii_digit() || c == '.') {
-        Some(format!("{}.", version_id))
+    let mut parts = version_id
+        .strip_prefix("1.")
+        .unwrap_or(version_id)
+        .split('.');
+    let minor = parts.next()?.parse::<u32>().ok()?;
+    let patch = parts.next().unwrap_or("0").parse::<u32>().ok()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    if (minor, patch) == (20, 1) {
+        Some("47.1.".into())
     } else {
-        None
+        Some(format!("{minor}.{patch}."))
     }
 }
 

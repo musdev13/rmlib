@@ -18,21 +18,29 @@ pub async fn get_version_by_hash(hash: &str) -> Result<Version, ModrinthError> {
     get_json(&format!("/version_file/{hash}"), &[]).await
 }
 
-pub async fn get_version_from_hash(hash: &str) -> Result<Version, ModrinthError> {
-    let mut versions: Vec<Version> = get_json(
-        "/version_files",
-        &[
-            ("hashes", format!("[\"{hash}\"]")),
-            ("algorithm", "sha1".to_string()),
-        ],
-    )
-    .await?;
-    if versions.is_empty() {
-        return Err(ModrinthError::NotFound(format!(
-            "no version for hash {hash}"
-        )));
+pub async fn versions_from_hashes(
+    hashes: &[&str],
+) -> Result<std::collections::HashMap<String, Version>, ModrinthError> {
+    use super::client::{API_BASE, client, parse_response};
+    if hashes
+        .iter()
+        .any(|h| h.len() != 40 || !h.bytes().all(|b| b.is_ascii_hexdigit()))
+    {
+        return Err(ModrinthError::InvalidArgument("invalid SHA-1".into()));
     }
-    Ok(versions.remove(0))
+    let response = client()
+        .post(format!("{API_BASE}/version_files"))
+        .json(&serde_json::json!({"hashes":hashes,"algorithm":"sha1"}))
+        .send()
+        .await?;
+    parse_response(response).await
+}
+pub async fn get_version_from_hash(hash: &str) -> Result<Version, ModrinthError> {
+    let hash = hash.to_ascii_lowercase();
+    versions_from_hashes(&[&hash])
+        .await?
+        .remove(&hash)
+        .ok_or_else(|| ModrinthError::NotFound(hash))
 }
 
 pub async fn get_project_versions(

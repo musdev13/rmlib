@@ -2,7 +2,7 @@
 
 Assembling the `java` command and launching the game.
 
-Mirrors `core::run::build_argv`, `core::run::build_command`, `core::run::run_client` — see [Command](../core/run/command.md) for the Rust-side semantics and the full list of parameters.
+Mirrors `core::run::build_argv`, `core::run::build_command`, `core::run::run_client`, `core::run::spawn_client` — see [Command](../core/run/command.md) for the Rust-side semantics and the full list of parameters.
 
 All exports on this page require `core` **and** `ffi`.
 
@@ -27,6 +27,7 @@ Builds the full `java` argument vector for a launch — same as `core::run::buil
   "neoforge_version": null,
   "ram_count": "2G",
   "username": "Steve",
+  "profile_name": null,
   "uuid": "00000000-0000-0000-0000-000000000000",
   "xuid": "noxuid",
   "token": "token",
@@ -40,6 +41,7 @@ Builds the full `java` argument vector for a launch — same as `core::run::buil
   "custom_jvm_args": [],
   "custom_game_args": [],
   "java_path": null,
+  "runtime_path": null,
   "logs": false
 }
 ```
@@ -51,6 +53,7 @@ Builds the full `java` argument vector for a launch — same as `core::run::buil
 | `neoforge_version` | string or `null` | `null` | NeoForge version. |
 | `ram_count` | string | `"2G"` | Heap size for `-Xmx`. |
 | `username` | string | — | Player name. **Required** — missing → `NULL`, `"missing username"`. |
+| `profile_name` | string or `null` | `null` | Saved profile selector used for this launch; shown in launch diagnostics. |
 | `uuid` | string | `""` | Player UUID. |
 | `xuid` | string | `""` | Xbox user ID. |
 | `token` | string | `""` | Access token. |
@@ -63,7 +66,8 @@ Builds the full `java` argument vector for a launch — same as `core::run::buil
 | `game_path` | string | `""` | Game directory. |
 | `custom_jvm_args` | array of strings | `[]` | Extra JVM args. |
 | `custom_game_args` | array of strings | `[]` | Extra game args. |
-| `java_path` | string or `null` | `null` | Path to a Java executable (e.g. `/usr/lib/jvm/temurin-21/bin/java`). Becomes `argv[0]`; when absent or empty, `java` from `PATH` is used. |
+| `java_path` | string or `null` | `null` | Path to a Java executable (e.g. `/usr/lib/jvm/temurin-21/bin/java`). Becomes `argv[0]`; when absent or empty, the Java installed in `runtime_path` is used, then a fitting Java on the system, else `java` from `PATH`. |
+| `runtime_path` | string or `null` | `null` | Java runtimes directory, see [FFI — Java](java.md). `null` looks for neither installed nor system Java. |
 | `logs` | bool | `false` | If `true`, suppresses informational messages during assembly. |
 
 ### Returns
@@ -183,6 +187,11 @@ int32_t rmlib_run_client(const char *opts_json);
 
 Assembles the command (same as `rmlib_build_argv`) and **spawns a Java executable**, then blocks until the game exits.
 
+The export prints the resolved launch configuration, including player identifiers,
+selected profile, Ely.by and Betacraft flags, paths, Java executable, loaders and
+custom arguments. Access tokens are shown only as their first and last six
+characters separated by `...`; tokens of 12 characters or fewer appear as `***`.
+
 ### Options schema
 
 Same as `rmlib_build_argv` (`logs` is ignored), plus:
@@ -201,7 +210,7 @@ Same as `rmlib_build_argv` (`logs` is ignored), plus:
 
 | Value | Meaning |
 |---|---|
-| `0` | The game started and exited. Its own exit status is **not** reported — use `rmlib_build_argv` and spawn `java` yourself if you need it. |
+| `0` | The game started and exited. Its own exit status is **not** reported — use `rmlib_spawn_client` and `rmlib_game_wait` if you need it. |
 | `-1` | Missing required JSON keys, JSON parse error, the command could not be assembled, `java` could not be spawned or waited for, or a panic. Message via `rmlib_last_error`. |
 
 ### Example (Python)
@@ -235,6 +244,147 @@ rc = lib.rmlib_run_client(json.dumps(opts).encode())
 
 **Blocks until the game exits.** If `java_path` is omitted, `java` must be on `PATH`.
 
+## `rmlib_run_client_to_log`
+
+```c
+int32_t rmlib_run_client_to_log(const char *opts_json, const char *log_path);
+```
+
+Like `rmlib_run_client`, but captures the game's stdout and stderr and writes them to `log_path` as `[stdout] ...` / `[stderr] ...` lines. It creates the parent directory when needed and blocks until the game exits. Returns `0` on success and `-1` on launch or log I/O errors; read the message with `rmlib_last_error`.
+
+## `rmlib_spawn_client`
+
+```c
+typedef struct RmlibGame RmlibGame;
+
+RmlibGame *rmlib_spawn_client(const char *opts_json);
+```
+
+Assembles the command (same as `rmlib_build_argv`), spawns a Java executable and returns a handle without waiting for the game to exit — same as `core::run::spawn_client`. Prints nothing.
+
+### Options schema
+
+Same as `rmlib_run_client`, plus:
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `capture_output` | bool | `false` | Read the game's stdout and stderr with `rmlib_game_next_line`; stdin is closed, and on Windows no console window opens. When `false`, the game uses the stdin, stdout and stderr of the current process. |
+
+With `"capture_output": true`, read the lines until `NULL`. Output uses a bounded 4096-line channel; if the caller stops reading, the forwarding tasks pause and apply backpressure to the game process instead of dropping lines.
+
+### Returns
+
+| Case | Return value |
+|---|---|
+| Game started | An opaque handle (`RmlibGame *`). Must be freed with `rmlib_game_free`. |
+| The command could not be assembled, or `java` could not be spawned | `NULL`, message via `rmlib_last_error`. |
+
+### Example (Python)
+
+```python
+import ctypes, json, threading
+
+lib.rmlib_spawn_client.argtypes = [ctypes.c_char_p]
+lib.rmlib_spawn_client.restype = ctypes.c_void_p
+lib.rmlib_game_next_line.argtypes = [ctypes.c_void_p]
+lib.rmlib_game_next_line.restype = ctypes.c_void_p
+lib.rmlib_game_wait.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_int)]
+lib.rmlib_game_wait.restype = ctypes.c_int
+lib.rmlib_game_free.argtypes = [ctypes.c_void_p]
+lib.rmlib_string_free.argtypes = [ctypes.c_void_p]
+
+opts["capture_output"] = True
+game = lib.rmlib_spawn_client(json.dumps(opts).encode())
+
+def read_log():
+    while (ptr := lib.rmlib_game_next_line(game)):
+        line = json.loads(ctypes.string_at(ptr))
+        lib.rmlib_string_free(ptr)
+        print(line["stream"], line["text"])
+
+reader = threading.Thread(target=read_log)
+reader.start()
+
+code = ctypes.c_int()
+lib.rmlib_game_wait(game, ctypes.byref(code))
+reader.join()
+lib.rmlib_game_free(game)
+```
+
+### Lifetime
+
+- The `rmlib_game_*` functions can be called from different threads at the same time — e.g. one reads the output, another waits, and the UI thread calls `rmlib_game_kill`.
+- Freeing the handle does **not** stop the game.
+- Do not use the handle after `rmlib_game_free`, and do not free it while another thread is still using it.
+
+## `rmlib_game_pid`
+
+```c
+int64_t rmlib_game_pid(const RmlibGame *game);
+```
+
+Returns the process ID of the game, or `-1` if it is unknown or `game` is `NULL`.
+
+## `rmlib_game_next_line`
+
+```c
+char *rmlib_game_next_line(const RmlibGame *game);
+```
+
+**Blocks** until the next output line and returns it as a JSON string.
+
+### Returns
+
+NUL-terminated UTF-8 JSON string. Free with `rmlib_string_free`.
+
+```json
+{"stream": "stdout", "text": "…"}
+```
+
+`stream` is `"stdout"` or `"stderr"`.
+
+`NULL` once the game has closed its output, or immediately without `capture_output`. Also `NULL` if `game` is `NULL` — message via `rmlib_last_error`.
+
+## `rmlib_game_kill`
+
+```c
+int32_t rmlib_game_kill(const RmlibGame *game);
+```
+
+Kills the game process. Returns immediately; use `rmlib_game_wait` to know when the process has exited.
+
+### Returns
+
+| Value | Meaning |
+|---|---|
+| `0` | The request was sent. |
+| `-1` | `game` is `NULL`. Message via `rmlib_last_error`. |
+
+## `rmlib_game_wait`
+
+```c
+int32_t rmlib_game_wait(const RmlibGame *game, int32_t *exit_code);
+```
+
+**Blocks** until the game exits. Can be called more than once.
+
+`exit_code` receives the exit code of the game, or `-1` if it was terminated by a signal. Pass `NULL` if you do not need it.
+
+### Returns
+
+| Value | Meaning |
+|---|---|
+| `0` | The game exited. |
+| `-1` | `game` is `NULL`, or waiting for the process failed. Message via `rmlib_last_error`. |
+
+## `rmlib_game_free`
+
+```c
+void rmlib_game_free(RmlibGame *game);
+```
+
+Frees the handle returned by `rmlib_spawn_client`. The game keeps running. Passing `NULL` is a no-op.
+
 ## Which to use?
 
 | Goal | Function |
@@ -242,8 +392,9 @@ rc = lib.rmlib_run_client(json.dumps(opts).encode())
 | Inspect the argv before launching | `rmlib_build_argv` |
 | Log / reproduce the command | `rmlib_build_command` |
 | Actually start the game (blocking) | `rmlib_run_client` |
+| Start the game and read its output, wait for it or kill it | `rmlib_spawn_client` |
 
-If you need the game's exit code, use `rmlib_build_argv` and spawn `java` yourself — `rmlib_run_client` does not return it.
+If you need the game's exit code, use `rmlib_spawn_client` and `rmlib_game_wait` — `rmlib_run_client` does not return it.
 
 ## Note on the `logs` key
 
@@ -251,7 +402,7 @@ If you need the game's exit code, use `rmlib_build_argv` and spawn `java` yourse
 
 ## Thread model
 
-`rmlib_run_client` blocks on a shared Tokio runtime while the game process runs. The runtime is single-instance: calling `rmlib_run_client` from one thread and any other blocking `rmlib_*` export from another will serialise on that runtime. Do not call them from inside a Tokio runtime you started yourself.
+`rmlib_run_client`, `rmlib_game_next_line` and `rmlib_game_wait` block the calling thread on a shared multi-threaded Tokio runtime. Calls from different threads run at the same time — a running game does **not** hold up other `rmlib_*` exports. Do not call them from inside a Tokio runtime you started yourself.
 
 ## See also
 

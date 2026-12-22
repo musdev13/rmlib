@@ -6,6 +6,8 @@ mod helpers;
 
 mod auth;
 mod config;
+mod game;
+mod java;
 mod lib_info;
 #[cfg(feature = "modrinth")]
 mod modrinth;

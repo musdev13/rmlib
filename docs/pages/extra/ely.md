@@ -199,6 +199,8 @@ RAII handle to a running beta proxy.
 
 ### Notes
 
+When both `LaunchOptions.ely` and `LaunchOptions.betafix` are true, `spawn_client` starts the local Ely.by beta skin proxy on port 43523 and keeps it alive until the launched process exits. A port conflict is returned as a launch error. Applications using the lower-level `build_argv` and spawning Java themselves must start `start_beta_proxy(43523)` and keep its guard alive.
+
 - The proxy thread is detached. Dropping the guard does **not** wait for in-flight connections to finish; it just stops accepting new ones.
 - Dropping the guard while the proxy is serving a request may cause that request to end abruptly. That is acceptable for the beta skin use case.
 
@@ -232,17 +234,19 @@ let opts = LaunchOptions {
 };
 run_client(&opts).await?;
 
-// 3b. Old beta: launch with the skin proxy.
-let _proxy = start_beta_proxy(43523).expect("proxy port busy");
+// 3b. Old beta: rmlib starts and keeps the skin proxy alive for this game.
 let opts = LaunchOptions {
     version_id: "b1.7.3".to_string(),
-    betafix: true,   // combined with ely, sets -Dhttp.proxyHost=127.0.0.1 -Dhttp.proxyPort=43523
+    ely: true,
+    betafix: true,
     ..opts
 };
 run_client(&opts).await?;
 ```
 
 ## Notes
+
+When both `LaunchOptions.ely` and `LaunchOptions.betafix` are true, `spawn_client` starts the local Ely.by beta skin proxy on port 43523 and keeps it alive until the launched process exits. A port conflict is returned as a launch error. Applications using the lower-level `build_argv` and spawning Java themselves must start `start_beta_proxy(43523)` and keep its guard alive.
 
 - **Ely.by is a third-party service.** It can change its API without notice. The `login` endpoint is the traditional Mojang-compatible `auth/authenticate`; if that changes, `login` will need updating.
 - **The client token is hard-coded** (`93301754-cd11-4a00-bd50-f69dffaf4b0b`). This is what the CLI passes to Ely.by. It is not a secret, but every installation of the launcher uses the same token — Ely.by treats it as a "launcher identifier", not per-user.
@@ -253,3 +257,8 @@ run_client(&opts).await?;
 - [Arguments](../core/run/arguments.md) — `ely` / `betafix` flags in `build_arguments`
 - [core::run — Command](../core/run/command.md) — `LaunchOptions` and `run_client`
 - [Features](../getting-started/features.md) — `ely` feature
+## Browser sign-in
+
+`login_with_browser` uses Ely.by's OAuth device-code flow with the public `ELY_CLIENT_ID` constant (`rml`), registered for this launcher. The caller receives the verification URL and user code through a callback, opens the URL for the user, and the library polls until authorization completes or expires. The returned `AuthResult.access_token` is the Minecraft session token. No Ely.by password passes through the launcher.
+
+Applications that manage configuration themselves can call `login_with_browser_with_client_id(client_id, callback)` to pass the registered client ID directly. Ely.by does not document the device-code flow publicly; its device and token endpoints still require a valid registered client ID.

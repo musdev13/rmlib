@@ -1,10 +1,12 @@
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct LaunchOptions {
     pub version_id: String,
     pub fabric_version: Option<String>,
     pub neoforge_version: Option<String>,
     pub ram_count: String,
     pub username: String,
+    /// Saved profile selector, when launch credentials came from a profile.
+    pub profile_name: Option<String>,
     pub uuid: String,
     pub xuid: String,
     pub token: String,
@@ -17,8 +19,10 @@ pub struct LaunchOptions {
     pub game_path: String,
     // None runs the game from game_path
     pub spawn_path: Option<String>,
-    // None or an empty string means `java` from PATH
+    // None or an empty string: the Java installed in runtime_path, else `java` from PATH
     pub java_path: Option<String>,
+    // None does not look for installed Java
+    pub runtime_path: Option<String>,
     pub custom_jvm_args: Vec<String>,
     pub custom_game_args: Vec<String>,
 }
@@ -31,6 +35,7 @@ impl Default for LaunchOptions {
             neoforge_version: None,
             ram_count: "2G".to_string(),
             username: String::new(),
+            profile_name: None,
             uuid: String::new(),
             xuid: String::new(),
             token: String::new(),
@@ -43,6 +48,7 @@ impl Default for LaunchOptions {
             game_path: String::new(),
             spawn_path: None,
             java_path: None,
+            runtime_path: None,
             custom_jvm_args: Vec::new(),
             custom_game_args: Vec::new(),
         }
@@ -52,5 +58,12 @@ impl Default for LaunchOptions {
 impl LaunchOptions {
     pub fn spawn_dir(&self) -> &str {
         self.spawn_path.as_deref().unwrap_or(&self.game_path)
+    }
+}
+impl std::fmt::Debug for LaunchOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LaunchOptions")
+            .field("username", &self.username)
+            .finish_non_exhaustive()
     }
 }

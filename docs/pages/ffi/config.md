@@ -118,13 +118,23 @@ Returns `core::config::get_auth_path()` — the `auth_path` string from `paths.j
 
 Same return / error semantics as `rmlib_get_versions_path`. On a config created before `auth_path` existed, `Paths::load` soft-migrates the value to `"~/rml/auth"`, so this export returns that default rather than failing.
 
+## `rmlib_get_runtime_path`
+
+```c
+char *rmlib_get_runtime_path(void);
+```
+
+Returns `core::config::get_runtime_path()` — the `runtime_path` string from `paths.json`, where Java runtimes are installed.
+
+Same return / error semantics as `rmlib_get_versions_path`. On a config created before `runtime_path` existed, `Paths::load` soft-migrates the value to `"~/rml/runtime"`.
+
 ## `rmlib_paths_load`
 
 ```c
 char *rmlib_paths_load(void);
 ```
 
-Loads the configuration and returns all four values as JSON — equivalent to calling `Paths::load()` in Rust.
+Loads the configuration and returns all five values as JSON — equivalent to calling `Paths::load()` in Rust.
 
 ### Schema
 
@@ -133,11 +143,12 @@ Loads the configuration and returns all four values as JSON — equivalent to ca
   "versions": "~/rml/versions",
   "libs": "~/rml/libs",
   "assets": "~/rml/assets",
-  "auth": "~/rml/auth"
+  "auth": "~/rml/auth",
+  "runtime": "~/rml/runtime"
 }
 ```
 
-The four values are the **raw** strings from `paths.json` — `~` is not expanded. Expand them yourself (`musutils::fs::expand` does that in Rust; the C side gets the raw strings).
+The five values are the **raw** strings from `paths.json` — `~` is not expanded. Expand them yourself (`musutils::fs::expand` does that in Rust; the C side gets the raw strings).
 
 ### Returns
 
@@ -149,7 +160,7 @@ Returns `NULL` and sets `rmlib_last_error` if:
 
 - the config file cannot be created / read,
 - it is not valid JSON,
-- one of the four fields is missing or has the wrong type — note that a missing `auth_path` is soft-migrated and does **not** cause an error here; use `check_config` (Rust side) for strict validation.
+- one of the five fields is missing or has the wrong type — note that a missing `auth_path` or `runtime_path` is soft-migrated and does **not** cause an error here; use `check_config` (Rust side) for strict validation.
 
 The error message is the `Display` output of `musutils::fs::config::ConfigError` — e.g. `"key not found: versions_path"`, `"type mismatch for key \`libs_path\`, expected alloc::string::String"`, `"parse error: …"`.
 
@@ -218,7 +229,7 @@ For new code, prefer **`rmlib_paths_init`** — it gives you a real success/fail
 
 ```text
 rmlib_paths_init(false)    → ensure paths.json exists
-rmlib_paths_load()         → read all four paths
+rmlib_paths_load()         → read all five paths
 rmlib_get_versions_path()  → or read one at a time
 rmlib_get_auth_path()      → the auth directory
 ```

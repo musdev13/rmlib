@@ -12,7 +12,7 @@ rmlib = { git = "https://github.com/musdev13/rmlib", default-features = false, f
 ```
 
 ```rust
-use rmlib::core::run::{build_argv, build_command, run_client, LaunchOptions};
+use rmlib::core::run::{build_argv, build_command, run_client, spawn_client, LaunchOptions, GameHandle, GameLine, GameStream};
 ```
 
 ## `LaunchOptions`
@@ -24,6 +24,7 @@ pub struct LaunchOptions {
     pub neoforge_version: Option<String>,
     pub ram_count: String,
     pub username: String,
+    pub profile_name: Option<String>,
     pub uuid: String,
     pub xuid: String,
     pub token: String,
@@ -36,12 +37,13 @@ pub struct LaunchOptions {
     pub game_path: String,
     pub spawn_path: Option<String>,
     pub java_path: Option<String>,
+    pub runtime_path: Option<String>,
     pub custom_jvm_args: Vec<String>,
     pub custom_game_args: Vec<String>,
 }
 ```
 
-Everything `core::config` + `core::run` need to assemble a launch. Taken by [`build_argv`](#build_argv), [`build_command`](#build_command) and [`run_client`](#run_client). Derives `Debug`, `Clone`, `PartialEq`.
+Everything `core::config` + `core::run` need to assemble a launch. Taken by [`build_argv`](#build_argv), [`build_command`](#build_command), [`run_client`](#run_client) and [`spawn_client`](#spawn_client). Derives `Debug`, `Clone`, `PartialEq`.
 
 | Field | Meaning |
 |---|---|
@@ -50,6 +52,7 @@ Everything `core::config` + `core::run` need to assemble a launch. Taken by [`bu
 | `neoforge_version` | NeoForge version, if any. |
 | `ram_count` | Heap size (e.g. `"4G"`). |
 | `username` | Player name. |
+| `profile_name` | Saved account profile selector, when credentials came from one. |
 | `uuid` | Player UUID. |
 | `xuid` | Xbox user ID. |
 | `token` | Access token. |
@@ -61,11 +64,17 @@ Everything `core::config` + `core::run` need to assemble a launch. Taken by [`bu
 | `native_path` | Natives directory. |
 | `game_path` | Game directory. |
 | `spawn_path` | The working directory for the spawned `java` process. `None` uses `game_path`. `~` and `..` are handled by `musutils::fs::expand`. |
-| `java_path` | Path to a Java executable (e.g. `/usr/lib/jvm/temurin-21/bin/java`), used as `argv[0]`. `None` (or an empty string) uses `java` from `PATH`. |
+| `java_path` | Path to a Java executable (e.g. `/usr/lib/jvm/temurin-21/bin/java`), used as `argv[0]`. `None` (or an empty string) uses the Java installed in `runtime_path`, then a fitting Java on the system (see [`find_system_java`](../java.md#find_system_java)), else `java` from `PATH`. |
+| `runtime_path` | Java runtimes directory (see [`core::java`](../java.md)). If set and `java_path` is not, the Java of the version installed there is used, else a fitting Java on the system. `None` looks for neither and uses `java` from `PATH`. |
 | `custom_jvm_args` | Extra JVM args appended at the end. |
 | `custom_game_args` | Extra game args appended at the end. |
 
 `Default` sets `ram_count` to `"2G"`; every other field is empty, `false` or `None`. Fill in at least `version_id`, `username` and the five paths.
+
+`run_client` and `run_client_to_log` print the resolved launch configuration before
+spawning Java. This includes profile and player IDs, Ely.by/Betacraft state, Java,
+paths, loaders and custom arguments. Tokens are abbreviated to six leading and six
+trailing characters; short tokens are masked.
 
 ### Example
 
@@ -119,7 +128,7 @@ Internally:
 5. `build_launch_context(...)`.
 6. `build_arguments(...)`.
 7. `assemble_argv(main_class, arguments, &context)`.
-8. If `java_path` is set and non-empty, it replaces `argv[0]`.
+8. If `java_path` is set and non-empty, it replaces `argv[0]`. Otherwise, if `runtime_path` is set and the Java of the version is installed there, that Java does.
 
 ### Returns
 
@@ -169,7 +178,9 @@ pub async fn run_client(opts: &LaunchOptions) -> Result<ExitStatus, String>
 
 Assembles the command (exactly as `build_argv` would), then spawns a Java executable and waits for it to exit.
 
-By default it uses `java` from `PATH`; set `java_path` to launch with a custom JDK.
+By default it uses `java` from `PATH`; set `runtime_path` to use the Java installed by [`core::java`](../java.md), or `java_path` to launch with a custom JDK.
+
+Same as [`spawn_client`](#spawn_client) without captured output, followed by [`GameHandle::wait`](#gamehandlewait). Waiting does **not** block a runtime thread.
 
 ### Behaviour
 
@@ -179,10 +190,10 @@ By default it uses `java` from `PATH`; set `java_path` to launch with a custom J
 4. Resolves [`spawn_dir`](#launchoptionsspawn_dir) (tilde-expanded).
 5. Prints `Status::Inf: spawn dir - <path>`.
 6. Prints `Status::Task: spawning java process...`.
-7. Spawns `Command::new(&argv[0]).args(&argv[1..]).current_dir(spawn_dir)`.
+7. Spawns `argv[0]` with `argv[1..]` in that directory.
     - On spawn failure, returns `Err("failed to execute java process: <e>")`.
 8. Prints `Status::Ok: instance started successfully! Press Ctrl+C to exit.`.
-9. Calls `child.wait()`.
+9. Waits for the game to exit.
     - On success, prints `Status::Ok: game exited with status: <status>` and returns `Ok(status)`.
     - On error, returns `Err("error waiting for game process: <e>")`.
 
@@ -208,6 +219,124 @@ let status = run_client(&opts).await?;
 println!("game exited: {status}");
 ```
 
+## `spawn_client`
+
+```rust
+pub async fn spawn_client(opts: &LaunchOptions, capture_output: bool) -> Result<GameHandle, String>
+```
+
+Assembles the command (exactly as `build_argv` would), spawns a Java executable and returns without waiting for it to exit. Prints nothing.
+
+### Parameters
+
+| Parameter | Meaning |
+|---|---|
+| `opts` | The launch to start, see [`LaunchOptions`](#launchoptions). |
+| `capture_output` | If `true`, the game's stdout and stderr are read with [`GameHandle::next_line`](#gamehandlenext_line), stdin is closed, and on Windows no console window opens. If `false`, the game uses the stdin, stdout and stderr of the current process, as in `run_client`. |
+
+With `capture_output = true`, read the lines until `None` — unread lines accumulate in memory.
+
+### Returns
+
+- `Ok(GameHandle)` — the game was started.
+- `Err(String)` — the command could not be assembled, or `java` could not be spawned (`failed to execute java process: <e>`).
+
+Must be called from within a Tokio runtime.
+
+### Example
+
+```rust
+use std::sync::Arc;
+use rmlib::core::run::spawn_client;
+
+let game = Arc::new(spawn_client(&opts, true).await?);
+
+let log = Arc::clone(&game);
+tokio::spawn(async move {
+    while let Some(line) = log.next_line().await {
+        println!("[{:?}] {}", line.stream, line.text);
+    }
+});
+
+let status = game.wait().await?;
+println!("game exited: {status}");
+```
+
+## `GameHandle`
+
+```rust
+pub struct GameHandle { /* private */ }
+```
+
+Handle to a running game. Produced by [`spawn_client`](#spawn_client).
+
+- Every method takes `&self`, so the handle can be shared in an `Arc` — one task reads the output while another waits for the game or kills it.
+- Dropping the handle does **not** stop the game. It keeps running, but its exit status is no longer available.
+
+### `GameHandle::pid`
+
+```rust
+pub fn pid(&self) -> Option<u32>
+```
+
+Returns the process ID, or `None` if the OS did not report one.
+
+### `GameHandle::next_line`
+
+```rust
+pub async fn next_line(&self) -> Option<GameLine>
+```
+
+Waits for the next output line and returns it without the line break.
+
+- Returns `None` once the game has closed its output, or immediately if the output is not captured.
+- Bytes that are not valid UTF-8 are replaced — the game may log in the system code page.
+
+### `GameHandle::kill`
+
+```rust
+pub fn kill(&self)
+```
+
+Kills the game process. Returns immediately; use `wait` to know when the process has exited.
+
+### `GameHandle::wait`
+
+```rust
+pub async fn wait(&self) -> Result<ExitStatus, String>
+```
+
+Waits for the game to exit. Can be called more than once and from several tasks.
+
+Returns:
+
+- `Ok(ExitStatus)` — the game exited.
+- `Err(String)` — waiting for the process failed (`error waiting for game process: <e>`).
+
+### `GameHandle::try_wait`
+
+```rust
+pub fn try_wait(&self) -> Option<Result<ExitStatus, String>>
+```
+
+Same as `wait`, but does not wait — returns `None` while the game is still running.
+
+## `GameLine`
+
+```rust
+pub struct GameLine {
+    pub stream: GameStream,
+    pub text: String,
+}
+```
+
+One line of the game's output. Derives `Debug`, `Clone`, `PartialEq`, `Eq`, `Serialize`.
+
+| Field | Meaning |
+|---|---|
+| `stream` | `GameStream::Stdout` or `GameStream::Stderr`. Serialized as `"stdout"` / `"stderr"`. |
+| `text` | The line without the line break. |
+
 ## Dry-run vs real launch
 
 | Goal | Function |
@@ -215,8 +344,9 @@ println!("game exited: {status}");
 | Inspect the full argv before launching | `build_argv` → `Vec<String>` |
 | Print a shell-ish one-liner | `build_command` → `String` |
 | Actually start the game | `run_client` |
+| Start the game and read its output or kill it | `spawn_client` → `GameHandle` |
 
-`build_argv` and `build_command` do not touch the filesystem beyond reading the version JSON and checking library presence (`prepare_paths` / `verify_libraries`). `run_client` spawns a process.
+`build_argv` and `build_command` do not touch the filesystem beyond reading the version JSON and checking library presence (`prepare_paths` / `verify_libraries`). `run_client` and `spawn_client` spawn a process.
 
 ## Error handling
 

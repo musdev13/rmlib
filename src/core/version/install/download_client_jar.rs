@@ -1,7 +1,4 @@
 use musutils;
-use sha1::{Digest, Sha1};
-use std::fs;
-use std::io::Read;
 use std::path::Path;
 
 use crate::core::version::ErrorType;
@@ -12,11 +9,6 @@ pub async fn download_client_jar(
     version_id: &str,
     soft: bool,
 ) -> Result<(), ErrorType> {
-    println!(
-        "{}: parsing and downloading client jar...",
-        musutils::types::Status::Task.as_colored_str()
-    );
-
     let missing = |field: &str| ErrorType::InvalidData(format!("missing or invalid '{field}'"));
 
     let client = version_json
@@ -36,37 +28,13 @@ pub async fn download_client_jar(
         .ok_or_else(|| missing("downloads.client.url"))?
         .to_string();
 
-    let jar_path = version_path.join(format!("{}.jar", version_id));
-
-    if soft
-        && jar_path.exists()
-        && let Ok(mut file) = fs::File::open(&jar_path)
-    {
-        let mut hasher = Sha1::new();
-        let mut buffer = [0; 8192];
-
-        while let Ok(count) = file.read(&mut buffer) {
-            if count == 0 {
-                break;
-            }
-            hasher.update(&buffer[..count]);
-        }
-
-        let local_sha1 = hasher
-            .finalize()
-            .iter()
-            .map(|b| format!("{:02x}", b))
-            .collect::<String>();
-
-        if local_sha1 == client_sha1 {
-            println!(
-                "{}: client jar already exists and verified via sha1",
-                musutils::types::Status::Ok.as_colored_str()
-            );
-            return Ok(());
-        }
+    if !crate::core::safe_name(version_id) {
+        return Err(ErrorType::InvalidData("invalid version id".into()));
     }
-
+    let jar_path = version_path.join(format!("{version_id}.jar"));
+    if soft && super::cached(&jar_path, Some(&client_sha1)).await {
+        return Ok(());
+    }
     musutils::http::download_to_sha1(client_url, jar_path, client_sha1, 3).await?;
     Ok(())
 }

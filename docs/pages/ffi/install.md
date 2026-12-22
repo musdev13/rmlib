@@ -42,6 +42,8 @@ Installs a vanilla Minecraft version — same as `core::version::install::instal
   "iclient": true,
   "ilibs": true,
   "iassets": true,
+  "ijava": true,
+  "runtime_path": null,
   "alibs": 150,
   "aassets": 350
 }
@@ -54,10 +56,12 @@ Installs a vanilla Minecraft version — same as `core::version::install::instal
 | `versions_path` | string or `null` | config default | Override the versions directory. |
 | `libs_path` | string or `null` | config default | Override the libraries directory. |
 | `assets_path` | string or `null` | config default | Override the assets directory. |
-| `soft` | bool | `true` | Skip already-present files whose SHA-1 matches. |
+| `soft` | bool | `true` | Skip files that already exist; the client JAR is also checked by its SHA-1. |
 | `iclient` | bool | `true` | Download the client JAR. |
 | `ilibs` | bool | `true` | Download libraries + extract natives. |
 | `iassets` | bool | `true` | Download assets. |
+| `ijava` | bool | `true` | Install the Java the version needs, see [FFI — Java](java.md). |
+| `runtime_path` | string or `null` | config default | Override the Java runtimes directory. |
 | `alibs` | number | `150` | Max concurrent library downloads. |
 | `aassets` | number | `350` | Max concurrent asset downloads. |
 
@@ -96,7 +100,64 @@ if rc != 0:
     lib.rmlib_string_free(err)
 ```
 
-**Network required.** The install downloads the version JSON, client JAR, libraries and assets.
+**Network required.** The install downloads the version JSON, client JAR, libraries, assets and Java.
+
+## `rmlib_version_install_with_progress`
+
+```c
+typedef void (*rmlib_event_callback)(const char *event_json, void *user_data);
+
+int32_t rmlib_version_install_with_progress(
+    const char *opts_json,
+    rmlib_event_callback on_event,
+    void *user_data
+);
+```
+
+Installs a vanilla Minecraft version and reports progress through a callback — same as `core::version::install::install_with`.
+
+**Feature:** `core` + `ffi`.
+
+### Parameters
+
+| Parameter | Meaning |
+|---|---|
+| `opts_json` | Same options as `rmlib_version_install`. |
+| `on_event` | Called with every install event. `NULL` → no events, same as `rmlib_version_install`. |
+| `user_data` | Passed to `on_event` unchanged. |
+
+### Callback
+
+- `event_json` is one [`InstallEvent`](../core/version-install.md#installevent) as a JSON string.
+- The string is owned by `rmlib` and freed when the callback returns. Copy it if you need it later; do **not** pass it to `rmlib_string_free`.
+- The callback runs on the calling thread, before `rmlib_version_install_with_progress` returns, and is **never** called concurrently.
+
+### Returns
+
+Same as `rmlib_version_install`.
+
+### Example (Python)
+
+```python
+import ctypes, json
+
+EVENT_CB = ctypes.CFUNCTYPE(None, ctypes.c_char_p, ctypes.c_void_p)
+
+lib = ctypes.CDLL("./target/release/librmlib.so")
+lib.rmlib_version_install_with_progress.argtypes = [ctypes.c_char_p, EVENT_CB, ctypes.c_void_p]
+lib.rmlib_version_install_with_progress.restype = ctypes.c_int
+
+@EVENT_CB
+def on_event(event_json, _user_data):
+    event = json.loads(event_json)
+    if event["type"] == "progress":
+        print(f'{event["stage"]}: {event["done"]}/{event["total"]}')
+
+opts = {"version_id": "1.20.1"}
+rc = lib.rmlib_version_install_with_progress(json.dumps(opts).encode(), on_event, None)
+```
+
+**Network required.** The install downloads the version JSON, client JAR, libraries, assets and Java.
 
 ## `rmlib_fabric_install`
 
@@ -277,3 +338,13 @@ All three install functions print progress to stdout / stderr, exactly as the Ru
 - [Version installation](../core/version-install.md)
 - [Fabric](../extra/fabric.md), [NeoForge](../extra/neoforge.md)
 - [Run](run.md) — launching after install
+## Cancellable installation
+
+```c
+void *rmlib_cancellation_new(void);
+int32_t rmlib_cancellation_cancel(const void *token);
+void rmlib_cancellation_free(void *token);
+int32_t rmlib_version_install_cancelable(const char *options_json, const void *token);
+```
+
+Create a token, pass it to `rmlib_version_install_cancelable` from one thread, and call `rmlib_cancellation_cancel` from another to stop the install. The install returns a nonzero error code on cancellation. The token is a shared handle; only free it after the install call has returned.

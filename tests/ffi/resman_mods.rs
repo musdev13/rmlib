@@ -54,6 +54,31 @@ fn ffi_mods_scan_and_info() {
 }
 
 #[test]
+fn ffi_mod_lock_create_and_verify() {
+    let home = TempDir::new("ffi_rm_lock");
+    let mods = home.join("mods");
+    fabric_jar(&mods.join("sample.jar"), "sample");
+    let lock_path = home.join("mods.lock.json");
+    let mods_c = CString::new(mods.to_string_lossy().to_string()).unwrap();
+    let lock_c = CString::new(lock_path.to_string_lossy().to_string()).unwrap();
+    assert_eq!(
+        unsafe { rmlib_resman_mods_lock_create(mods_c.as_ptr(), lock_c.as_ptr()) },
+        0
+    );
+    let raw = unsafe {
+        take_string(rmlib_resman_mods_lock_verify(
+            mods_c.as_ptr(),
+            lock_c.as_ptr(),
+        ))
+    }
+    .unwrap();
+    let report: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    assert!(report["missing"].as_array().unwrap().is_empty());
+    assert!(report["changed"].as_array().unwrap().is_empty());
+    assert!(report["extra"].as_array().unwrap().is_empty());
+}
+
+#[test]
 fn ffi_mods_toggle_and_is_enabled() {
     let home = TempDir::new("ffi_rm_toggle");
     let _guard = HomeGuard::new(home.path());

@@ -94,3 +94,18 @@ fn ffi_run_client_without_version_json_errors() {
     let err = unsafe { take_error() }.expect("expected error");
     assert!(err.contains("client json not found"), "got: {err}");
 }
+
+#[test]
+fn ffi_run_client_to_log_rejects_missing_version_json() {
+    let dir = TempDir::new("ffi_run_client_to_log_missing");
+    let opts = options(&dir, serde_json::json!({ "version_id": "9.9.9" }));
+    let log = CString::new(dir.join("logs/game.log").to_string_lossy().as_bytes()).unwrap();
+
+    unsafe { clear_error() };
+    assert_eq!(
+        unsafe { rmlib_run_client_to_log(opts.as_ptr(), log.as_ptr()) },
+        -1
+    );
+    let err = unsafe { take_error() }.expect("expected error");
+    assert!(err.contains("client json not found"), "got: {err}");
+}

@@ -32,6 +32,30 @@ pub unsafe extern "C" fn rmlib_version_get_json_url(version_id: *const c_char) -
 }
 
 #[cfg(feature = "core")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rmlib_version_verify_installation(
+    options_json: *const c_char,
+) -> *mut c_char {
+    catch_cstr(|| {
+        let v = parse_json_arg(options_json)?;
+        let version_id = get_str_field(&v, "version_id").ok_or("missing version_id")?;
+        let versions = get_str_field(&v, "versions_path").ok_or("missing versions_path")?;
+        let libs = get_str_field(&v, "libs_path").ok_or("missing libs_path")?;
+        let assets = get_str_field(&v, "assets_path").ok_or("missing assets_path")?;
+        let repair = get_bool_field(&v, "repair", false);
+        let report = block_on(crate::core::version::install::verify_installation(
+            &version_id,
+            std::path::Path::new(&versions),
+            std::path::Path::new(&libs),
+            std::path::Path::new(&assets),
+            repair,
+        ))
+        .map_err(|e| e.to_string())?;
+        json_out(&report)
+    })
+}
+
+#[cfg(feature = "core")]
 fn int_to_version_type(i: i32) -> Result<crate::core::types::VersionType, String> {
     match i {
         0 => Ok(crate::core::types::VersionType::Release),

@@ -93,6 +93,14 @@ if (!json) {
 
 **Network required.** Two requests are made: the manifest, then the version JSON.
 
+## `rmlib_version_verify_installation`
+
+```c
+char *rmlib_version_verify_installation(const char *options_json);
+```
+
+Checks installed client, libraries and assets against the installed version JSON and asset index. Required JSON fields are `version_id`, `versions_path`, `libs_path`, and `assets_path`; optional `repair: true` redownloads affected stages and verifies them again. Returns a JSON `InstallVerification` report with `missing`, `corrupt`, and `repaired` fields. Free the returned string with `rmlib_string_free`.
+
 ## `rmlib_version_get_json_url`
 
 ```c

@@ -19,7 +19,7 @@ pub fn build_classpath(
     paths: &LaunchPaths,
     loader_libs_path: &Path,
     environment: &LaunchEnvironment,
-) -> ClasspathData {
+) -> std::io::Result<ClasspathData> {
     let mut raw_libs = Vec::new();
 
     if let Some(loader_json) = modloader_json {
@@ -31,7 +31,7 @@ pub fn build_classpath(
                 my_arch: environment.my_arch.clone(),
                 placeholders: HashMap::new(),
             },
-        );
+        )?;
 
         raw_libs.extend(loader_libs);
     }
@@ -44,7 +44,7 @@ pub fn build_classpath(
             my_arch: environment.my_arch.clone(),
             placeholders: HashMap::new(),
         },
-    );
+    )?;
 
     raw_libs.extend(vanilla_libs);
 
@@ -69,8 +69,8 @@ pub fn build_classpath(
         .collect::<Vec<_>>()
         .join(separator);
 
-    ClasspathData {
+    Ok(ClasspathData {
         classpath,
         separator: separator.to_string(),
-    }
+    })
 }

@@ -5,13 +5,14 @@ use super::helpers::*;
 use crate::core::run::LaunchOptions;
 
 #[cfg(feature = "core")]
-fn parse_run_options(v: &Value) -> Result<(LaunchOptions, bool), String> {
+pub(super) fn parse_run_options(v: &Value) -> Result<(LaunchOptions, bool), String> {
     let opts = LaunchOptions {
         version_id: get_str_field(v, "version_id").ok_or("missing version_id")?,
         fabric_version: get_str_field(v, "fabric_version"),
         neoforge_version: get_str_field(v, "neoforge_version"),
         ram_count: get_str_field(v, "ram_count").unwrap_or_else(|| "2G".to_string()),
         username: get_str_field(v, "username").ok_or("missing username")?,
+        profile_name: get_str_field(v, "profile_name"),
         uuid: get_str_field(v, "uuid").unwrap_or_default(),
         xuid: get_str_field(v, "xuid").unwrap_or_default(),
         token: get_str_field(v, "token").unwrap_or_default(),
@@ -22,8 +23,9 @@ fn parse_run_options(v: &Value) -> Result<(LaunchOptions, bool), String> {
         libs_path: get_str_field(v, "libs_path").ok_or("missing libs_path")?,
         native_path: get_str_field(v, "native_path").unwrap_or_default(),
         game_path: get_str_field(v, "game_path").unwrap_or_default(),
-        spawn_path: Some(get_str_field(v, "spawn_path").unwrap_or_default()),
+        spawn_path: get_str_field(v, "spawn_path").filter(|s| !s.is_empty()),
         java_path: get_str_field(v, "java_path"),
+        runtime_path: get_str_field(v, "runtime_path"),
         custom_jvm_args: get_string_list_field(v, "custom_jvm_args"),
         custom_game_args: get_string_list_field(v, "custom_game_args"),
     };
@@ -37,6 +39,24 @@ pub unsafe extern "C" fn rmlib_run_client(opts_json: *const c_char) -> i32 {
         let v = parse_json_arg(opts_json)?;
         let (opts, _) = parse_run_options(&v)?;
         block_on(crate::core::run::run_client(&opts))?;
+        Ok(())
+    })
+}
+
+#[cfg(feature = "core")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rmlib_run_client_to_log(
+    opts_json: *const c_char,
+    log_path: *const c_char,
+) -> i32 {
+    catch_i32(|| {
+        let v = parse_json_arg(opts_json)?;
+        let (opts, _) = parse_run_options(&v)?;
+        let log_path = unsafe { cstr_to_string(log_path) }?;
+        block_on(crate::core::run::run_client_to_log(
+            &opts,
+            std::path::Path::new(&log_path),
+        ))?;
         Ok(())
     })
 }
@@ -61,4 +81,9 @@ pub unsafe extern "C" fn rmlib_build_command(opts_json: *const c_char) -> *mut c
         let s = crate::core::run::build_command(&opts, logs)?;
         Ok(string_to_c(s))
     })
+}
+#[test]
+fn omitted_spawn_dir() {
+    let json = serde_json::json!({"version_id":"1","username":"Test","versions_path":"v","libs_path":"l","assets_path":"a","game_path":"game"});
+    assert!(parse_run_options(&json).unwrap().0.spawn_path.is_none());
 }

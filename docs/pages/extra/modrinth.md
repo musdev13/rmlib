@@ -319,3 +319,6 @@ HTTP 4xx/5xx are converted from Modrinth's JSON error body into `Api { code, des
 - [Config](../core/config.md)
 - [Fabric](fabric.md) / [NeoForge](neoforge.md)
 - [FFI — Modrinth](../ffi/modrinth.md)
+## Modrinth modpacks
+
+`install_mrpack(archive, game_dir)` reads a `.mrpack` manifest, downloads supported client files, verifies declared SHA-1 hashes, and copies the configured overrides directory. Paths are validated against traversal before writing. The matching CLI command is `rml modrinth install-mrpack`.

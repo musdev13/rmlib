@@ -7,8 +7,8 @@ mod strip_version;
 
 pub mod install;
 
-pub use error::ErrorType;
 pub(crate) use error::with_path;
+pub use error::{ErrorType, ErrorType as VersionError};
 pub use fetch_list::fetch_list;
 pub use get_version_json::get_version_json;
 pub use get_version_json_url::get_version_json_url;

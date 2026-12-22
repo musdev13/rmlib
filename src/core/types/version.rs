@@ -1,6 +1,5 @@
-use clap::ValueEnum;
-
-#[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "clap", derive(clap::ValueEnum))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VersionType {
     Release,
     Snapshot,

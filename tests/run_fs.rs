@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 
-use common::TempDir;
+use common::{JavaHomeGuard, TempDir, fake_jdk};
 use rmlib::core::run::dto::LaunchContext;
 use rmlib::core::run::{
     LaunchEnvironment, LaunchOptions, VersionData, build_arguments, build_argv, build_classpath,
@@ -301,7 +301,7 @@ fn verify_libraries_only_existing_files_are_returned() {
         ]
     });
 
-    let out = verify_libraries(&version_json, &libs, &context());
+    let out = verify_libraries(&version_json, &libs, &context()).unwrap();
     assert_eq!(out.len(), 1);
     assert_eq!(out[0].key, "com.example:lib");
     assert_eq!(out[0].path, jar_path);
@@ -325,7 +325,7 @@ fn verify_libraries_skips_by_rules() {
         ]
     });
 
-    let out = verify_libraries(&version_json, &libs, &context());
+    let out = verify_libraries(&version_json, &libs, &context()).unwrap();
     assert!(out.is_empty());
 }
 
@@ -334,7 +334,7 @@ fn verify_libraries_no_libraries_field() {
     let dir = TempDir::new("vl_empty");
     let libs = dir.join("libs");
     fs::create_dir_all(&libs).unwrap();
-    let out = verify_libraries(&json!({}), &libs, &context());
+    let out = verify_libraries(&json!({}), &libs, &context()).unwrap();
     assert!(out.is_empty());
 }
 
@@ -370,7 +370,7 @@ fn build_classpath_deduplicates_and_adds_client_jar() {
         ]
     });
 
-    let cp = build_classpath(&version_json, None, &paths, &libs, &env());
+    let cp = build_classpath(&version_json, None, &paths, &libs, &env()).unwrap();
     let sep = if cfg!(windows) { ";" } else { ":" };
     assert_eq!(cp.separator, sep);
 
@@ -840,6 +840,7 @@ fn options_for(paths: &rmlib::core::run::LaunchPaths) -> LaunchOptions {
         version_id: "1.20.1".into(),
         ram_count: "1G".into(),
         username: "Steve".into(),
+        profile_name: None,
         uuid: "uuid-1".into(),
         xuid: "xuid-1".into(),
         token: "token".into(),
@@ -924,7 +925,7 @@ fn verify_libraries_keeps_non_native_with_digits_in_name() {
         .collect();
 
     let version_json = json!({ "libraries": libraries });
-    let out = verify_libraries(&version_json, &libs, &context());
+    let out = verify_libraries(&version_json, &libs, &context()).unwrap();
     assert_eq!(out.len(), 2, "both non-native libs must be kept");
 }
 
@@ -950,7 +951,7 @@ fn verify_libraries_still_filters_native_by_arch() {
     });
 
     // context() is x86_64 ("64"), so arm64 native must be dropped.
-    let out = verify_libraries(&version_json, &libs, &context());
+    let out = verify_libraries(&version_json, &libs, &context()).unwrap();
     assert!(out.is_empty(), "arm64 native must be filtered on x86_64");
 }
 
@@ -962,6 +963,7 @@ fn launch_options_default_values() {
     };
     assert_eq!(opts.ram_count, "2G");
     assert!(opts.java_path.is_none());
+    assert!(opts.runtime_path.is_none());
     assert_eq!(opts.spawn_dir(), "game");
 
     let opts = LaunchOptions {
@@ -993,6 +995,69 @@ fn build_argv_puts_account_fields_in_their_arguments() {
     assert_eq!(value_of("--uuid"), "uuid-1");
     assert_eq!(value_of("--xuid"), "xuid-1");
     assert_eq!(value_of("--accessToken"), "token");
+}
+
+fn install_fake_java(dir: &TempDir) -> PathBuf {
+    let exe = if cfg!(windows) { "java.exe" } else { "java" };
+    // The minimal version has no javaVersion, so it needs jre-legacy
+    let java = dir.write(&format!("runtime/jre-legacy/bin/{exe}"), b"");
+    dir.write("runtime/jre-legacy/.version", b"8");
+    java
+}
+
+#[test]
+fn build_argv_uses_installed_java() {
+    let dir = TempDir::new("argv_installed_java");
+    let paths = make_paths_with_json(&dir, minimal_version_json());
+    let java = install_fake_java(&dir);
+    let opts = LaunchOptions {
+        runtime_path: Some(dir.join("runtime").to_str().unwrap().into()),
+        ..options_for(&paths)
+    };
+
+    assert_eq!(PathBuf::from(&build_argv(&opts, false).unwrap()[0]), java);
+
+    // Without runtime_path the installed Java is not looked for
+    assert_eq!(build_argv(&options_for(&paths), false).unwrap()[0], "java");
+}
+
+#[test]
+fn build_argv_uses_system_java_without_installed_one() {
+    let dir = TempDir::new("argv_system_java");
+    let mut version = minimal_version_json();
+    version["javaVersion"] = json!({ "component": "java-runtime-test", "majorVersion": 99 });
+    let paths = make_paths_with_json(&dir, version);
+    let system = fake_jdk(&dir.join("jdk"), musutils::os::get_arch().as_str());
+    let _env = JavaHomeGuard::new(&dir.join("jdk"), &dir.join("home"));
+    let opts = LaunchOptions {
+        runtime_path: Some(dir.join("runtime").to_str().unwrap().into()),
+        ..options_for(&paths)
+    };
+
+    assert_eq!(PathBuf::from(&build_argv(&opts, false).unwrap()[0]), system);
+
+    // The installed build comes first
+    let exe = if cfg!(windows) { "java.exe" } else { "java" };
+    let installed = dir.write(&format!("runtime/java-runtime-test/bin/{exe}"), b"");
+    dir.write("runtime/java-runtime-test/.version", b"99");
+    assert_eq!(
+        PathBuf::from(&build_argv(&opts, false).unwrap()[0]),
+        installed
+    );
+}
+
+#[test]
+fn build_argv_java_path_wins_over_installed_java() {
+    let dir = TempDir::new("argv_java_path_wins");
+    let paths = make_paths_with_json(&dir, minimal_version_json());
+    install_fake_java(&dir);
+    let opts = LaunchOptions {
+        runtime_path: Some(dir.join("runtime").to_str().unwrap().into()),
+        java_path: Some("/opt/jdk/bin/java".into()),
+        ..options_for(&paths)
+    };
+
+    assert_eq!(build_argv(&opts, false).unwrap()[0], "/opt/jdk/bin/java");
 }
 
 #[test]
@@ -1046,4 +1111,31 @@ async fn run_client_missing_version_json_errors() {
 
     let err = run_client(&options_for(&paths)).await.unwrap_err();
     assert!(err.contains("client json not found"), "got: {err}");
+}
+
+#[tokio::test]
+async fn spawn_client_missing_version_json_errors() {
+    let dir = TempDir::new("spawn_missing");
+    let paths = make_paths_with_json(&dir, minimal_version_json());
+    fs::remove_file(&paths.version_json).unwrap();
+
+    let err = rmlib::core::run::spawn_client(&options_for(&paths), true)
+        .await
+        .err()
+        .unwrap();
+    assert!(err.contains("client json not found"), "got: {err}");
+}
+
+#[tokio::test]
+async fn spawn_client_missing_java_errors() {
+    let dir = TempDir::new("spawn_no_java");
+    let paths = make_paths_with_json(&dir, minimal_version_json());
+    let mut opts = options_for(&paths);
+    opts.java_path = Some(dir.join("no-such-java").to_string_lossy().into_owned());
+
+    let err = rmlib::core::run::spawn_client(&opts, false)
+        .await
+        .err()
+        .unwrap();
+    assert!(err.contains("failed to execute java process"), "got: {err}");
 }
