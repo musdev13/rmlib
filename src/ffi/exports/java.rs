@@ -3,7 +3,7 @@
 use super::helpers::*;
 use super::install::{RmlibEventCallback, emitter};
 use crate::core::java::{
-    JavaProvider, JavaRequirement, available_java, find_java, find_system_java,
+    JavaProvider, JavaRequirement, available_java, find_java, find_system_java, install_java,
     install_java_for_version, install_java_runtime_with_provider, remove_java_runtime,
     required_java, verify_java_with_provider,
 };

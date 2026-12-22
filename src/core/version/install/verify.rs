@@ -41,11 +41,11 @@ fn check_file(path: &Path, expected: Option<&str>, report: &mut InstallVerificat
         report.missing.push(path.display().to_string());
         return false;
     }
-    if let Some(expected) = expected {
-        if !sha1_file(path).is_ok_and(|actual| actual.eq_ignore_ascii_case(expected)) {
-            report.corrupt.push(path.display().to_string());
-            return false;
-        }
+    if let Some(expected) = expected
+        && !sha1_file(path).is_ok_and(|actual| actual.eq_ignore_ascii_case(expected))
+    {
+        report.corrupt.push(path.display().to_string());
+        return false;
     }
     true
 }
