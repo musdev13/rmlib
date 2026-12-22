@@ -150,9 +150,32 @@ where
         return Err(ErrorType::InvalidData("invalid version id".into()));
     }
     let json_path: PathBuf = versions.join(version_id).join(format!("{version_id}.json"));
-    let json: serde_json::Value = serde_json::from_slice(
-        &std::fs::read(&json_path).map_err(crate::core::version::with_path(&json_path))?,
-    )?;
+    let json_bytes = match std::fs::read(&json_path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound && repair => {
+            // Without the local manifest there is nothing to inspect. Resolve it from
+            // the official version manifest, then restore the full installation.
+            let options = InstallOptions {
+                version_id: Some(version_id.to_owned()),
+                json_path: None,
+                versions_path: Some(versions.to_path_buf()),
+                libs_path: Some(libs.to_path_buf()),
+                assets_path: Some(assets.to_path_buf()),
+                soft: true,
+                iclient: true,
+                ilibs: true,
+                iassets: true,
+                ijava: false,
+                runtime_path: None,
+                alibs: 16,
+                aassets: 32,
+            };
+            install_with(&options, &on_event).await?;
+            std::fs::read(&json_path).map_err(crate::core::version::with_path(&json_path))?
+        }
+        Err(error) => return Err(crate::core::version::with_path(&json_path)(error)),
+    };
+    let json: serde_json::Value = serde_json::from_slice(&json_bytes)?;
     let mut report = diagnose(&json, version_id, versions, libs, assets)?;
     if !repair || (report.missing.is_empty() && report.corrupt.is_empty()) {
         return Ok(report);
@@ -179,7 +202,7 @@ where
         alibs: 16,
         aassets: 32,
     };
-    install_with(&options, on_event).await?;
+    install_with(&options, &on_event).await?;
     report = diagnose(&json, version_id, versions, libs, assets)?;
     report.repaired = true;
     Ok(report)
