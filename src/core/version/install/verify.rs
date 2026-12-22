@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
 use std::path::{Path, PathBuf};
 
-use super::{InstallOptions, install};
+use super::{InstallEvent, InstallOptions, install_with};
 use crate::core::run::dto::LaunchContext;
 use crate::core::run::{resolve_environment, verify_libraries::artifacts};
 use crate::core::version::ErrorType;
@@ -131,6 +131,21 @@ pub async fn verify_installation(
     assets: &Path,
     repair: bool,
 ) -> Result<InstallVerification, ErrorType> {
+    verify_installation_with(version_id, versions, libs, assets, repair, |_| {}).await
+}
+
+/// Checks an installation and reports repair stage/progress events when repair is enabled.
+pub async fn verify_installation_with<F>(
+    version_id: &str,
+    versions: &Path,
+    libs: &Path,
+    assets: &Path,
+    repair: bool,
+    on_event: F,
+) -> Result<InstallVerification, ErrorType>
+where
+    F: Fn(InstallEvent) + Send + Sync,
+{
     if !crate::core::safe_name(version_id) {
         return Err(ErrorType::InvalidData("invalid version id".into()));
     }
@@ -164,7 +179,7 @@ pub async fn verify_installation(
         alibs: 16,
         aassets: 32,
     };
-    install(&options).await?;
+    install_with(&options, on_event).await?;
     report = diagnose(&json, version_id, versions, libs, assets)?;
     report.repaired = true;
     Ok(report)
