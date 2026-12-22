@@ -49,11 +49,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let versions = version::fetch_list().await?;
     println!("{} versions available", versions.len());
 
-    version::install::install(&version::install::InstallOptions {
-        version_id: Some("1.20.1".into()),
-        ..Default::default()
-    })
-    .await?;
+    version::install::install(
+        Some("1.20.1".into()),
+        None,
+        None, None, None,
+        true, true, true, true,
+        150, 350,
+    ).await?;
 
     Ok(())
 }
