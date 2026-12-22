@@ -2,5 +2,7 @@
 pub mod mods;
 #[cfg(feature = "resman-resourcepacks")]
 pub mod resourcepacks;
+#[cfg(feature = "resman-shaders")]
+pub mod shaders;
 #[cfg(any(feature = "resman-mods", feature = "resman-resourcepacks"))]
 mod toggle;

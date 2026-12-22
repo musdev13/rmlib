@@ -55,6 +55,7 @@ nav:
       - resman: pages/extra/resman.md
       - resman::mods: pages/extra/resman-mods.md
       - resman::resourcepacks: pages/extra/resman-resourcepacks.md
+      - resman::shaders: pages/extra/resman-shaders.md
   - FFI:
       - Overview: pages/ffi/index.md
       - Library Info: pages/ffi/lib.md
@@ -70,3 +71,4 @@ nav:
       - Modrinth: pages/ffi/modrinth.md
       - resman::mods: pages/ffi/resman-mods.md
       - resman::resourcepacks: pages/ffi/resman-resourcepacks.md
+      - resman::shaders: pages/ffi/resman-shaders.md

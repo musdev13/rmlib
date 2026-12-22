@@ -14,7 +14,7 @@ core
 ffi           (independent of area features)
 ```
 
-`default = ["core", "ely", "fabric", "neoforge", "profiles", "modrinth", "resman", "resman-mods", "resman-resourcepacks"]`.
+`default = ["core", "ely", "fabric", "neoforge", "profiles", "modrinth", "resman", "resman-mods", "resman-resourcepacks", "resman-shaders"]`.
 
 ## `core`
 
@@ -55,14 +55,15 @@ Saved account profiles for Ely.by and Microsoft accounts. Implies `core`.
 
 Modrinth API v2 client: search, project/version metadata, users, tags, dependencies and content installation. Implies `core`.
 
-### `resman` / `resman-mods` / `resman-resourcepacks`
+### `resman` / `resman-mods` / `resman-resourcepacks` / `resman-shaders`
 
-Local content manager for installed mods and resource packs. `resman` is only a namespace; the submodules carry the API and each has its own feature (both imply `resman`, which implies `core`).
+Local content manager for installed mods, resource packs and shader packs. `resman` is only a namespace; each submodule has its own feature, which implies `resman` and `core`.
 
 - `resman::mods` (`resman-mods`) — `scan`, `scan_dir`, `info_from_file`, `info_by_id`, `enable` / `disable` / `toggle` (`.disabled` suffix), `Priority` / `FallbackPolicy`, field selection, `json` / `table` / `plain` rendering.
 - `resman::mods::lock` — create and verify a JSON snapshot of installed mod filenames, enabled states, SHA-1 hashes and available local metadata.
 - `resman::resourcepacks` (`resman-resourcepacks`) — `scan`, `scan_dir`, `info_from_file`, `Priority` / `FallbackPolicy`, field selection, `pack_format` → Minecraft mapping.
-- Both extract icons into the OS temp directory and can resolve metadata from `local` and (with the `modrinth` feature) `modrinth` sources.
+- `resman::shaders` (`resman-shaders`) — scan ZIP and folder shader packs, inspect local information, toggle with `.disabled`, and optionally query Modrinth by ZIP hash when `modrinth` is enabled.
+- Mods and resource packs extract icons into the OS temp directory. All three modules support local metadata and optional Modrinth metadata when the `modrinth` feature is enabled.
 
 ### `fabric`
 
@@ -92,7 +93,7 @@ The crate always sets `crate-type = ["rlib", "cdylib"]`, so `librmlib.so` / `.dy
 ## Cross-feature interaction
 
 - The launch flags `ely: bool` and `betafix: bool` in `core::run` are **runtime flags**, not a compile-time dependency on `extra::ely`. You can build with only `core` and still pass `ely: true` — the launcher will inject `-javaagent:authlib-injector.jar=ely.by` if the JAR exists.
-- `available_modules()` reports the enabled areas (`core`, `ely`, `fabric`, `neoforge`, `profiles`, `modrinth`, `resman`, `resman-mods`, `resman-resourcepacks`) — see [Core API](../lib.md).
+- `available_modules()` reports the enabled areas (`core`, `ely`, `fabric`, `neoforge`, `profiles`, `modrinth`, `resman`, `resman-mods`, `resman-resourcepacks`, `resman-shaders`) — see [Core API](../lib.md).
 - `ffi` exports for an area are gated with that area's feature. Building `--features "core ffi"` produces a `.so` without `rmlib_fabric_*` / `rmlib_neoforge_*` / `rmlib_ely_*`.
 
 ## Inter-feature conflicts
@@ -107,9 +108,9 @@ There are none: area features are additive, and `ffi` can be combined with any s
 | Launcher with mod loaders | `core`, `fabric`, `neoforge` |
 | Launcher with Ely.by auth | `core`, `ely` |
 | Launcher with saved account profiles | `core`, `profiles` |
-| Full featured launcher | `core`, `ely`, `fabric`, `neoforge`, `profiles`, `modrinth`, `resman`, `resman-mods`, `resman-resourcepacks` (default) |
+| Full featured launcher | `core`, `ely`, `fabric`, `neoforge`, `profiles`, `modrinth`, `resman`, `resman-mods`, `resman-resourcepacks`, `resman-shaders` (default) |
 | Shared library for other languages (vanilla only) | `core`, `ffi` |
-| Shared library for other languages (full) | `core`, `ely`, `fabric`, `neoforge`, `profiles`, `modrinth`, `resman`, `resman-mods`, `resman-resourcepacks`, `ffi` |
+| Shared library for other languages (full) | `core`, `ely`, `fabric`, `neoforge`, `profiles`, `modrinth`, `resman`, `resman-mods`, `resman-resourcepacks`, `resman-shaders`, `ffi` |
 
 ## See also
 

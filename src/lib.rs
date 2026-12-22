@@ -70,5 +70,10 @@ pub fn available_modules() -> Vec<ModuleInfo> {
         name: "resman-resourcepacks",
     });
 
+    #[cfg(feature = "resman-shaders")]
+    out.push(ModuleInfo {
+        name: "resman-shaders",
+    });
+
     out
 }

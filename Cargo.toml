@@ -1,6 +1,6 @@
 [package]
 name = "rmlib"
-version = "0.16.0"
+version = "0.17.0"
 edition = "2024"
 authors = ["Mus <cuteemus@gmail.com>"]
 description = "Rust Minecraft Launcher library"
@@ -35,7 +35,7 @@ zip = "9.1"
 musutils = { version = "0.8", path = "../musutils", features = ["fs", "http", "os", "types", "color", "vec"] }
 
 [features]
-default = ["core", "ely", "fabric", "neoforge", "profiles", "modrinth", "resman", "resman-mods", "resman-resourcepacks"]
+default = ["core", "ely", "fabric", "neoforge", "profiles", "modrinth", "resman", "resman-mods", "resman-resourcepacks", "resman-shaders"]
 core = []
 ely = ["core"]
 fabric = ["core"]
@@ -45,4 +45,5 @@ modrinth = ["core"]
 resman = ["core"]
 resman-mods = ["resman"]
 resman-resourcepacks = ["resman"]
+resman-shaders = ["resman"]
 ffi = ["core"]

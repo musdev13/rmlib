@@ -22,3 +22,6 @@ mod resman_resourcepacks;
 mod run;
 mod types;
 mod version;
+
+#[cfg(feature = "resman-shaders")]
+mod resman_shaders;

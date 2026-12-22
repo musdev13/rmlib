@@ -23,6 +23,8 @@ mod profiles;
 mod resman_mods;
 #[cfg(feature = "resman-resourcepacks")]
 mod resman_resourcepacks;
+#[cfg(feature = "resman-shaders")]
+mod resman_shaders;
 mod run;
 mod types;
 mod version;
@@ -51,6 +53,8 @@ pub use profiles::*;
 pub use resman_mods::*;
 #[cfg(feature = "resman-resourcepacks")]
 pub use resman_resourcepacks::*;
+#[cfg(feature = "resman-shaders")]
+pub use resman_shaders::*;
 pub use run::*;
 pub use types::*;
 pub use version::*;
