@@ -1,6 +1,9 @@
 use std::path::{Path, PathBuf};
 
-use super::{find_java, list_system_java};
+use super::{find_java, install_java, list_system_java, runtime_dir::component_dir};
+use crate::core::version::ErrorType;
+use crate::core::version::install::InstallEvent;
+use std::io;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum JavaKind {
@@ -17,6 +20,72 @@ pub struct JavaInstall {
     pub executable: PathBuf,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JavaVerification {
+    pub name: String,
+    pub missing: Vec<PathBuf>,
+    pub corrupt: Vec<PathBuf>,
+    pub repaired: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JavaInstallResult {
+    pub executable: PathBuf,
+    pub already_installed: bool,
+}
+
+/// Return the standard Mojang runtime component for supported Minecraft Java majors.
+pub fn component_for_major(major: u32) -> Option<&'static str> {
+    match major {
+        8 => Some("jre-legacy"),
+        16 => Some("java-runtime-alpha"),
+        17 => Some("java-runtime-beta"),
+        21 => Some("java-runtime-gamma"),
+        25 => Some("java-runtime-epsilon"),
+        _ => None,
+    }
+}
+
+/// Install a runtime, skipping network work when its local files pass verification.
+pub async fn install_java_runtime<F>(
+    component: &str,
+    major: u32,
+    runtime_path: &Path,
+    on_event: F,
+) -> Result<JavaInstallResult, ErrorType>
+where
+    F: Fn(InstallEvent) + Send + Sync,
+{
+    let current = verify_java(component, runtime_path, false, Some(major), |_| {}).await?;
+    if current.missing.is_empty() && current.corrupt.is_empty() {
+        let executable = find_java(component, runtime_path).ok_or_else(|| {
+            ErrorType::Java(format!(
+                "no Java executable in {}",
+                runtime_path.join(component).display()
+            ))
+        })?;
+        return Ok(JavaInstallResult {
+            executable,
+            already_installed: true,
+        });
+    }
+    let executable = install_java(
+        &super::JavaRequirement {
+            component: component.to_owned(),
+            major,
+        },
+        runtime_path,
+        false,
+        16,
+        on_event,
+    )
+    .await?;
+    Ok(JavaInstallResult {
+        executable,
+        already_installed: false,
+    })
+}
+
 /// List Java runtimes managed by rml and system Java installations.
 pub fn available_java(runtime_path: &Path) -> Vec<JavaInstall> {
     let mut found = Vec::new();
@@ -28,9 +97,16 @@ pub fn available_java(runtime_path: &Path) -> Vec<JavaInstall> {
             let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
                 continue;
             };
-            let Some(executable) = find_java(&name, runtime_path) else {
+            if !entry.path().join(".version").is_file() {
                 continue;
-            };
+            }
+            let executable = find_java(&name, runtime_path).unwrap_or_else(|| {
+                entry.path().join(if cfg!(windows) {
+                    "bin/java.exe"
+                } else {
+                    "bin/java"
+                })
+            });
             let version = std::fs::read_to_string(entry.path().join("release"))
                 .ok()
                 .and_then(|release| {
@@ -80,6 +156,185 @@ pub fn resolve_java(selection: &str, runtime_path: &Path) -> Result<PathBuf, Str
     Err(format!(
         "Java runtime '{selection}' is not installed; run `rml java list` to see available runtimes"
     ))
+}
+
+/// Remove a runtime installed into the rml runtime directory. System Java is never removable.
+pub fn remove_java(name: &str, runtime_path: &Path) -> Result<(), String> {
+    if list_system_java().iter().any(|java| java.name == name) {
+        return Err(format!(
+            "{name} is a system Java and cannot be removed by rml"
+        ));
+    }
+    let dir = component_dir(runtime_path, name)
+        .ok_or_else(|| format!("invalid Java runtime name: {name}"))?;
+    if name != "jre-legacy" && !name.starts_with("java-runtime-") {
+        return Err(format!("{name} is not a removable rml Java runtime"));
+    }
+    let metadata = std::fs::symlink_metadata(&dir)
+        .map_err(|error| format!("cannot inspect {}: {error}", dir.display()))?;
+    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+        return Err(format!(
+            "refusing to remove non-directory runtime {}",
+            dir.display()
+        ));
+    }
+    std::fs::remove_dir_all(&dir)
+        .map_err(|error| format!("cannot remove {}: {error}", dir.display()))
+}
+
+/// Check the runtime marker, executable and version metadata; optionally reinstall the runtime.
+pub async fn verify_java<F>(
+    name: &str,
+    runtime_path: &Path,
+    repair: bool,
+    major: Option<u32>,
+    on_event: F,
+) -> Result<JavaVerification, ErrorType>
+where
+    F: Fn(InstallEvent) + Send + Sync,
+{
+    if let Some(system) = list_system_java()
+        .into_iter()
+        .find(|java| java.name == name)
+    {
+        let mut report = JavaVerification {
+            name: name.to_owned(),
+            missing: Vec::new(),
+            corrupt: Vec::new(),
+            repaired: false,
+        };
+        let Some(home) = system.executable.parent().and_then(Path::parent) else {
+            return Err(ErrorType::Java(format!(
+                "cannot locate system Java home for {name}"
+            )));
+        };
+        if !system.executable.is_file() {
+            report.missing.push(system.executable.clone());
+        }
+        let release = home.join("release");
+        if !release.is_file() {
+            report.missing.push(release);
+        }
+        if repair && (!report.missing.is_empty() || !report.corrupt.is_empty()) {
+            return Err(ErrorType::Java(format!(
+                "cannot repair system Java {name}; repair it with your system package manager"
+            )));
+        }
+        return Ok(report);
+    }
+    let dir = component_dir(runtime_path, name)
+        .ok_or_else(|| ErrorType::InvalidData(format!("invalid Java runtime name: {name}")))?;
+    let marker = dir.join(".version");
+    let java = find_java(name, runtime_path).unwrap_or_else(|| {
+        dir.join(if cfg!(windows) {
+            "bin/java.exe"
+        } else {
+            "bin/java"
+        })
+    });
+    let release = release_path(&dir);
+    let mut report = inspect_runtime(name, &marker, &release, &java);
+    if !repair || (report.missing.is_empty() && report.corrupt.is_empty()) {
+        return Ok(report);
+    }
+    let major = major
+        .or_else(|| runtime_major(&std::fs::read_to_string(&release).ok().unwrap_or_default()))
+        .or_else(|| {
+            std::fs::read_to_string(&marker)
+                .ok()
+                .and_then(|v| runtime_major(&v))
+        })
+        .or_else(|| component_major(name))
+        .ok_or_else(|| {
+            ErrorType::Java(format!(
+                "cannot determine Java major version for {name}; pass --major"
+            ))
+        })?;
+    install_java(
+        &super::JavaRequirement {
+            component: name.to_owned(),
+            major,
+        },
+        runtime_path,
+        false,
+        16,
+        &on_event,
+    )
+    .await?;
+    let java = find_java(name, runtime_path).unwrap_or(java);
+    let release = release_path(&dir);
+    report = inspect_runtime(name, &marker, &release, &java);
+    report.repaired = true;
+    Ok(report)
+}
+
+fn release_path(dir: &Path) -> PathBuf {
+    [
+        dir.join("release"),
+        dir.join("jre.bundle/Contents/Home/release"),
+    ]
+    .into_iter()
+    .find(|path| path.is_file())
+    .unwrap_or_else(|| dir.join("release"))
+}
+
+fn inspect_runtime(
+    name: &str,
+    marker: &Path,
+    release: &Path,
+    executable: &Path,
+) -> JavaVerification {
+    let mut report = JavaVerification {
+        name: name.to_owned(),
+        missing: Vec::new(),
+        corrupt: Vec::new(),
+        repaired: false,
+    };
+    match std::fs::read_to_string(marker) {
+        Ok(version) if !version.trim().is_empty() => {}
+        Err(error) if error.kind() != io::ErrorKind::NotFound => {
+            report.corrupt.push(marker.to_path_buf())
+        }
+        _ => report.missing.push(marker.to_path_buf()),
+    }
+    if !executable.is_file() {
+        report.missing.push(executable.to_path_buf());
+    }
+    match std::fs::read_to_string(release) {
+        Ok(content) if runtime_major(&content).is_some() => {}
+        Ok(_) => report.corrupt.push(release.to_path_buf()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            report.missing.push(release.to_path_buf())
+        }
+        Err(_) => report.corrupt.push(release.to_path_buf()),
+    }
+    report.missing.sort();
+    report.corrupt.sort();
+    report
+}
+
+fn runtime_major(text: &str) -> Option<u32> {
+    let version = text
+        .lines()
+        .find_map(|line| line.strip_prefix("JAVA_VERSION="))
+        .map(|v| v.trim().trim_matches('"'))
+        .unwrap_or(text.trim());
+    let numbers = version
+        .split(|c: char| !c.is_ascii_digit())
+        .filter_map(|part| part.parse::<u32>().ok())
+        .collect::<Vec<_>>();
+    match numbers.as_slice() {
+        [1, minor, ..] => Some(*minor),
+        [major, ..] => Some(*major),
+        [] => None,
+    }
+}
+
+fn component_major(component: &str) -> Option<u32> {
+    [8, 16, 17, 21, 25]
+        .into_iter()
+        .find(|major| component_for_major(*major) == Some(component))
+        .or_else(|| (component == "java-runtime-delta").then_some(21))
 }
 
 fn command_is_on_path(command: &str) -> bool {
@@ -148,5 +403,53 @@ mod tests {
         let result = std::env::join_paths([temp.path()]).unwrap();
         assert!(command_in_paths("custom-java", &result));
         assert!(!command_in_paths("missing-java", &result));
+    }
+
+    #[test]
+    fn remove_java_only_removes_managed_runtime_directory() {
+        let temp = tempfile::tempdir().unwrap();
+        let runtime = temp.path().join("java-runtime-gamma");
+        std::fs::create_dir_all(runtime.join("bin")).unwrap();
+        std::fs::write(runtime.join(".version"), "21.0.1").unwrap();
+        std::fs::write(runtime.join("bin/java"), b"java").unwrap();
+
+        remove_java("java-runtime-gamma", temp.path()).unwrap();
+        assert!(!runtime.exists());
+        assert!(remove_java("another-managed-looking-dir", temp.path()).is_err());
+    }
+
+    #[tokio::test]
+    async fn verify_java_reports_missing_runtime_parts() {
+        let temp = tempfile::tempdir().unwrap();
+        let runtime = temp.path().join("java-runtime-gamma");
+        let java_exe = if cfg!(windows) { "java.exe" } else { "java" };
+        std::fs::create_dir_all(runtime.join("bin")).unwrap();
+        std::fs::write(runtime.join(".version"), "21.0.1").unwrap();
+
+        let report = verify_java("java-runtime-gamma", temp.path(), false, None, |_| {})
+            .await
+            .unwrap();
+        assert_eq!(
+            report.missing,
+            [runtime.join("bin").join(java_exe), runtime.join("release")]
+        );
+        assert!(!report.repaired);
+    }
+
+    #[tokio::test]
+    async fn install_java_runtime_skips_download_when_healthy() {
+        let temp = tempfile::tempdir().unwrap();
+        let runtime = temp.path().join("java-runtime-gamma");
+        let java_exe = if cfg!(windows) { "java.exe" } else { "java" };
+        std::fs::create_dir_all(runtime.join("bin")).unwrap();
+        std::fs::write(runtime.join(".version"), "21.0.1").unwrap();
+        std::fs::write(runtime.join("release"), "JAVA_VERSION=\"21.0.1\"\n").unwrap();
+        std::fs::write(runtime.join("bin").join(java_exe), b"java").unwrap();
+
+        let result = install_java_runtime("java-runtime-gamma", 21, temp.path(), |_| {})
+            .await
+            .unwrap();
+        assert!(result.already_installed);
+        assert_eq!(result.executable, runtime.join("bin").join(java_exe));
     }
 }
