@@ -37,6 +37,16 @@ pub struct JavaInstallResult {
     pub already_installed: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct JavaVersionInstallResult {
+    pub game_java_component: String,
+    pub component: String,
+    pub major: u32,
+    pub provider: JavaProvider,
+    pub executable: PathBuf,
+    pub already_installed: bool,
+}
+
 /// Return the standard Mojang runtime component for supported Minecraft Java majors.
 pub fn component_for_major(major: u32) -> Option<&'static str> {
     match major {
@@ -132,6 +142,53 @@ where
         executable,
         already_installed: false,
     })
+}
+
+/// Install the Java runtime required by a Minecraft version JSON document.
+pub async fn install_java_for_version<F>(
+    version_json: &serde_json::Value,
+    provider: JavaProvider,
+    runtime_path: &Path,
+    on_event: F,
+) -> Result<JavaVersionInstallResult, ErrorType>
+where
+    F: Fn(InstallEvent) + Send + Sync,
+{
+    let (requirement, component) = java_target(version_json, provider)?;
+    let result = install_java_runtime_with_provider(
+        &component,
+        requirement.major,
+        provider,
+        runtime_path,
+        on_event,
+    )
+    .await?;
+    Ok(JavaVersionInstallResult {
+        game_java_component: requirement.component,
+        component,
+        major: requirement.major,
+        provider,
+        executable: result.executable,
+        already_installed: result.already_installed,
+    })
+}
+
+fn java_target(
+    version_json: &serde_json::Value,
+    provider: JavaProvider,
+) -> Result<(super::JavaRequirement, String), ErrorType> {
+    if !version_json.is_object() {
+        return Err(ErrorType::InvalidData(
+            "Minecraft version JSON must be an object".into(),
+        ));
+    }
+    let requirement = super::required_java(version_json);
+    let component = match provider {
+        JavaProvider::Mojang => requirement.component.clone(),
+        JavaProvider::Adoptium => format!("adoptium-java-{}", requirement.major),
+        JavaProvider::OpenJdk => format!("openjdk-{}", requirement.major),
+    };
+    Ok((requirement, component))
 }
 
 /// List Java runtimes managed by rml and system Java installations.
@@ -505,6 +562,22 @@ fn command_in_paths(command: &str, paths: &std::ffi::OsStr) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn game_version_metadata_selects_its_java_component_and_major() {
+        let metadata = serde_json::json!({
+            "id": "b1.7.3",
+            "javaVersion": { "component": "jre-legacy", "majorVersion": 8 }
+        });
+        let (required, mojang) =
+            super::java_target(&metadata, super::JavaProvider::Mojang).unwrap();
+        assert_eq!(required.component, "jre-legacy");
+        assert_eq!(required.major, 8);
+        assert_eq!(mojang, "jre-legacy");
+        let (_, openjdk) = super::java_target(&metadata, super::JavaProvider::OpenJdk).unwrap();
+        assert_eq!(openjdk, "openjdk-8");
+        assert!(super::java_target(&serde_json::json!(null), super::JavaProvider::Mojang).is_err());
+    }
+
     use super::*;
 
     #[test]

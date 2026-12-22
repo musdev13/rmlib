@@ -176,7 +176,7 @@ cc example.c -Ltarget/release -lrmlib -Wl,-rpath,target/release -o example
 | [Run](run.md) | `rmlib_run_client`, `rmlib_run_client_to_log`, `rmlib_build_argv`, `rmlib_build_command`, `rmlib_spawn_client`, `rmlib_game_pid`, `rmlib_game_next_line`, `rmlib_game_kill`, `rmlib_game_wait`, `rmlib_game_free` |
 | [resman::mods](resman-mods.md) | `rmlib_resman_mods_scan`, `rmlib_resman_mods_info`, `rmlib_resman_mods_enable`, `rmlib_resman_mods_disable`, `rmlib_resman_mods_toggle`, `rmlib_resman_mods_lock_create`, `rmlib_resman_mods_lock_verify` |
 | [Modrinth](modrinth.md) | `rmlib_modrinth_install_mrpack` and the Modrinth query functions |
-| [Java](java.md) | `rmlib_java_required`, `rmlib_java_install`, `rmlib_java_install_runtime`, `rmlib_java_list`, `rmlib_java_verify`, `rmlib_java_remove`, `rmlib_java_find`, `rmlib_java_find_system` |
+| [Java](java.md) | `rmlib_java_required`, `rmlib_java_install`, `rmlib_java_install_runtime`, `rmlib_java_install_for_version`, `rmlib_java_list`, `rmlib_java_verify`, `rmlib_java_remove`, `rmlib_java_find`, `rmlib_java_find_system` |
 | [Ely.by](ely.md) | `rmlib_ely_login`, `rmlib_ely_login_with_totp`, `rmlib_ely_login_browser`, `rmlib_ely_install_patch`, `rmlib_start_beta_proxy`, `rmlib_proxy_guard_free` |
 
 ## See also

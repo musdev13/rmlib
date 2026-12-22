@@ -110,6 +110,33 @@ the manager's local verification.
 Returns JSON with `executable` and `already_installed`; returns `NULL` on error.
 Install progress uses the standard event callback.
 
+## `rmlib_java_install_for_version`
+
+```c
+char *rmlib_java_install_for_version(
+    const char *opts_json,
+    rmlib_event_callback on_event,
+    void *user_data
+);
+```
+
+Reads the game's required Java component and major from version metadata, then
+installs that runtime. Supply either:
+
+- `version_json`: a parsed Minecraft version JSON object, used locally; or
+- `fetch: true` and `version_id`: fetch metadata for that game version from Mojang.
+
+Optional `provider` selects `mojang`, `adoptium` or `openjdk`; optional
+`runtime_path` selects the runtime directory.
+
+```json
+{"version_json":{"id":"b1.7.3","javaVersion":{"component":"jre-legacy","majorVersion":8}},"provider":"mojang","runtime_path":null}
+```
+
+Returns JSON with `game_java_component`, the selected component and major,
+`provider`, `executable` and `already_installed`. Free it with
+`rmlib_string_free`.
+
 ## `rmlib_java_verify`
 
 ```c

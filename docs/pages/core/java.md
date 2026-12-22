@@ -114,6 +114,9 @@ runtime and skips network work if its executable and local metadata are healthy.
 `install_java_runtime_with_provider` accepts `JavaProvider::Mojang`, `Adoptium` or
 `OpenJdk`. The latter two download Eclipse Temurin, an OpenJDK distribution, through
 the Adoptium API on supported Windows, Linux and macOS architectures.
+`install_java_for_version(version_json, provider, runtime_path, on_event)` reads
+`javaVersion.component` and `javaVersion.majorVersion` from game metadata and
+installs the matching runtime.
 
 `verify_java(name, runtime_path, repair, major, on_event)` checks the runtime marker,
 executable and Java `release` metadata. With `repair = true`, it reinstalls a damaged
