@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use super::find_java::find_java;
 use super::java_requirement::JavaRequirement;
-use super::java_source::{JavaSource, java_source};
+use super::java_source::{JavaProvider, JavaSource, java_source, java_source_for};
 use super::runtime_dir::component_dir;
 use super::{mojang, temurin};
 use crate::core::version::ErrorType;
@@ -38,6 +38,33 @@ where
     .await
 }
 
+pub(crate) async fn install_java_with_provider<F>(
+    provider: JavaProvider,
+    req: &JavaRequirement,
+    runtime_path: &Path,
+    soft: bool,
+    max_concurrent: usize,
+    on_event: F,
+) -> Result<PathBuf, ErrorType>
+where
+    F: Fn(InstallEvent) + Send + Sync,
+{
+    let (os, arch) = (musutils::os::get_os(), musutils::os::get_arch());
+    let source = java_source_for(provider, os, arch).ok_or_else(|| {
+        ErrorType::Java(format!("{provider:?} has no Java builds for {os} {arch}"))
+    })?;
+    install_from(
+        source,
+        (MOJANG_RUNTIMES_URL, ADOPTIUM_API_URL),
+        req,
+        runtime_path,
+        soft,
+        max_concurrent,
+        &on_event,
+    )
+    .await
+}
+
 // Sources and URLs are parameters so tests can serve them locally
 pub(crate) async fn install_from(
     source: JavaSource,
@@ -53,7 +80,7 @@ pub(crate) async fn install_from(
     });
     let dir = component_dir(runtime_path, &req.component)
         .ok_or_else(|| ErrorType::Java(format!("invalid Java component '{}'", req.component)))?;
-    println!(
+    eprintln!(
         "{}: installing Java {} ({})...",
         musutils::types::Status::Task.as_colored_str(),
         req.major,
@@ -78,7 +105,7 @@ pub(crate) async fn install_from(
     }
     let java = find_java(&req.component, runtime_path)
         .ok_or_else(|| ErrorType::Java(format!("no java executable in {}", dir.display())))?;
-    println!(
+    eprintln!(
         "{}: Java is ready: {}",
         musutils::types::Status::Ok.as_colored_str(),
         java.display()

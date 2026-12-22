@@ -16,7 +16,7 @@ rmlib = { git = "https://github.com/musdev13/rmlib", default-features = false, f
 ```
 
 ```rust
-use rmlib::core::java::{find_java, find_system_java, install_java, required_java, JavaRequirement};
+use rmlib::core::java::{available_java, find_java, find_system_java, install_java, required_java, JavaRequirement};
 ```
 
 ## `JavaRequirement`
@@ -100,6 +100,31 @@ Returns the Java executable of a JDK or JRE already on the system that fits Java
 - `Some(path)` — the Java executable.
 - `None` — no Java on the system fits.
 
+## Java manager API
+
+`available_java(runtime_path)` lists complete rml-managed runtimes and detected system
+JDK/JREs. Each `JavaInstall` has a selector `name`, `kind` (`Managed` or `System`),
+`version` and executable path. The names are accepted by `resolve_java` and the CLI
+`rml run --java`.
+
+`component_for_major(major)` returns the default Mojang component for Java 8, 16, 17,
+21 or 25. `install_java_runtime(component, major, runtime_path, on_event)` installs the
+runtime and skips network work if its executable and local metadata are healthy.
+`install_java_runtime_with_provider` accepts `JavaProvider::Mojang`, `Adoptium` or
+`OpenJdk`. The latter two download Eclipse Temurin, an OpenJDK distribution, through
+the Adoptium API on supported Windows, Linux and macOS architectures.
+
+`verify_java(name, runtime_path, repair, major, on_event)` checks the runtime marker,
+executable and Java `release` metadata. With `repair = true`, it reinstalls a damaged
+rml-managed runtime. Supply `major` when the runtime metadata is missing and the
+component name has no known default major. System Java can be checked but cannot be
+repaired through this API.
+
+`remove_java_runtime(name, version, runtime_path)` removes a managed runtime by name,
+exact version, or both. Version-only removal requires a unique match. System Java is
+never removed. `remove_java` remains available when only a managed component name is
+known.
+
 ## `install_java`
 
 ```rust
@@ -132,7 +157,7 @@ Downloads the runtime `req` into `<runtime_path>/<component>/` and returns its J
 - Every file is checked: SHA-1 for Mojang builds, SHA-256 of the archive for Temurin. Paths and link targets that would leave the runtime directory are rejected.
 - On macOS and Linux, executables get their executable bit and the links of the runtime are created.
 - `on_event` is called from the task that awaits `install_java`, **never** concurrently.
-- Prints progress messages to stdout / stderr, like the rest of the install.
+- Prints progress messages to stderr, like the rest of the install.
 
 ### Returns
 

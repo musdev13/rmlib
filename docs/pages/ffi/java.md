@@ -4,6 +4,10 @@ Installing and finding the Java a Minecraft version needs.
 
 Mirrors [`core::java`](../core/java.md).
 
+The manager exports also list, verify, repair, install idempotently and remove Java
+runtimes. JSON-returning functions return an allocated string; free it with
+`rmlib_string_free`.
+
 ```c
 #include "rmlib.h"
 ```
@@ -69,6 +73,85 @@ Same as `core::java::install_java`: downloads a Java runtime into `runtime_path`
 | `-1` | No build for this platform, a failed download, or bad options — message via `rmlib_last_error`. |
 
 **Network required.**
+
+## `rmlib_java_list`
+
+```c
+char *rmlib_java_list(const char *runtime_path);
+```
+
+Returns a JSON array of managed and detected system Java entries. Each entry has
+`name`, `kind` (`managed` or `system`), `version` and `executable`. A `NULL`
+`runtime_path` uses the configured runtime directory.
+
+## `rmlib_java_install_runtime`
+
+```c
+char *rmlib_java_install_runtime(
+    const char *opts_json,
+    rmlib_event_callback on_event,
+    void *user_data
+);
+```
+
+Its options accept `"provider": "mojang"`, `"adoptium"` or `"openjdk"` (default
+`"mojang"`). `adoptium` and `openjdk` both select Eclipse Temurin builds, an OpenJDK
+distribution, through Adoptium. Use distinct `component` names if storing multiple
+providers for the same Java major.
+
+Installs the selected runtime, skipping downloads when the installed files pass
+the manager's local verification.
+
+```json
+{"component":"java-runtime-gamma","major":21,"runtime_path":null}
+```
+
+Returns JSON with `executable` and `already_installed`; returns `NULL` on error.
+Install progress uses the standard event callback.
+
+## `rmlib_java_verify`
+
+```c
+char *rmlib_java_verify(
+    const char *opts_json,
+    rmlib_event_callback on_event,
+    void *user_data
+);
+```
+
+Checks the install marker, Java executable and release metadata. Set `repair` to
+`true` to reinstall a damaged managed runtime. Pass `major` when runtime metadata
+is missing and the component name does not identify a standard Java major.
+Repairs can choose `"provider": "mojang"`, `"adoptium"` or `"openjdk"`; omitted
+provider defaults to Mojang.
+
+```json
+{"name":"java-runtime-gamma","runtime_path":null,"repair":true,"major":21}
+```
+
+Returns JSON with `name`, `missing`, `corrupt` and `repaired`; returns `NULL` on
+error. System runtimes can be checked but cannot be repaired by rmlib.
+
+## `rmlib_java_remove`
+
+```c
+char *rmlib_java_remove(const char *opts_json);
+```
+
+Removes an rml-managed runtime by selector, exact installed version, or both.
+System runtimes cannot be removed.
+
+```json
+{"version":"21.0.5","runtime_path":null}
+```
+
+Use `name` to disambiguate a version installed under multiple components. Returns
+JSON describing the removed runtime; returns `NULL` if there is no unique managed
+match or the selected runtime is a system Java.
+
+The existing `rmlib_java_install` remains the lower-level installer with caller
+controlled `soft` and download concurrency. `rmlib_java_install_runtime` is the
+manager operation that checks local health and avoids an unnecessary download.
 
 ## `rmlib_java_find`
 

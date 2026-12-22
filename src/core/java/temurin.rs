@@ -67,10 +67,67 @@ pub(crate) async fn install(
     }
     // Unpacking takes a second or two, too long for a runtime thread
     let target = dir.to_path_buf();
-    tokio::task::spawn_blocking(move || extract_tar_gz(&bytes, &target))
-        .await
-        .map_err(|e| ErrorType::Java(format!("unpacking Temurin {name} failed: {e}")))??;
+    let zip_archive = link
+        .split('?')
+        .next()
+        .is_some_and(|path| path.ends_with(".zip"));
+    tokio::task::spawn_blocking(move || {
+        if zip_archive {
+            extract_zip(&bytes, &target)
+        } else {
+            extract_tar_gz(&bytes, &target)
+        }
+    })
+    .await
+    .map_err(|e| ErrorType::Java(format!("unpacking Temurin {name} failed: {e}")))??;
     write_version(dir, name)
+}
+
+fn extract_zip(bytes: &[u8], dir: &Path) -> Result<(), ErrorType> {
+    let reader = std::io::Cursor::new(bytes);
+    let mut archive = zip::ZipArchive::new(reader).map_err(|e| ErrorType::Java(e.to_string()))?;
+    for i in 0..archive.len() {
+        let mut entry = archive
+            .by_index(i)
+            .map_err(|e| ErrorType::Java(e.to_string()))?;
+        let entry_name = entry
+            .name()
+            .map_err(|error| ErrorType::Java(error.to_string()))?;
+        let path = PathBuf::from(entry_name.as_ref());
+        let rest: PathBuf = path.components().skip(1).collect();
+        if rest.as_os_str().is_empty() {
+            continue;
+        }
+        let dest = entry_path(dir, &rest).ok_or_else(|| {
+            ErrorType::Java(format!("unsafe path in the archive: {}", path.display()))
+        })?;
+        if entry.is_dir() {
+            musutils::fs::create_dir_all(&dest).map_err(with_path(&dest))?;
+            continue;
+        }
+        if entry
+            .unix_mode()
+            .is_some_and(|mode| mode & 0o170000 == 0o120000)
+        {
+            return Err(ErrorType::Java(format!(
+                "unsupported link in the archive: {}",
+                path.display()
+            )));
+        }
+        if let Some(parent) = dest.parent() {
+            musutils::fs::create_dir_all(parent).map_err(with_path(parent))?;
+        }
+        let mut output = std::fs::File::create(&dest).map_err(with_path(&dest))?;
+        std::io::copy(&mut entry, &mut output).map_err(with_path(&dest))?;
+        #[cfg(unix)]
+        if entry.unix_mode().is_some_and(|mode| mode & 0o111 != 0) {
+            use std::os::unix::fs::PermissionsExt;
+            output
+                .set_permissions(std::fs::Permissions::from_mode(0o755))
+                .map_err(with_path(&dest))?;
+        }
+    }
+    Ok(())
 }
 
 // The archive holds one top directory, e.g. jdk-21.0.5+11-jre/, which is dropped

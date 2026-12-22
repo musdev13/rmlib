@@ -1,17 +1,20 @@
 use std::path::{Path, PathBuf};
 
+use super::install_java::install_java_with_provider;
+use super::java_source::JavaProvider;
 use super::{find_java, install_java, list_system_java, runtime_dir::component_dir};
 use crate::core::version::ErrorType;
 use crate::core::version::install::InstallEvent;
 use std::io;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum JavaKind {
     Managed,
     System,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct JavaInstall {
     /// Selector accepted by `resolve_java` and `rml run --java`.
     pub name: String,
@@ -20,7 +23,7 @@ pub struct JavaInstall {
     pub executable: PathBuf,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct JavaVerification {
     pub name: String,
     pub missing: Vec<PathBuf>,
@@ -28,7 +31,7 @@ pub struct JavaVerification {
     pub repaired: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct JavaInstallResult {
     pub executable: PathBuf,
     pub already_installed: bool,
@@ -70,6 +73,51 @@ where
         });
     }
     let executable = install_java(
+        &super::JavaRequirement {
+            component: component.to_owned(),
+            major,
+        },
+        runtime_path,
+        false,
+        16,
+        on_event,
+    )
+    .await?;
+    Ok(JavaInstallResult {
+        executable,
+        already_installed: false,
+    })
+}
+
+/// Install a runtime using Mojang's build or an OpenJDK build from Eclipse Adoptium.
+pub async fn install_java_runtime_with_provider<F>(
+    component: &str,
+    major: u32,
+    provider: JavaProvider,
+    runtime_path: &Path,
+    on_event: F,
+) -> Result<JavaInstallResult, ErrorType>
+where
+    F: Fn(InstallEvent) + Send + Sync,
+{
+    if provider == JavaProvider::Mojang {
+        return install_java_runtime(component, major, runtime_path, on_event).await;
+    }
+    let current = verify_java(component, runtime_path, false, Some(major), |_| {}).await?;
+    if current.missing.is_empty() && current.corrupt.is_empty() {
+        let executable = find_java(component, runtime_path).ok_or_else(|| {
+            ErrorType::Java(format!(
+                "no Java executable in {}",
+                runtime_path.join(component).display()
+            ))
+        })?;
+        return Ok(JavaInstallResult {
+            executable,
+            already_installed: true,
+        });
+    }
+    let executable = install_java_with_provider(
+        provider,
         &super::JavaRequirement {
             component: component.to_owned(),
             major,
@@ -167,7 +215,11 @@ pub fn remove_java(name: &str, runtime_path: &Path) -> Result<(), String> {
     }
     let dir = component_dir(runtime_path, name)
         .ok_or_else(|| format!("invalid Java runtime name: {name}"))?;
-    if name != "jre-legacy" && !name.starts_with("java-runtime-") {
+    if name != "jre-legacy"
+        && !name.starts_with("java-runtime-")
+        && !name.starts_with("adoptium-java-")
+        && !name.starts_with("openjdk-")
+    {
         return Err(format!("{name} is not a removable rml Java runtime"));
     }
     let metadata = std::fs::symlink_metadata(&dir)
@@ -182,12 +234,111 @@ pub fn remove_java(name: &str, runtime_path: &Path) -> Result<(), String> {
         .map_err(|error| format!("cannot remove {}: {error}", dir.display()))
 }
 
+/// Remove an rml-managed runtime by selector or exact installed version.
+pub fn remove_java_runtime(
+    name: Option<&str>,
+    version: Option<&str>,
+    runtime_path: &Path,
+) -> Result<JavaInstall, String> {
+    if name.is_none() && version.is_none() {
+        return Err("provide a runtime name or --version".into());
+    }
+    if let Some(name) = name
+        && list_system_java().iter().any(|java| java.name == name)
+    {
+        return Err(format!(
+            "{name} is a system Java and cannot be removed by rml"
+        ));
+    }
+    let managed = available_java(runtime_path)
+        .into_iter()
+        .filter(|java| java.kind == JavaKind::Managed)
+        .collect::<Vec<_>>();
+    let selected = if let Some(name) = name {
+        let runtime = managed
+            .iter()
+            .find(|runtime| runtime.name == name)
+            .cloned()
+            .or_else(|| {
+                version.is_none().then(|| JavaInstall {
+                    name: name.to_owned(),
+                    kind: JavaKind::Managed,
+                    version: "unknown".into(),
+                    executable: runtime_path.join(name).join(if cfg!(windows) {
+                        "bin/java.exe"
+                    } else {
+                        "bin/java"
+                    }),
+                })
+            })
+            .ok_or_else(|| format!("rml-managed Java runtime {name} was not found"))?;
+        if let Some(version) = version
+            && runtime.version != version
+        {
+            return Err(format!(
+                "{name} has version {}, not {version}",
+                runtime.version
+            ));
+        }
+        runtime
+    } else {
+        let mut matches = managed
+            .into_iter()
+            .filter(|runtime| runtime.version == version.unwrap_or_default());
+        let runtime = matches.next().ok_or_else(|| {
+            format!(
+                "no rml-managed Java runtime has version {}",
+                version.unwrap_or_default()
+            )
+        })?;
+        if matches.next().is_some() {
+            let names = available_java(runtime_path)
+                .into_iter()
+                .filter(|entry| {
+                    entry.kind == JavaKind::Managed && entry.version == version.unwrap_or_default()
+                })
+                .map(|entry| entry.name)
+                .collect::<Vec<_>>()
+                .join(", ");
+            return Err(format!(
+                "version {} matches multiple runtimes: {names}; specify a runtime name",
+                version.unwrap_or_default()
+            ));
+        }
+        runtime
+    };
+    remove_java(&selected.name, runtime_path)?;
+    Ok(selected)
+}
+
 /// Check the runtime marker, executable and version metadata; optionally reinstall the runtime.
 pub async fn verify_java<F>(
     name: &str,
     runtime_path: &Path,
     repair: bool,
     major: Option<u32>,
+    on_event: F,
+) -> Result<JavaVerification, ErrorType>
+where
+    F: Fn(InstallEvent) + Send + Sync,
+{
+    verify_java_with_provider(
+        name,
+        runtime_path,
+        repair,
+        major,
+        JavaProvider::Mojang,
+        on_event,
+    )
+    .await
+}
+
+pub async fn verify_java_with_provider<F>(
+    name: &str,
+    runtime_path: &Path,
+    repair: bool,
+    major: Option<u32>,
+    provider: JavaProvider,
     on_event: F,
 ) -> Result<JavaVerification, ErrorType>
 where
@@ -250,17 +401,15 @@ where
                 "cannot determine Java major version for {name}; pass --major"
             ))
         })?;
-    install_java(
-        &super::JavaRequirement {
-            component: name.to_owned(),
-            major,
-        },
-        runtime_path,
-        false,
-        16,
-        &on_event,
-    )
-    .await?;
+    let req = super::JavaRequirement {
+        component: name.to_owned(),
+        major,
+    };
+    if provider == JavaProvider::Mojang {
+        install_java(&req, runtime_path, false, 16, &on_event).await?;
+    } else {
+        install_java_with_provider(provider, &req, runtime_path, false, 16, &on_event).await?;
+    }
     let java = find_java(name, runtime_path).unwrap_or(java);
     let release = release_path(&dir);
     report = inspect_runtime(name, &marker, &release, &java);
@@ -331,10 +480,16 @@ fn runtime_major(text: &str) -> Option<u32> {
 }
 
 fn component_major(component: &str) -> Option<u32> {
-    [8, 16, 17, 21, 25]
-        .into_iter()
-        .find(|major| component_for_major(*major) == Some(component))
-        .or_else(|| (component == "java-runtime-delta").then_some(21))
+    component
+        .strip_prefix("adoptium-java-")
+        .or_else(|| component.strip_prefix("openjdk-"))
+        .and_then(|value| value.parse().ok())
+        .or_else(|| {
+            [8, 16, 17, 21, 25]
+                .into_iter()
+                .find(|major| component_for_major(*major) == Some(component))
+                .or_else(|| (component == "java-runtime-delta").then_some(21))
+        })
 }
 
 fn command_is_on_path(command: &str) -> bool {
