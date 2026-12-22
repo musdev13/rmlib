@@ -59,8 +59,12 @@ pub fn env_lock() -> MutexGuard<'static, ()> {
 pub struct HomeGuard {
     _guard: MutexGuard<'static, ()>,
     saved_home: Option<OsString>,
+    #[cfg(target_os = "linux")]
+    saved_xdg_config_home: Option<OsString>,
     #[cfg(windows)]
     saved_userprofile: Option<OsString>,
+    #[cfg(windows)]
+    saved_appdata: Option<OsString>,
 }
 
 impl HomeGuard {
@@ -70,6 +74,14 @@ impl HomeGuard {
         unsafe {
             std::env::set_var("HOME", home);
         }
+        #[cfg(target_os = "linux")]
+        let saved_xdg_config_home = {
+            let saved = std::env::var_os("XDG_CONFIG_HOME");
+            unsafe {
+                std::env::set_var("XDG_CONFIG_HOME", home.join(".config"));
+            }
+            saved
+        };
         #[cfg(windows)]
         let saved_userprofile = {
             let saved = std::env::var_os("USERPROFILE");
@@ -78,11 +90,23 @@ impl HomeGuard {
             }
             saved
         };
+        #[cfg(windows)]
+        let saved_appdata = {
+            let saved = std::env::var_os("APPDATA");
+            unsafe {
+                std::env::set_var("APPDATA", home.join("AppData").join("Roaming"));
+            }
+            saved
+        };
         Self {
             _guard: guard,
             saved_home,
+            #[cfg(target_os = "linux")]
+            saved_xdg_config_home,
             #[cfg(windows)]
             saved_userprofile,
+            #[cfg(windows)]
+            saved_appdata,
         }
     }
 }
@@ -95,11 +119,25 @@ impl Drop for HomeGuard {
                 None => std::env::remove_var("HOME"),
             }
         }
+        #[cfg(target_os = "linux")]
+        unsafe {
+            match &self.saved_xdg_config_home {
+                Some(v) => std::env::set_var("XDG_CONFIG_HOME", v),
+                None => std::env::remove_var("XDG_CONFIG_HOME"),
+            }
+        }
         #[cfg(windows)]
         unsafe {
             match &self.saved_userprofile {
                 Some(v) => std::env::set_var("USERPROFILE", v),
                 None => std::env::remove_var("USERPROFILE"),
+            }
+        }
+        #[cfg(windows)]
+        unsafe {
+            match &self.saved_appdata {
+                Some(v) => std::env::set_var("APPDATA", v),
+                None => std::env::remove_var("APPDATA"),
             }
         }
     }
