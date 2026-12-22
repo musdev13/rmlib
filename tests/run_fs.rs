@@ -840,6 +840,7 @@ fn options_for(paths: &rmlib::core::run::LaunchPaths) -> LaunchOptions {
         version_id: "1.20.1".into(),
         ram_count: "1G".into(),
         username: "Steve".into(),
+        profile_name: None,
         uuid: "uuid-1".into(),
         xuid: "xuid-1".into(),
         token: "token".into(),

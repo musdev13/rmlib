@@ -12,6 +12,7 @@ pub(super) fn parse_run_options(v: &Value) -> Result<(LaunchOptions, bool), Stri
         neoforge_version: get_str_field(v, "neoforge_version"),
         ram_count: get_str_field(v, "ram_count").unwrap_or_else(|| "2G".to_string()),
         username: get_str_field(v, "username").ok_or("missing username")?,
+        profile_name: get_str_field(v, "profile_name"),
         uuid: get_str_field(v, "uuid").unwrap_or_default(),
         xuid: get_str_field(v, "xuid").unwrap_or_default(),
         token: get_str_field(v, "token").unwrap_or_default(),

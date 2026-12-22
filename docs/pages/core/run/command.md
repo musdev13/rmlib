@@ -24,6 +24,7 @@ pub struct LaunchOptions {
     pub neoforge_version: Option<String>,
     pub ram_count: String,
     pub username: String,
+    pub profile_name: Option<String>,
     pub uuid: String,
     pub xuid: String,
     pub token: String,
@@ -51,6 +52,7 @@ Everything `core::config` + `core::run` need to assemble a launch. Taken by [`bu
 | `neoforge_version` | NeoForge version, if any. |
 | `ram_count` | Heap size (e.g. `"4G"`). |
 | `username` | Player name. |
+| `profile_name` | Saved account profile selector, when credentials came from one. |
 | `uuid` | Player UUID. |
 | `xuid` | Xbox user ID. |
 | `token` | Access token. |
@@ -68,6 +70,11 @@ Everything `core::config` + `core::run` need to assemble a launch. Taken by [`bu
 | `custom_game_args` | Extra game args appended at the end. |
 
 `Default` sets `ram_count` to `"2G"`; every other field is empty, `false` or `None`. Fill in at least `version_id`, `username` and the five paths.
+
+`run_client` and `run_client_to_log` print the resolved launch configuration before
+spawning Java. This includes profile and player IDs, Ely.by/Betacraft state, Java,
+paths, loaders and custom arguments. Tokens are abbreviated to six leading and six
+trailing characters; short tokens are masked.
 
 ### Example
 

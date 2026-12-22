@@ -5,6 +5,8 @@ pub struct LaunchOptions {
     pub neoforge_version: Option<String>,
     pub ram_count: String,
     pub username: String,
+    /// Saved profile selector, when launch credentials came from a profile.
+    pub profile_name: Option<String>,
     pub uuid: String,
     pub xuid: String,
     pub token: String,
@@ -33,6 +35,7 @@ impl Default for LaunchOptions {
             neoforge_version: None,
             ram_count: "2G".to_string(),
             username: String::new(),
+            profile_name: None,
             uuid: String::new(),
             xuid: String::new(),
             token: String::new(),

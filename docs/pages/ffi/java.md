@@ -98,6 +98,7 @@ Its options accept `"provider": "mojang"`, `"adoptium"` or `"openjdk"` (default
 `"mojang"`). `adoptium` and `openjdk` both select Eclipse Temurin builds, an OpenJDK
 distribution, through Adoptium. Use distinct `component` names if storing multiple
 providers for the same Java major.
+Java 27 can be installed with `major: 27` and `component: "openjdk-27"`.
 
 Installs the selected runtime, skipping downloads when the installed files pass
 the manager's local verification.

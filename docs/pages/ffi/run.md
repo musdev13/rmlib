@@ -27,6 +27,7 @@ Builds the full `java` argument vector for a launch — same as `core::run::buil
   "neoforge_version": null,
   "ram_count": "2G",
   "username": "Steve",
+  "profile_name": null,
   "uuid": "00000000-0000-0000-0000-000000000000",
   "xuid": "noxuid",
   "token": "token",
@@ -52,6 +53,7 @@ Builds the full `java` argument vector for a launch — same as `core::run::buil
 | `neoforge_version` | string or `null` | `null` | NeoForge version. |
 | `ram_count` | string | `"2G"` | Heap size for `-Xmx`. |
 | `username` | string | — | Player name. **Required** — missing → `NULL`, `"missing username"`. |
+| `profile_name` | string or `null` | `null` | Saved profile selector used for this launch; shown in launch diagnostics. |
 | `uuid` | string | `""` | Player UUID. |
 | `xuid` | string | `""` | Xbox user ID. |
 | `token` | string | `""` | Access token. |
@@ -184,6 +186,11 @@ int32_t rmlib_run_client(const char *opts_json);
 ```
 
 Assembles the command (same as `rmlib_build_argv`) and **spawns a Java executable**, then blocks until the game exits.
+
+The export prints the resolved launch configuration, including player identifiers,
+selected profile, Ely.by and Betacraft flags, paths, Java executable, loaders and
+custom arguments. Access tokens are shown only as their first and last six
+characters separated by `...`; tokens of 12 characters or fewer appear as `***`.
 
 ### Options schema
 
