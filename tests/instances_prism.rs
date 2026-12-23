@@ -153,6 +153,47 @@ fn unsupported_and_unsafe_sources_leave_nothing() {
     assert_eq!(left.unwrap_or(0), 0);
 }
 
+#[test]
+fn what_is_dropped_or_damaged_is_reported() {
+    let tmp = TempDir::new("prism_warn");
+    let _home = HomeGuard::new(tmp.path());
+    let instances = Instances::at(tmp.join("instances"));
+
+    let archive = tmp.join("absolute.zip");
+    zip(
+        &archive,
+        &[
+            ("instance.cfg", b"name=x\n"),
+            ("mmc-pack.json", COMPONENTS.as_bytes()),
+            ("/.minecraft/mods/abs.jar", b"mod"),
+            ("C:/drive.txt", b"no"),
+        ],
+    );
+    let done = instances.import_prism(&archive, Some("absolute")).unwrap();
+    assert_eq!(done.files, 0);
+    assert!(!done.instance.dir.join("mods/abs.jar").exists());
+    for name in ["/.minecraft/mods/abs.jar", "C:/drive.txt"] {
+        let skipped = Skipped::AbsolutePath(name.into());
+        assert!(done.skipped.contains(&skipped), "{:?}", done.skipped);
+    }
+
+    let source = source(&tmp);
+    for (i, broken) in ["\u{1}garbage", "", "[General\nname=x\n"]
+        .iter()
+        .enumerate()
+    {
+        tmp.write("src/instance.cfg", broken.as_bytes());
+        let done = instances
+            .import_prism(&source, Some(&format!("broken{i}")))
+            .unwrap();
+        let warned = done.skipped.iter().any(|s| {
+            matches!(s, Skipped::Settings { file, .. } if file.ends_with("src/instance.cfg"))
+                && s.to_string().contains("instance.cfg")
+        });
+        assert!(warned, "{broken:?}: {:?}", done.skipped);
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn links_that_leave_the_source_are_not_copied() {

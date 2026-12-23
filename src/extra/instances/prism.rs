@@ -50,6 +50,14 @@ pub enum Skipped {
     Environment(String),
     /// A link that leads outside the source or cannot be followed, or a special file.
     Link(PathBuf),
+    /// An entry of the archive with an absolute path.
+    AbsolutePath(String),
+    /// `instance.cfg` is damaged: what it did not say has the default.
+    Settings {
+        /// The file, inside the archive if the source is one.
+        file: PathBuf,
+        reason: String,
+    },
 }
 
 impl fmt::Display for Skipped {
@@ -60,6 +68,12 @@ impl fmt::Display for Skipped {
             Skipped::JavaPath(value) => write!(f, "Java path {value:?}"),
             Skipped::Environment(value) => write!(f, "environment variables: {value:?}"),
             Skipped::Link(path) => write!(f, "link or special file {}", path.display()),
+            Skipped::AbsolutePath(name) => write!(f, "file with an absolute path {name:?}"),
+            Skipped::Settings { file, reason } => write!(
+                f,
+                "settings of {}, which is damaged ({reason}); defaults are used instead",
+                file.display()
+            ),
         }
     }
 }
@@ -160,6 +174,25 @@ fn parse_settings(text: &str) -> HashMap<String, String> {
         }
     }
     out
+}
+
+/// What shows that `instance.cfg` is not read as it was meant.
+fn damage(text: &str) -> Option<String> {
+    let mut settings = false;
+    for (number, line) in text.lines().enumerate() {
+        let line = line.trim_start_matches('\u{feff}').trim();
+        if line.is_empty() || line.starts_with(['#', ';']) {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            continue;
+        }
+        if line.starts_with('[') || line.contains('\0') || !line.contains('=') {
+            return Some(format!("line {} is not a setting", number + 1));
+        }
+        settings = true;
+    }
+    (!settings).then(|| "it has no settings".to_string())
 }
 
 fn unescape(value: &str) -> String {
@@ -363,6 +396,8 @@ fn apply_settings(
 
 struct Metadata {
     settings: String,
+    /// Where `settings` comes from.
+    settings_file: PathBuf,
     components: String,
     patched: Vec<String>,
 }
@@ -379,6 +414,12 @@ fn plan(metadata: &Metadata) -> Result<Plan, PrismError> {
     let settings = parse_settings(&metadata.settings);
     let mut launch = LaunchSettings::default();
     let mut skipped = Vec::new();
+    if let Some(reason) = damage(&metadata.settings) {
+        skipped.push(Skipped::Settings {
+            file: metadata.settings_file.clone(),
+            reason,
+        });
+    }
     apply_settings(&settings, &mut config, &mut launch, &mut skipped);
     Ok(Plan {
         name: settings
@@ -438,6 +479,7 @@ impl Directory {
         }
         let metadata = Metadata {
             settings: read(SETTINGS)?,
+            settings_file: source.join(SETTINGS),
             components: read(COMPONENTS)?,
             patched,
         };
@@ -527,6 +569,8 @@ struct Archive {
     zip: ZipArchive<File>,
     /// Entries of the game directory: index and path inside it.
     game: Vec<(usize, PathBuf)>,
+    /// Names of entries that are left out for their absolute paths.
+    absolute: Vec<String>,
 }
 
 impl Archive {
@@ -538,8 +582,19 @@ impl Archive {
         // Every name and size is checked before anything is written
         let mut names = Vec::with_capacity(zip.len());
         let mut total = 0u64;
+        let mut absolute = Vec::new();
         for i in 0..zip.len() {
             let entry = zip.by_index_raw(i)?;
+            let raw = entry.name_raw();
+            if raw.starts_with(b"/")
+                || raw.starts_with(b"\\")
+                || matches!(raw, [drive, b':', ..] if drive.is_ascii_alphabetic())
+            {
+                absolute.push(String::from_utf8_lossy(raw).into_owned());
+                // An empty name matches nothing below
+                names.push(PathBuf::new());
+                continue;
+            }
             let name = entry
                 .enclosed_name()
                 .filter(|path| {
@@ -601,9 +656,14 @@ impl Archive {
             None => Vec::new(),
         };
         Ok((
-            Self { zip, game },
+            Self {
+                zip,
+                game,
+                absolute,
+            },
             Metadata {
                 settings,
+                settings_file: source.join(prefix.join(SETTINGS)),
                 components,
                 patched,
             },
@@ -690,6 +750,11 @@ impl Instances {
             return Err(PrismError::Invalid(
                 "the source holds the instances directory".into(),
             ));
+        }
+        if let Source::Archive(archive) = &mut opened {
+            let absolute = std::mem::take(&mut archive.absolute);
+            plan.skipped
+                .extend(absolute.into_iter().map(Skipped::AbsolutePath));
         }
         let files = match &mut opened {
             Source::Directory(directory) => directory.copy(staging.path(), &mut plan.skipped)?,
