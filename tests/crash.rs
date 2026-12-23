@@ -485,3 +485,15 @@ fn healthy_logs_stay_without_causes() {
     );
     assert!(harmless.findings.is_empty(), "{harmless:#?}");
 }
+
+#[test]
+fn a_chunk_that_failed_to_load_is_a_corrupt_world() {
+    let log = "[Server thread/ERROR]: Failed to load chunk [12, -4]\n\
+               java.io.IOException: Unexpected end of ZLIB input stream\n";
+    let analysis = analyze(log, &context());
+    assert!(
+        first(&analysis, CrashCause::CorruptWorld)
+            .evidence
+            .contains("[12, -4]")
+    );
+}

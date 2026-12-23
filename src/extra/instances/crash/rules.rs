@@ -1056,6 +1056,7 @@ impl<'a> Rules<'a> {
             "Loading NBT data",
             "Not in GZIP format",
             "Couldn't load chunk",
+            "Failed to load chunk",
             "is missing level data, skipping",
             "Chunk file at",
             "stream is truncated",
