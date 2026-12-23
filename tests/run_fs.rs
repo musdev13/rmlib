@@ -1139,3 +1139,34 @@ async fn spawn_client_missing_java_errors() {
         .unwrap();
     assert!(err.contains("failed to execute java process"), "got: {err}");
 }
+
+#[tokio::test]
+async fn run_client_to_log_failed_launch_keeps_the_old_log() {
+    let dir = TempDir::new("log_no_java");
+    let paths = make_paths_with_json(&dir, minimal_version_json());
+    let mut opts = options_for(&paths);
+    opts.java_path = Some(dir.join("no-such-java").to_string_lossy().into_owned());
+    let log = dir.write("latest.log", b"last game");
+
+    let err = rmlib::core::run::run_client_to_log(&opts, &log)
+        .await
+        .unwrap_err();
+
+    assert!(err.contains("failed to execute java process"), "got: {err}");
+    assert_eq!(fs::read(&log).unwrap(), b"last game");
+}
+
+#[tokio::test]
+async fn run_client_to_log_expands_the_home_directory() {
+    let dir = TempDir::new("log_home");
+    let paths = make_paths_with_json(&dir, minimal_version_json());
+    let mut opts = options_for(&paths);
+    opts.java_path = Some(dir.join("no-such-java").to_string_lossy().into_owned());
+    let _home = common::HomeGuard::new(&dir.join("home"));
+
+    let log = std::path::Path::new("~/logs/latest.log");
+    assert!(rmlib::core::run::run_client_to_log(&opts, log).await.is_err());
+
+    assert!(dir.join("home/logs").is_dir());
+    assert!(!std::path::Path::new("~").exists());
+}

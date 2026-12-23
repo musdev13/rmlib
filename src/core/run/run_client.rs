@@ -39,6 +39,7 @@ pub async fn run_client_to_log(
     opts: &LaunchOptions,
     log_path: &Path,
 ) -> Result<ExitStatus, String> {
+    let log_path = musutils::fs::expand(log_path);
     if let Some(parent) = log_path.parent()
         && !parent.as_os_str().is_empty()
     {
@@ -46,12 +47,17 @@ pub async fn run_client_to_log(
             .await
             .map_err(|e| format!("could not create log directory: {e}"))?;
     }
-    let mut log = tokio::fs::File::create(log_path)
-        .await
-        .map_err(|e| format!("could not create log file: {e}"))?;
     let argv = crate::core::run::build_argv(opts, false)?;
     print_launch_info(opts, argv.first().map(String::as_str).unwrap_or("java"));
     let game = spawn_client(opts, true).await?;
+    let mut log = match tokio::fs::File::create(&log_path).await {
+        Ok(log) => log,
+        Err(error) => {
+            game.kill();
+            let _ = game.wait().await;
+            return Err(format!("could not create log file: {error}"));
+        }
+    };
     while let Some(line) = game.next_line().await {
         let stream = match line.stream {
             GameStream::Stdout => "stdout",

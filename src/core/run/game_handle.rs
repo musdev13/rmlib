@@ -71,7 +71,7 @@ pub async fn spawn_client(
     opts: &LaunchOptions,
     capture_output: bool,
 ) -> Result<GameHandle, String> {
-    let argv = build_argv(opts, false)?;
+    let argv = build_argv(opts, true)?;
     let spawn_dir = musutils::fs::expand(opts.spawn_dir());
     #[cfg(feature = "ely")]
     let keep_alive: Option<Box<dyn Send>> = if opts.ely && opts.betafix {
