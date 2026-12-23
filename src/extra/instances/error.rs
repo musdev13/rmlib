@@ -44,6 +44,8 @@ pub enum InstanceError {
     },
     Java(String),
     Launch(String),
+    /// The backup of worlds before a launch failed: the game was not started.
+    WorldBackup(super::worlds::WorldError),
     Pack(String),
     #[cfg(feature = "modrinth")]
     Modrinth(crate::extra::modrinth::ModrinthError),
@@ -87,6 +89,7 @@ impl fmt::Display for InstanceError {
             ),
             InstanceError::Java(msg) => write!(f, "java: {msg}"),
             InstanceError::Launch(msg) => f.write_str(msg),
+            InstanceError::WorldBackup(e) => write!(f, "backup of worlds before launch: {e}"),
             InstanceError::Pack(msg) => write!(f, "modpack: {msg}"),
             #[cfg(feature = "modrinth")]
             InstanceError::Modrinth(e) => write!(f, "{e}"),
@@ -102,6 +105,7 @@ impl std::error::Error for InstanceError {
             InstanceError::Config(e) => Some(e),
             InstanceError::Profile(e) => Some(e),
             InstanceError::Version(e) => Some(e),
+            InstanceError::WorldBackup(e) => Some(e),
             #[cfg(feature = "modrinth")]
             InstanceError::Modrinth(e) => Some(e),
             _ => None,

@@ -11,6 +11,7 @@ mod launch;
 mod mrpack;
 mod name;
 mod store;
+pub mod worlds;
 
 pub use error::InstanceError;
 pub use launch::{LaunchOutput, PlayEvent, PlayOptions, PreparedLaunch, launch};
