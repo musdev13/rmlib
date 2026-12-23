@@ -139,7 +139,7 @@ The Minecraft token lives about a day, so a saved profile goes stale. Each profi
 2. If `expires_at` is more than an hour away, returns the profile as is, without network access.
 3. Otherwise, if there is no `refresh_token` → `ProfileError::NoRefreshToken`, also without network access.
 4. Exchanges `refresh_token` for new Microsoft tokens with [`core::auth::refresh_tokens`](../core/auth.md#refresh_tokens) and runs [`get_profile`](../core/auth.md#get_profile). The new `refresh_token` is saved even if `get_profile` fails, since Microsoft may revoke the old one.
-5. Updates `access_token`, `expires_at`, `uuid`, `xuid` and `has_license`, writes the file atomically and returns the profile. `username` is kept. If the response has no token lifetime (an account without Minecraft), `expires_at` is set a day ahead, so the profile is not refreshed on every call.
+5. Updates `access_token`, `expires_at`, `uuid`, `xuid` and `has_license`, writes the file atomically and returns the profile. `username` is kept. If the response has no token lifetime, `expires_at` is set a day ahead. If Minecraft reports no license, only `xuid` and `has_license` are updated: the old `uuid` and `access_token` stay, and the next call refreshes the profile again.
 
 `ms.json` is not read or written. There is no interactive login: if the refresh token is expired or revoked, the error is returned and the account has to log in again.
 
@@ -173,7 +173,7 @@ pub fn profile_path_at(auth_dir: Option<&Path>, kind: ProfileKind, username: &st
 pub fn profile_path(kind: ProfileKind, username: &str) -> Result<PathBuf, ProfileError>
 ```
 
-Usernames are validated: empty, `.`, `..`, and names containing `/` or `\` are rejected with `ProfileError::Io` (`InvalidInput`) to prevent path traversal.
+Usernames are validated: empty, `.`, `..`, and names containing `/` or `\` are rejected with `ProfileError::Io` (`InvalidInput`): they are not file names. On Windows `:` is rejected too.
 
 ## Instance config
 

@@ -22,7 +22,9 @@ fn validate_username(username: &str) -> Result<(), ProfileError> {
         || username == "."
         || username == ".."
         || username.contains('/')
-        || username.contains('\\');
+        || username.contains('\\')
+        // `a:b` is an alternate stream of the file `a`
+        || (cfg!(windows) && username.contains(':'));
     if bad {
         return Err(ProfileError::Io(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,

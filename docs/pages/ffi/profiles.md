@@ -15,7 +15,7 @@ All exports on this page require the `profiles` feature **and** the `ffi` featur
 | Parameter | Meaning |
 |---|---|
 | `kind` | `"ely"` or `"ms"`. Any other value is an error (`invalid profile kind`). |
-| `username` | Profile name — the file stem. Empty, `.`, `..`, and names containing `/` or `\` are rejected. |
+| `username` | Profile name — the file stem. Empty, `.`, `..`, and names containing `/` or `\` are rejected, on Windows `:` too. |
 | `dir` | Auth directory, or `NULL` to use `auth_path` from `paths.json`. |
 | `json` | A JSON object matching the `Profile` shape (see below). |
 
