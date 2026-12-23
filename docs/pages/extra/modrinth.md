@@ -142,6 +142,10 @@ if let Some(v) = version::select_compatible_version(&versions, Some("1.21.1"), S
 }
 ```
 
+`versions_from_hashes(&[sha1])` identifies many files at once, and `latest_versions_from_hashes(&[sha1], &loaders, &game_versions, &channels)` returns the newest fitting version of each file's project (the bulk `version_files` endpoints).
+
+The environment variable `RML_MODRINTH_API` sends API requests to another server instead of `API_BASE`, for tests and proxies. Do not set it to a server you do not trust: it decides which files get installed.
+
 ## Users, teams, tags
 
 ```rust

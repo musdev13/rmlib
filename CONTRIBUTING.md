@@ -143,6 +143,7 @@ Makefile                # make test / lint / check / docs-check / build-ffi / di
     | `extra::profiles` | `docs/pages/extra/profiles.md` |
     | `extra::modrinth` | `docs/pages/extra/modrinth.md` |
     | `extra::instances` | `docs/pages/extra/instances.md` |
+    | `extra::instances` snapshots, upgrades | `docs/pages/extra/instances-snapshots.md` |
     | `extra::resman` | `docs/pages/extra/resman.md` |
     | `extra::resman::mods` | `docs/pages/extra/resman-mods.md` |
     | `extra::resman::resourcepacks` | `docs/pages/extra/resman-resourcepacks.md` |
@@ -379,6 +380,7 @@ Makefile                # make test / lint / check / docs-check / build-ffi / di
     | `extra::profiles` | `docs/pages/extra/profiles.md` |
     | `extra::modrinth` | `docs/pages/extra/modrinth.md` |
     | `extra::instances` | `docs/pages/extra/instances.md` |
+    | `extra::instances` snapshots, upgrades | `docs/pages/extra/instances-snapshots.md` |
     | `extra::resman` | `docs/pages/extra/resman.md` |
     | `extra::resman::mods` | `docs/pages/extra/resman-mods.md` |
     | `extra::resman::resourcepacks` | `docs/pages/extra/resman-resourcepacks.md` |

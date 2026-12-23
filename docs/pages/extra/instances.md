@@ -60,3 +60,7 @@ A `fabric` or `neoforge` value of `"latest"` is resolved on the first launch and
 `launch` runs the game and writes its output to `<instance>/logs/rml-latest.log` (and to an extra file if given), with the access token masked. The same lines are passed to the callback unchanged.
 
 Errors are the `InstanceError` enum. `prepare` and `launch` write nothing to stdout: progress arrives as events, Java installer messages go to stderr, and the NeoForge installer output is captured, with its last lines in the error if it fails. When passing the result to `build_command_with`, set `logs` to `true` to keep it that way.
+
+## Snapshots and upgrades
+
+See [snapshots and upgrades](instances-snapshots.md).
