@@ -470,7 +470,7 @@ let _ = process_assets(&version_json, &assets, 350, true).await;
 
 ## Verify and repair an installed version
 
-`verify_installation(version_id, versions, libs, assets, repair)` checks the client JAR and library hashes from the installed version JSON, plus asset object hashes from the local asset index. It reports missing and corrupt paths. When `repair` is `true`, it runs only the affected client, library or asset install stages, then checks again; any remaining problem stays in the returned report.
+`verify_installation(version_id, versions, libs, assets, repair)` checks the client JAR and library hashes from the installed version JSON, plus asset object hashes from the local asset index. For 1.6-1.7.2 it also checks the copies in `assets/virtual/legacy`: these versions read them and not the objects. It reports missing and corrupt paths. When `repair` is `true`, it runs only the affected client, library or asset install stages, then checks again; any remaining problem stays in the returned report.
 
 The CLI exposes the same operation as `rml verify <VERSION_ID> [--repair]`; the FFI export is `rmlib_version_verify_installation`.
 
