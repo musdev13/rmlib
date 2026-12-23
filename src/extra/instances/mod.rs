@@ -6,6 +6,8 @@
 
 pub mod crash;
 mod error;
+#[cfg(feature = "modrinth")]
+mod export;
 mod install;
 mod launch;
 #[cfg(feature = "modrinth")]
@@ -18,6 +20,8 @@ mod upgrade;
 pub mod worlds;
 
 pub use error::InstanceError;
+#[cfg(feature = "modrinth")]
+pub use export::{ExportError, ExportOptions, ExportReport};
 pub use launch::{LaunchOutput, PlayEvent, PlayOptions, PreparedLaunch, launch};
 #[cfg(feature = "modrinth")]
 pub use mrpack::PackImport;
