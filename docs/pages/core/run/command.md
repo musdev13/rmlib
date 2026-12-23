@@ -234,7 +234,7 @@ Assembles the command (exactly as `build_argv` would), spawns a Java executable 
 | `opts` | The launch to start, see [`LaunchOptions`](#launchoptions). |
 | `capture_output` | If `true`, the game's stdout and stderr are read with [`GameHandle::next_line`](#gamehandlenext_line), stdin is closed, and on Windows no console window opens. If `false`, the game uses the stdin, stdout and stderr of the current process, as in `run_client`. |
 
-With `capture_output = true`, read the lines until `None` — unread lines accumulate in memory.
+With `capture_output = true`, read the lines until `None`. Up to 4096 lines wait in a queue; when it is full, the game stops at its next line of output until the lines are read.
 
 ### Returns
 
