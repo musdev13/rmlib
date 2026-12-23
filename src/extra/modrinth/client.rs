@@ -16,6 +16,17 @@ const USER_AGENT: &str = concat!(
 );
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// Another server to send API requests to, for tests and proxies.
+const API_BASE_VARIABLE: &str = "RML_MODRINTH_API";
+
+pub(crate) fn api_base() -> String {
+    std::env::var(API_BASE_VARIABLE)
+        .ok()
+        .filter(|base| !base.is_empty())
+        .map(|base| base.trim_end_matches('/').to_string())
+        .unwrap_or_else(|| API_BASE.to_string())
+}
+
 static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 
 pub(crate) fn client() -> &'static reqwest::Client {
@@ -33,7 +44,7 @@ pub(crate) async fn get_json<T: DeserializeOwned>(
     path: &str,
     query: &[(&str, String)],
 ) -> Result<T, ModrinthError> {
-    let url = format!("{API_BASE}{path}");
+    let url = format!("{}{path}", api_base());
     let mut req = client().get(&url);
     if !query.is_empty() {
         req = req.query(query);

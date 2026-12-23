@@ -8,6 +8,7 @@ pub mod install;
 pub mod project;
 pub mod search;
 pub mod tag;
+mod update;
 pub mod user;
 pub mod version;
 
@@ -19,3 +20,4 @@ pub use facets::{
 };
 pub use install::{MrpackInfo, install_mrpack, install_mrpack_with, read_mrpack_info};
 pub use search::{SearchOptions, search};
+pub use update::latest_versions_from_hashes;
