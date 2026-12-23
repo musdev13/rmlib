@@ -40,14 +40,16 @@ fn find_java_returns_installed_runtime() {
 #[test]
 fn find_java_finds_macos_bundle() {
     let dir = TempDir::new("find_java_bundle");
-    let exe = if cfg!(windows) { "java.exe" } else { "java" };
-    let java = dir.write(
-        &format!("java-runtime-delta/jre.bundle/Contents/Home/bin/{exe}"),
+    let mojang = dir.write(
+        &format!("java-runtime-delta/jre.bundle/Contents/Home/{JAVA}"),
         b"",
     );
     dir.write("java-runtime-delta/.version", b"21.0.1");
+    let temurin = dir.write(&format!("openjdk-21/Contents/Home/{JAVA}"), b"");
+    dir.write("openjdk-21/.version", b"jdk-21.0.5+11");
 
-    assert_eq!(find_java("java-runtime-delta", dir.path()), Some(java));
+    assert_eq!(find_java("java-runtime-delta", dir.path()), Some(mojang));
+    assert_eq!(find_java("openjdk-21", dir.path()), Some(temurin));
 }
 
 #[test]

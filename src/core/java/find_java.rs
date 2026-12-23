@@ -8,10 +8,11 @@ pub fn find_java(component: &str, runtime_path: &Path) -> Option<PathBuf> {
         return None;
     }
     let exe = if cfg!(windows) { "java.exe" } else { "java" };
-    // Mojang's macOS builds keep Java inside a bundle
+    // macOS builds keep Java inside a bundle
     [
         dir.join("bin").join(exe),
         dir.join("jre.bundle/Contents/Home/bin").join(exe),
+        dir.join("Contents/Home/bin").join(exe),
     ]
     .into_iter()
     .find(|p| p.is_file())

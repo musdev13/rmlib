@@ -231,7 +231,7 @@ pub fn available_java(runtime_path: &Path) -> Vec<JavaInstall> {
                     "bin/java"
                 })
             });
-            let version = std::fs::read_to_string(entry.path().join("release"))
+            let version = std::fs::read_to_string(release_path(&entry.path()))
                 .ok()
                 .and_then(|release| {
                     release.lines().find_map(|line| {
@@ -497,6 +497,7 @@ fn release_path(dir: &Path) -> PathBuf {
     [
         dir.join("release"),
         dir.join("jre.bundle/Contents/Home/release"),
+        dir.join("Contents/Home/release"),
     ]
     .into_iter()
     .find(|path| path.is_file())
