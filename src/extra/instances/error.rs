@@ -45,6 +45,8 @@ pub enum InstanceError {
     Java(String),
     Launch(String),
     Pack(String),
+    /// A rollback or an upgrade did not finish; see [`super::Snapshots::recover`].
+    Interrupted(String),
     #[cfg(feature = "modrinth")]
     Modrinth(crate::extra::modrinth::ModrinthError),
 }
@@ -88,6 +90,10 @@ impl fmt::Display for InstanceError {
             InstanceError::Java(msg) => write!(f, "java: {msg}"),
             InstanceError::Launch(msg) => f.write_str(msg),
             InstanceError::Pack(msg) => write!(f, "modpack: {msg}"),
+            InstanceError::Interrupted(name) => write!(
+                f,
+                "a change of instance '{name}' did not finish; roll it back before playing"
+            ),
             #[cfg(feature = "modrinth")]
             InstanceError::Modrinth(e) => write!(f, "{e}"),
         }

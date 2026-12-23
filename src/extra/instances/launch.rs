@@ -79,6 +79,9 @@ impl Instances {
     ) -> Result<PreparedLaunch, InstanceError> {
         let events: Events<'_> = &on_event;
         let mut instance = self.get(name)?;
+        if self.snapshots(name).is_ok_and(|s| s.pending()) {
+            return Err(InstanceError::Interrupted(name.to_string()));
+        }
         let config = instance.config.clone();
         let version = config.version_id.clone().ok_or_else(|| {
             InstanceError::InvalidSettings("the instance has no Minecraft version".into())
