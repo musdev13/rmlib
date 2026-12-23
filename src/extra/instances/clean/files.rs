@@ -4,7 +4,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use super::{CleanCategory, CleanDirs, CleanItem};
+use super::{CleanCategory, CleanDirs, CleanItem, proof};
 
 // A download or a write that was started a moment ago may still be running
 const TEMPORARY_AGE: Duration = Duration::from_secs(3600);
@@ -55,14 +55,18 @@ fn numbers(text: &str) -> bool {
     })
 }
 
-/// A name the launcher gives to a file it has not finished.
-fn is_temporary(name: &str) -> bool {
-    name.starts_with(".rmlib.part-")
-        || (name.starts_with('.')
-            && [".part-", ".tmp-"].iter().any(|marker| {
-                name.rsplit_once(marker)
-                    .is_some_and(|(_, rest)| numbers(rest))
-            }))
+/// A name the launcher gives to a file it has not finished, with the name the file
+/// was to get, if the temporary name tells it.
+pub(super) fn temporary_target(name: &str) -> Option<Option<&str>> {
+    if name.starts_with(".rmlib.part-") {
+        return Some(None);
+    }
+    let name = name.strip_prefix('.')?;
+    [".part-", ".tmp-"].iter().find_map(|marker| {
+        name.rsplit_once(marker)
+            .filter(|(target, rest)| !target.is_empty() && numbers(rest))
+            .map(|(target, _)| Some(target))
+    })
 }
 
 fn is_old(path: &Path) -> bool {
@@ -73,10 +77,29 @@ fn is_old(path: &Path) -> bool {
         .is_some_and(|age| age > TEMPORARY_AGE)
 }
 
-/// Old unfinished files anywhere below `dir`.
-pub(super) fn temporary(dir: &Path, found: &mut impl FnMut(PathBuf)) {
+/// Which shared directory is looked through.
+#[derive(Clone, Copy)]
+pub(super) enum Area {
+    Versions,
+    Libraries,
+    Assets,
+    Runtime,
+}
+
+/// Old unfinished files below `dir`, in the places where the launcher writes.
+pub(super) fn temporary(dir: &Path, area: Area, found: &mut impl FnMut(PathBuf)) {
     walk(dir, &mut |path| {
-        if is_temporary(name(&path)) && is_old(&path) {
+        let Some(target) = temporary_target(name(&path)) else {
+            return;
+        };
+        let ours = path.strip_prefix(dir).ok().is_some_and(|relative| {
+            let parts: Vec<_> = relative
+                .components()
+                .map(|c| c.as_os_str().to_string_lossy())
+                .collect();
+            proof::written_here(area, &parts, target)
+        });
+        if ours && is_old(&path) {
             found(path);
         }
     });
@@ -86,7 +109,7 @@ pub(super) fn temporary(dir: &Path, found: &mut impl FnMut(PathBuf)) {
 pub(super) fn installer_leftovers(versions: &Path) -> Vec<PathBuf> {
     entries(&versions.join("modloaders/neoforge"))
         .into_iter()
-        .filter(|(path, kind)| kind.is_dir() && name(path).starts_with(".tmp") && is_old(path))
+        .filter(|(path, kind)| kind.is_dir() && proof::installer(path) && is_old(path))
         .map(|(path, _)| path)
         .collect()
 }
@@ -118,6 +141,7 @@ pub(super) fn remove(item: &CleanItem, dirs: &CleanDirs) -> io::Result<()> {
             // Anything else in the directory is not ours
             let _ = std::fs::remove_dir(path);
         }
+        CleanCategory::Natives => remove_natives(path)?,
         CleanCategory::Java if metadata.is_dir() => {
             match std::fs::remove_file(path.join(crate::core::java::runtime_version_file())) {
                 Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
@@ -141,14 +165,26 @@ pub(super) fn remove(item: &CleanItem, dirs: &CleanDirs) -> io::Result<()> {
     Ok(())
 }
 
+/// Only native libraries go, and the directories that this empties.
+fn remove_natives(dir: &Path) -> io::Result<()> {
+    for (path, kind) in entries(dir) {
+        if kind.is_dir() {
+            remove_natives(&path)?;
+        } else if kind.is_file() && proof::native_file(name(&path)) {
+            std::fs::remove_file(&path)?;
+        }
+    }
+    std::fs::remove_dir(dir)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::is_temporary;
+    use super::temporary_target;
 
     #[test]
     fn only_the_launchers_temporary_names_match() {
         for name in [".rmlib.part-abc", ".x.jar.part-12-0", ".rml.json.tmp-9-3"] {
-            assert!(is_temporary(name), "{name}");
+            assert!(temporary_target(name).is_some(), "{name}");
         }
         for name in [
             ".x.part-a-1",
@@ -157,7 +193,7 @@ mod tests {
             ".minecraft",
             "a.tmp",
         ] {
-            assert!(!is_temporary(name), "{name}");
+            assert!(temporary_target(name).is_none(), "{name}");
         }
     }
 }

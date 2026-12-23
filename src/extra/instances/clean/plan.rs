@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use super::files::{self, entries, name, size, walk};
+use super::files::{self, Area, entries, name, size, walk};
+use super::proof;
 use super::references::{Installed, InstanceRefs, Profile, Version, libraries};
 use super::{CleanCategory, CleanDirs, CleanItem, CleanOptions, CleanPlan};
 use crate::extra::instances::Instances;
@@ -60,7 +61,8 @@ fn overlap(a: &Path, b: &Path) -> bool {
 }
 
 /// Why the directory `dir` must not be cleaned, whatever is in it.
-fn unsafe_root(dir: &Path, others: &[PathBuf]) -> Option<String> {
+/// `given` is the path as configured, before links were resolved.
+fn unsafe_root(given: &Path, dir: &Path, others: &[PathBuf]) -> Option<String> {
     if !dir.is_absolute() || dir.parent().is_none() {
         return Some(format!("{} is not a directory of its own", dir.display()));
     }
@@ -71,6 +73,9 @@ fn unsafe_root(dir: &Path, others: &[PathBuf]) -> Option<String> {
     let vanilla = resolved(&musutils::fs::expand("~/.minecraft"));
     if overlap(dir, &vanilla) {
         return Some(format!("{} is a part of ~/.minecraft", dir.display()));
+    }
+    if let Some(reason) = proof::foreign(given).or_else(|| proof::foreign(dir)) {
+        return Some(reason);
     }
     others
         .iter()
@@ -88,7 +93,7 @@ fn kept_versions<'a>(
         .versions
         .iter()
         .map(|v| {
-            !options.versions || v.own.is_none() || !v.official() || refs.versions.contains(&v.id)
+            !options.versions || v.own.is_none() || refs.versions.contains(&v.id) || !v.official()
         })
         .collect();
     // What a kept version is built on stays too
@@ -132,7 +137,7 @@ fn keeps_profile(
     // Without its game version a profile cannot be started
     let orphan = !installed.versions.iter().any(|v| v.id == profile.minecraft)
         && !installed.unknown.contains(&profile.minecraft);
-    profile.own.is_none() || used || !(options.versions || orphan)
+    profile.own.is_none() || used || !(options.versions || orphan) || !proof::profile(profile)
 }
 
 struct Context<'a> {
@@ -218,7 +223,8 @@ impl Planner {
             // Files of the root are not libraries: `authlib-injector.jar` lives there
             let top = parts.first().map(|p| p.as_ref()).unwrap_or_default();
             let other_tree = loader.is_none() && (top == "modloaders" || top == "natives");
-            if parts.len() < 2 || other_tree || !name(&path).ends_with(".jar") {
+            // A jar anywhere else was not put there by the launcher
+            if other_tree || !proof::maven_jar(&parts) {
                 return;
             }
             let relative = parts.join("/");
@@ -245,7 +251,7 @@ impl Planner {
             return;
         }
         for (path, kind) in entries(&root) {
-            if kind.is_dir() && !needed.contains(name(&path)) {
+            if kind.is_dir() && !needed.contains(name(&path)) && proof::natives(&path) {
                 self.file(Natives, path);
             }
         }
@@ -297,6 +303,7 @@ impl Planner {
                 && let Some(id) = name(&path).strip_suffix(".json")
                 && !id.starts_with('.')
                 && !needed.contains_key(id)
+                && proof::asset_index(&path)
             {
                 self.file(Assets, path);
             }
@@ -306,7 +313,8 @@ impl Planner {
             return;
         }
         for (prefix, kind) in entries(&root) {
-            if !kind.is_dir() {
+            let two = name(&prefix);
+            if !kind.is_dir() || two.len() != 2 || !two.bytes().all(|b| b.is_ascii_hexdigit()) {
                 continue;
             }
             for (path, kind) in entries(&prefix) {
@@ -349,11 +357,7 @@ impl Planner {
         for (path, kind) in entries(&context.dirs.runtime) {
             let component = name(&path);
             // Only what the launcher installed completely
-            if !kind.is_dir()
-                || !path
-                    .join(crate::core::java::runtime_version_file())
-                    .is_file()
-            {
+            if !kind.is_dir() || !proof::runtime(&path) {
                 continue;
             }
             let other_build = majors.iter().any(|major| {
@@ -377,6 +381,7 @@ pub(super) fn plan(instances: &Instances, dirs: &CleanDirs, options: &CleanOptio
     let mut planner = Planner {
         plan: CleanPlan::default(),
     };
+    let given = [&dirs.versions, &dirs.libs, &dirs.assets, &dirs.runtime];
     let dirs = CleanDirs {
         versions: resolved(&dirs.versions),
         libs: resolved(&dirs.libs),
@@ -401,7 +406,7 @@ pub(super) fn plan(instances: &Instances, dirs: &CleanDirs, options: &CleanOptio
             .map(|(_, d)| (*d).clone())
             .chain(protected.iter().cloned())
             .collect();
-        match unsafe_root(dir, &others) {
+        match unsafe_root(given[i], dir, &others) {
             Some(reason) => {
                 for category in users[i] {
                     planner.refuse(*category, reason.clone());
@@ -483,7 +488,8 @@ pub(super) fn plan(instances: &Instances, dirs: &CleanDirs, options: &CleanOptio
     }
     for (i, dir) in shared.iter().enumerate() {
         if usable[i] {
-            files::temporary(dir, &mut |path| planner.file(Temporary, path));
+            let area = [Area::Versions, Area::Libraries, Area::Assets, Area::Runtime][i];
+            files::temporary(dir, area, &mut |path| planner.file(Temporary, path));
         }
     }
     if usable[0] {

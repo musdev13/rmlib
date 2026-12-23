@@ -45,8 +45,8 @@ impl Tree {
             tmp,
             dirs,
         };
-        tree.version("used", "one", USED, "java-used");
-        tree.version("other", "two", OTHER, "java-other");
+        tree.version("used", "one", USED, "java-runtime-used");
+        tree.version("other", "two", OTHER, "java-runtime-other");
         for name in ["one", "two", "orphan"] {
             tree.write(&jar(name), name);
         }
@@ -59,7 +59,11 @@ impl Tree {
             "x",
         );
         tree.write("assets/objects/cc/notes.txt", "mine");
-        for java in ["java-used", "java-other", "java-orphan"] {
+        for java in [
+            "java-runtime-used",
+            "java-runtime-other",
+            "java-runtime-orphan",
+        ] {
             tree.write(&format!("runtime/{java}/.version"), "1");
             tree.write(&format!("runtime/{java}/bin/java"), "java");
         }
@@ -67,7 +71,7 @@ impl Tree {
         tree.write("runtime/my-jdk/bin/java", "java");
         tree.write(
             "versions/modloaders/fabric/used/1.json",
-            r#"{"libraries":[{"name":"g:loader:1"}]}"#,
+            r#"{"inheritsFrom":"used","mainClass":"Main","libraries":[{"name":"g:loader:1"}]}"#,
         );
         tree.write("libs/modloaders/fabric/g/loader/1/loader-1.jar", "l");
         tree.write("libs/modloaders/fabric/g/old/1/old-1.jar", "o");
@@ -89,11 +93,15 @@ impl Tree {
         let json = serde_json::json!({
             "id": id, "libraries": [library(lib)], "assetIndex": {"id": id},
             "javaVersion": {"component": java, "majorVersion": 99},
-            "downloads": {"client": {"url": "http://127.0.0.1:9/client.jar"}},
+            "downloads": {"client": {
+                "url": "http://127.0.0.1:9/client.jar",
+                // Of the content `client`
+                "sha1": "d2a04d71301a8915217dd5faf81d12cffd6cd958",
+            }},
         });
         self.write(&format!("versions/{id}/{id}.json"), &json.to_string());
         self.write(&format!("versions/{id}/{id}.jar"), "client");
-        let index = serde_json::json!({"objects": {"a": {"hash": object}}});
+        let index = serde_json::json!({"objects": {"a": {"hash": object, "size": 1}}});
         self.write(&format!("assets/indexes/{id}.json"), &index.to_string());
         self.write(&format!("assets/objects/{}/{object}", &object[..2]), "a");
     }
@@ -140,11 +148,11 @@ fn only_what_nothing_needs_is_removed() {
             jar("orphan"),
             "libs/modloaders/fabric/g/old/1/old-1.jar".into(),
             "libs/natives/gone".into(),
-            "runtime/java-orphan".into(),
+            "runtime/java-runtime-orphan".into(),
         ]
     );
     // A preview changes nothing
-    assert!(tree.has(&jar("orphan")) && tree.has("runtime/java-orphan"));
+    assert!(tree.has(&jar("orphan")) && tree.has("runtime/java-runtime-orphan"));
 
     let report = clean(&tree.instances, &tree.dirs, &options(true)).unwrap();
     assert!(report.failed.is_empty(), "{:?}", report.failed);
@@ -153,7 +161,7 @@ fn only_what_nothing_needs_is_removed() {
         "libs/g/two",
         "libs/g/orphan",
         "libs/natives/other",
-        "runtime/java-other",
+        "runtime/java-runtime-other",
         "assets/indexes/other.json",
         "assets/objects/bb/bb00000000000000000000000000000000000002",
     ] {
@@ -169,7 +177,7 @@ fn only_what_nothing_needs_is_removed() {
         "assets/indexes/used.json",
         "assets/objects/aa/aa00000000000000000000000000000000000001",
         "assets/objects/cc/notes.txt",
-        "runtime/java-used/bin/java",
+        "runtime/java-runtime-used/bin/java",
         "runtime/my-jdk/bin/java",
         "instances/fun/saves/world/level.dat",
         &jar("one"),
@@ -276,4 +284,111 @@ fn an_installation_in_progress_blocks_cleaning() {
     clean(&tree.instances, &tree.dirs, &options(false)).unwrap();
     assert!(!tree.has(&jar("orphan")));
     assert!(Path::new(&tree.dirs.libs).is_dir());
+}
+
+/// A file that looks as if it was abandoned long ago.
+fn age(path: &Path) {
+    let then = std::time::SystemTime::now() - std::time::Duration::from_secs(7200);
+    let file = fs::File::options().write(true).open(path).unwrap();
+    file.set_modified(then).unwrap();
+}
+
+#[test]
+fn files_of_the_user_stay_in_the_shared_directories() {
+    let tree = Tree::new("clean_users");
+    let _home = HomeGuard::new(&tree.tmp.join("home"));
+    let profile = r#"{"libraries":[]}"#;
+    let kept = [
+        "libs/mine/x.jar",
+        "libs/a/b/c/other.jar",
+        "libs/g/x/1/x-2.jar",
+        "libs/g/x/1/x-1sources.jar",
+        "libs/modloaders/fabric/mine/x.jar",
+        "libs/natives/mine/notes.txt",
+        "libs/natives/mine/a.so",
+        "assets/objects/dddd/dddd000000000000000000000000000000000004",
+        "assets/indexes/mine.json",
+        "runtime/my-runtime/.version",
+        "runtime/my-runtime/bin/java",
+        "runtime/java-runtime-empty/.version",
+        // A patched client cannot be downloaded again
+        "versions/patched/patched.jar",
+        "versions/modloaders/fabric/absent/1.json",
+        "versions/modloaders/neoforge/.tmpmine1/notes.txt",
+        "libs/mine/.notes.tmp-1-2",
+        "assets/.notes.part-1-2",
+    ];
+    for path in kept {
+        tree.write(path, profile);
+    }
+    let patched = serde_json::json!({
+        "id": "patched", "libraries": [],
+        "downloads": {"client": {"url": "http://127.0.0.1:9/c.jar", "sha1": "00"}},
+    });
+    tree.write("versions/patched/patched.json", &patched.to_string());
+    // Empty before anything was cleaned
+    for dir in ["libs/empty", "libs/natives/empty", "assets/objects/ee"] {
+        fs::create_dir_all(tree.tmp.join(dir)).unwrap();
+    }
+    // What the launcher left unfinished still goes
+    let unfinished = [
+        "libs/g/one/1/.one-1.jar.part-1-2",
+        "assets/indexes/.used.json.tmp-1-2",
+    ];
+    for path in unfinished {
+        tree.write(path, "part");
+    }
+    for path in kept.iter().chain(&unfinished) {
+        age(&tree.tmp.join(path));
+    }
+
+    let report = clean(&tree.instances, &tree.dirs, &options(true)).unwrap();
+    assert!(report.failed.is_empty(), "{:?}", report.failed);
+    for path in kept {
+        assert!(tree.has(path), "{path}");
+    }
+    for dir in ["libs/empty", "libs/natives/empty", "assets/objects/ee"] {
+        assert!(tree.has(dir), "{dir}");
+    }
+    for path in unfinished {
+        assert!(!tree.has(path), "{path}");
+    }
+    assert!(!tree.has(&jar("orphan")) && !tree.has("libs/g/orphan"));
+}
+
+#[test]
+fn directories_of_other_launchers_are_refused() {
+    let tree = Tree::new("clean_foreign");
+    let _home = HomeGuard::new(&tree.tmp.join("home"));
+    let mut others = Vec::new();
+    for (marker, dir) in [
+        ("prism/prismlauncher.cfg", "prism/libraries"),
+        ("multimc/multimc.cfg", "multimc/libraries"),
+        ("vanilla/launcher_profiles.json", "vanilla/a/libraries"),
+        ("store/libraries/launcher_accounts.json", "store/libraries"),
+        ("x/.minecraft/readme", "x/.minecraft/libraries"),
+    ] {
+        tree.write(marker, "{}");
+        tree.write(&format!("{dir}/g/x/1/x-1.jar"), "x");
+        others.push(tree.tmp.join(dir));
+    }
+    #[cfg(unix)]
+    {
+        let link = tree.tmp.join("innocent");
+        std::os::unix::fs::symlink(tree.tmp.join("prism/libraries"), &link).unwrap();
+        others.push(link);
+    }
+    for libs in others {
+        let mut dirs = tree.dirs.clone();
+        dirs.libs = libs.clone();
+        let report = clean(&tree.instances, &dirs, &options(true)).unwrap();
+        for category in [CleanCategory::Libraries, CleanCategory::Natives] {
+            assert!(
+                report.refused.iter().any(|r| r.0 == category),
+                "{}",
+                libs.display()
+            );
+        }
+        assert!(libs.join("g/x/1/x-1.jar").is_file(), "{}", libs.display());
+    }
 }
