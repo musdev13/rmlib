@@ -22,3 +22,9 @@ pub use manager::{
 };
 pub use system_java::find_system_java;
 pub use system_java::{SystemJava, list_system_java};
+
+/// The file that marks a runtime directory of the launcher as complete.
+#[cfg(feature = "instances")]
+pub(crate) fn runtime_version_file() -> &'static str {
+    runtime_dir::VERSION_FILE
+}

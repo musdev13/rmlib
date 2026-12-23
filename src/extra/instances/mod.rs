@@ -4,6 +4,7 @@
 //! Nothing here prints: callers follow progress through callbacks. The loader
 //! installers and the Java installer of `core` do report to the terminal.
 
+mod clean;
 pub mod crash;
 mod error;
 #[cfg(feature = "modrinth")]
@@ -23,6 +24,10 @@ mod store;
 mod upgrade;
 pub mod worlds;
 
+pub use clean::{
+    CleanCategory, CleanDirs, CleanError, CleanItem, CleanOptions, CleanPlan, CleanReport, clean,
+    plan_cleanup,
+};
 pub use error::InstanceError;
 #[cfg(feature = "modrinth")]
 pub use export::{ExportError, ExportOptions, ExportReport};
