@@ -13,6 +13,7 @@ mod launch;
 #[cfg(feature = "modrinth")]
 mod mrpack;
 mod name;
+mod playtime;
 mod prism;
 mod settings;
 mod shortcut;
@@ -29,6 +30,7 @@ pub use launch::{LaunchOutput, PlayEvent, PlayOptions, PreparedLaunch, launch};
 #[cfg(feature = "modrinth")]
 pub use mrpack::PackImport;
 pub use name::{sanitize_name, validate_name};
+pub use playtime::Playtime;
 pub use prism::{PrismError, PrismImport, Skipped};
 pub use settings::{LaunchSettings, load_launch_settings};
 pub use shortcut::ShortcutError;

@@ -424,6 +424,14 @@ impl Instances {
             std::fs::remove_file(&file).map_err(InstanceError::io(&file))?;
             std::fs::write(&file, bytes).map_err(InstanceError::io(&file))?;
         }
+        // The copy has not been played
+        let played = staging.path().join(super::playtime::DIRECTORY);
+        match std::fs::remove_dir_all(&played) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound && !played.is_symlink() => {
+                return Err(InstanceError::io(&played)(e));
+            }
+            _ => {}
+        }
         write_config(staging.path(), &config, source.pack.as_ref())?;
         staging.commit()?;
         self.get(name)

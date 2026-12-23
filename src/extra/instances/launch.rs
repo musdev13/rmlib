@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use super::error::InstanceError;
 use super::install::{Events, Shared};
+use super::playtime::{HEARTBEAT, Session};
 use super::settings::load_launch_settings;
 use super::store::{Instance, Instances, Loader};
 use crate::core::config::Paths;
@@ -374,6 +375,20 @@ pub async fn launch(
             }),
         }
     }
+    // Time is counted for instances only, and never stops the game
+    let game_dir = Path::new(&prepared.options.game_path);
+    let session = game_dir
+        .join(DEFAULT_INSTANCE_FILE)
+        .is_file()
+        .then(|| Session::start(game_dir).ok())
+        .flatten();
+    let mut heartbeat =
+        tokio::time::interval_at(tokio::time::Instant::now() + HEARTBEAT, HEARTBEAT);
+    let beat = || {
+        if let Some(session) = &session {
+            session.heartbeat();
+        }
+    };
     let mut exited = false;
     loop {
         tokio::select! {
@@ -397,11 +412,22 @@ pub async fn launch(
                 });
                 on_output(LaunchOutput::Line(&line));
             }
+            _ = heartbeat.tick() => beat(),
             _ = game.wait(), if !exited => exited = true,
             _ = tokio::time::sleep(DRAIN_TIMEOUT), if exited => break,
         }
     }
-    let status = game.wait().await.map_err(InstanceError::Launch)?;
+    // The game can close its output long before it exits
+    let status = loop {
+        tokio::select! {
+            status = game.wait() => break status,
+            _ = heartbeat.tick() => beat(),
+        }
+    };
+    if let Some(session) = session {
+        let _ = session.finish();
+    }
+    let status = status.map_err(InstanceError::Launch)?;
     // Only for a failed run: `crash` tells a killed game from the log
     if !status.success() {
         let entry = format!("[rml] game process exited with status: {status}\n");
