@@ -144,7 +144,7 @@ The settings of [`install`](#install) and [`install_with`](#install_with). Deriv
 | `versions_path` | Override the versions directory. `None` uses `versions_path` from `paths.json`. |
 | `libs_path` | Override the libraries directory. `None` uses `libs_path` from `paths.json`. |
 | `assets_path` | Override the assets directory. `None` uses `assets_path` from `paths.json`. |
-| `soft` | If `true`, skip files that already exist; the client JAR is also checked by its SHA-1. If `false`, redownload everything. |
+| `soft` | If `true`, skip files that already exist; the client JAR is also checked by its SHA-1. If `false`, redownload everything except the unchanged files of a Mojang Java runtime. |
 | `iclient` | Download the client JAR. |
 | `ilibs` | Download libraries and extract natives. |
 | `iassets` | Download the asset index and asset objects. |

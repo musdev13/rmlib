@@ -1,9 +1,13 @@
 use std::path::{Component, Path, PathBuf};
+use std::time::Duration;
 
 use crate::core::version::{ErrorType, with_path};
 
 // Written last: a runtime directory with it is complete
 pub(crate) const VERSION_FILE: &str = ".version";
+pub(crate) const MANIFEST_FILE: &str = ".manifest.json";
+
+const PART_MAX_IDLE: Duration = Duration::from_secs(60);
 
 // The component comes from version files and FFI callers and becomes a directory name
 pub(crate) fn component_dir(runtime_path: &Path, component: &str) -> Option<PathBuf> {
@@ -17,20 +21,24 @@ pub(crate) fn component_dir(runtime_path: &Path, component: &str) -> Option<Path
 }
 
 // Paths from manifests and archives must stay inside the runtime directory
-fn safe_join(dir: &Path, rel: impl AsRef<Path>) -> Option<PathBuf> {
-    let rel = rel.as_ref();
+pub(crate) fn safe_join(dir: &Path, rel: impl AsRef<Path>) -> Option<PathBuf> {
+    // Split first: `bin/C:java` becomes `C:java`, a path on another drive
+    let rel: PathBuf = rel.as_ref().components().collect();
     let normal = rel.components().all(|c| matches!(c, Component::Normal(_)));
     (normal && !rel.as_os_str().is_empty()).then(|| dir.join(rel))
 }
 
 // Writes follow links, and a chain of links can lead outside the runtime directory: nothing is
-// written under a link, and an old link in place of the entry is removed
-pub(crate) fn entry_path(dir: &Path, rel: impl AsRef<Path>) -> Option<PathBuf> {
+// written under a link
+pub(crate) fn path_outside_links(dir: &Path, rel: impl AsRef<Path>) -> Option<PathBuf> {
     let path = safe_join(dir, rel)?;
     let mut parents = path.ancestors().skip(1).take_while(|p| *p != dir);
-    if parents.any(Path::is_symlink) {
-        return None;
-    }
+    (!parents.any(Path::is_symlink)).then_some(path)
+}
+
+// An old link in place of the entry is removed too
+pub(crate) fn entry_path(dir: &Path, rel: impl AsRef<Path>) -> Option<PathBuf> {
+    let path = path_outside_links(dir, rel)?;
     if path.is_symlink() {
         std::fs::remove_file(&path).ok()?;
     }
@@ -60,6 +68,34 @@ pub(crate) fn is_installed(dir: &Path, version: &str) -> bool {
 // Removed before an install, so a half-updated runtime is never found
 pub(crate) fn forget_version(dir: &Path) {
     let _ = std::fs::remove_file(dir.join(VERSION_FILE));
+    let _ = std::fs::remove_file(dir.join(MANIFEST_FILE));
+}
+
+// Left by killed downloads, running ones are written to more often than `PART_MAX_IDLE`
+pub(crate) fn remove_abandoned_parts(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if entry.file_type().is_ok_and(|t| t.is_dir()) {
+            remove_abandoned_parts(&path);
+            continue;
+        }
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if !name.starts_with('.') || !name.contains(".part-") {
+            continue;
+        }
+        // On Windows the time in `entry.metadata()` stands still while the file is open
+        let idle = std::fs::metadata(&path)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok());
+        if idle.is_some_and(|t| t > PART_MAX_IDLE) {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
 }
 
 pub(crate) fn write_version(dir: &Path, version: &str) -> Result<(), ErrorType> {
@@ -84,6 +120,31 @@ mod tests {
     }
 
     #[test]
+    fn remove_abandoned_parts_keeps_files_and_running_downloads() {
+        let dir = std::env::temp_dir().join(format!("rmlib_parts_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("bin")).unwrap();
+        let abandoned = dir.join("bin/.java.part-1-0");
+        let running = dir.join("bin/.java.part-2-0");
+        let java = dir.join("bin/java");
+        let hour_ago = std::time::SystemTime::now() - Duration::from_secs(3600);
+        for path in [&abandoned, &running, &java] {
+            std::fs::write(path, b"java").unwrap();
+        }
+        for path in [&abandoned, &java] {
+            let file = std::fs::File::options().write(true).open(path).unwrap();
+            file.set_modified(hour_ago).unwrap();
+        }
+
+        remove_abandoned_parts(&dir);
+
+        assert!(!abandoned.exists());
+        assert!(running.exists());
+        assert!(java.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn safe_join_keeps_paths_inside() {
         let dir = Path::new("runtime");
         assert_eq!(
@@ -94,6 +155,16 @@ mod tests {
         assert!(safe_join(dir, "bin/../../java").is_none());
         assert!(safe_join(dir, "/etc/passwd").is_none());
         assert!(safe_join(dir, "").is_none());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn safe_join_knows_windows_paths() {
+        let dir = Path::new("runtime");
+        assert!(safe_join(dir, "bin/C:java").is_none());
+        assert!(safe_join(dir, "bin/D:/java").is_none());
+        let path = safe_join(dir, "bin/java").unwrap();
+        assert_eq!(path.to_str(), Some("runtime\\bin\\java"));
     }
 
     #[test]

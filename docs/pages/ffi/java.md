@@ -149,8 +149,9 @@ char *rmlib_java_verify(
 );
 ```
 
-Checks the install marker, Java executable and release metadata. Set `repair` to
-`true` to reinstall a damaged managed runtime. Pass `major` when runtime metadata
+Checks the install marker, Java executable, release metadata and the SHA-1 of every
+file of a Mojang build. Set `repair` to `true` to download the damaged files of a
+managed runtime again. Pass `major` when runtime metadata
 is missing and the component name does not identify a standard Java major.
 Repairs can choose `"provider": "mojang"`, `"adoptium"` or `"openjdk"`; omitted
 provider defaults to Mojang.

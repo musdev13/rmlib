@@ -22,6 +22,7 @@ pub use process_assets::process_assets;
 pub(crate) use process_assets::process_assets_reporting;
 pub use resolve_installation_paths::resolve_installation_paths;
 pub use resolve_version_data::resolve_version_data;
+pub(crate) use verify::sha1_file;
 pub use verify::{InstallVerification, verify_installation, verify_installation_with};
 
 async fn cached(path: &std::path::Path, expected: Option<&str>) -> bool {
