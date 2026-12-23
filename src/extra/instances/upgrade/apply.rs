@@ -182,9 +182,12 @@ impl Instances {
             .then(|| load_lock(&lock_file))
             .transpose()?;
 
-        let result = locked.transaction("before mods upgrade", &forward, || {
-            swap(&dir, &files, lock, &on_event)
-        });
+        let label = if plan.upgrades.is_empty() {
+            "before mod install"
+        } else {
+            "before mods upgrade"
+        };
+        let result = locked.transaction(label, &forward, || swap(&dir, &files, lock, &on_event));
         match result {
             Ok(((), snapshot)) => Ok(UpgradeReport {
                 upgraded: plan.upgrades.len(),

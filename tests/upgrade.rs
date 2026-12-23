@@ -500,6 +500,8 @@ fn a_new_mod_comes_with_its_missing_dependencies() {
         f.files(),
         ["a-1.jar", "b-1.jar.disabled", "c.jar", "lib.jar", "own.jar"]
     );
+    let snapshots = f.instances.snapshots("fun").unwrap().list().unwrap();
+    assert_eq!(snapshots[0].message.as_deref(), Some("before mod install"));
 
     let again = install("C").unwrap();
     assert!(again.is_empty());
