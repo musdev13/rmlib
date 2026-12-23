@@ -4,7 +4,7 @@ mod build_classpath;
 mod build_command;
 mod build_launch_context;
 mod check_rules;
-mod game_handle;
+pub(crate) mod game_handle;
 mod get_library_group_artifact;
 mod launch_options;
 mod load_version_data;

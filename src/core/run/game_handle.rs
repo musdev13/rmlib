@@ -89,7 +89,7 @@ pub async fn spawn_client(
     spawn_argv_with_keepalive(&argv, &spawn_dir, capture_output, keep_alive)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "neoforge"))]
 pub(crate) fn spawn_argv(
     argv: &[String],
     dir: &Path,

@@ -1,8 +1,11 @@
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
+use crate::core::run::game_handle::spawn_argv;
 use crate::core::version::install::InstallOptions;
 use crate::core::version::{ErrorType, with_path};
+
+const ERROR_LINES: usize = 10;
 
 pub async fn install(
     version_id: String,
@@ -40,8 +43,8 @@ pub async fn install(
     })
     .await;
 
-    // Failed downloads of the base version do not stop the install, they are returned at the end
-    base?;
+    // Failed downloads and Java of the base version are returned at the end, the install goes on
+    let base_error = failed_downloads(base)?;
 
     let (_, _, _, versions_path, libs_path, _) =
         crate::core::version::install::resolve_installation_paths(
@@ -54,14 +57,41 @@ pub async fn install(
     std::fs::create_dir_all(&parent).map_err(with_path(&parent))?;
     let temp_dir = tempfile::tempdir_in(parent)?;
     let java = installed_java(&versions_path, &version_id).unwrap_or_else(|| "java".into());
-    run_installer(temp_dir.path(), &neoforge_version, &java, line).await?;
+    if let Err(e) = run_installer(temp_dir.path(), &neoforge_version, &java, line).await {
+        return Err(installer_error(e, base_error));
+    }
     move_installed_files(
         &temp_dir.path().join("fakemc"),
         &versions_path,
         &libs_path,
         &version_id,
         &neoforge_version,
-    )
+    )?;
+    match base_error {
+        Some(e) => Err(e),
+        None => Ok(()),
+    }
+}
+
+// Stays `Installer`: a `Java` error means that NeoForge is installed
+fn installer_error(error: ErrorType, base_error: Option<ErrorType>) -> ErrorType {
+    match (error, base_error) {
+        (ErrorType::Installer(message), Some(ErrorType::Java(reason))) => {
+            ErrorType::Installer(format!(
+                "{message}
+{reason}"
+            ))
+        }
+        (error, _) => error,
+    }
+}
+
+fn failed_downloads(base: Result<(), ErrorType>) -> Result<Option<ErrorType>, ErrorType> {
+    match base {
+        Ok(()) => Ok(None),
+        Err(e @ (ErrorType::Incomplete { .. } | ErrorType::Java(_))) => Ok(Some(e)),
+        Err(e) => Err(e),
+    }
 }
 
 async fn run_installer(
@@ -91,28 +121,37 @@ async fn run_installer(
 
     musutils::fs::write(&profiles_json_path, "{}").map_err(with_path(&profiles_json_path))?;
 
-    let temp_dir = temp_dir.to_owned();
-    let java = java.to_owned();
-    let status = tokio::task::spawn_blocking(move || {
-        Command::new(java)
-            .current_dir(temp_dir)
-            .arg("-jar")
-            .arg(&installer_filename)
-            .arg("--install-client")
-            .arg("./fakemc")
-            .status()
-    })
-    .await
-    .map_err(|e| ErrorType::Installer(e.to_string()))?
-    .map_err(|e| ErrorType::Installer(format!("failed to execute java process: {e}")))?;
+    let argv = [
+        java.to_string_lossy().into_owned(),
+        "-jar".to_string(),
+        installer_filename,
+        "--install-client".to_string(),
+        "./fakemc".to_string(),
+    ];
+    run_and_print(&argv, temp_dir).await
+}
 
-    if !status.success() {
-        return Err(ErrorType::Installer(format!(
-            "NeoForge installer exited with status: {status}"
-        )));
+// Captured output keeps a console window from opening on Windows
+async fn run_and_print(argv: &[String], dir: &Path) -> Result<(), ErrorType> {
+    let installer = spawn_argv(argv, dir, true).map_err(ErrorType::Installer)?;
+    let mut last_lines = VecDeque::new();
+    while let Some(line) = installer.next_line().await {
+        eprintln!("{}", line.text);
+        if last_lines.len() == ERROR_LINES {
+            last_lines.pop_front();
+        }
+        last_lines.push_back(line.text);
     }
-
-    Ok(())
+    let status = installer.wait().await.map_err(ErrorType::Installer)?;
+    if status.success() {
+        return Ok(());
+    }
+    let mut message = format!("NeoForge installer exited with status: {status}");
+    for line in last_lines {
+        message.push('\n');
+        message.push_str(&line);
+    }
+    Err(ErrorType::Installer(message))
 }
 
 fn installed_java(versions_path: &Path, version_id: &str) -> Option<PathBuf> {
@@ -171,7 +210,7 @@ mod tests {
     use std::fs;
     use std::path::PathBuf;
 
-    use super::move_installed_files;
+    use super::{failed_downloads, installer_error, move_installed_files, run_and_print};
     use crate::core::version::ErrorType;
 
     fn temp_dir(name: &str) -> PathBuf {
@@ -179,6 +218,63 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    fn shell(script: &str) -> Vec<String> {
+        if cfg!(windows) {
+            vec!["cmd".into(), "/C".into(), script.into()]
+        } else {
+            vec!["sh".into(), "-c".into(), script.into()]
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failed_installer_returns_its_last_lines() {
+        let dir = std::env::temp_dir();
+        let message = async |script: &str| {
+            let err = run_and_print(&shell(script), &dir).await.unwrap_err();
+            assert!(matches!(err, ErrorType::Installer(_)), "got: {err}");
+            err.to_string()
+        };
+        let lines: String = (1..=12).map(|n| format!("echo line{n}.&& ")).collect();
+        let stdout = message(&(lines + "exit 3")).await;
+        assert!(stdout.contains("exited with status"), "got: {stdout}");
+        assert!(stdout.contains("line12."), "got: {stdout}");
+        assert!(!stdout.contains("line1."), "got: {stdout}");
+        let stderr = message("echo reason>&2&& exit 3").await;
+        assert!(stderr.contains("reason"), "got: {stderr}");
+        assert!(run_and_print(&shell("exit 0"), &dir).await.is_ok());
+    }
+
+    #[test]
+    fn failed_downloads_do_not_stop_the_install() {
+        let incomplete = ErrorType::Incomplete {
+            libraries: 0,
+            assets: 1,
+        };
+        assert!(failed_downloads(Ok(())).unwrap().is_none());
+        assert!(failed_downloads(Err(incomplete)).unwrap().is_some());
+        assert!(
+            failed_downloads(Err(ErrorType::Java("no build".into())))
+                .unwrap()
+                .is_some()
+        );
+        assert!(failed_downloads(Err(ErrorType::NoSource)).is_err());
+    }
+
+    #[test]
+    fn a_failed_installer_keeps_the_java_error() {
+        let installer = ErrorType::Installer("program not found".into());
+        let error = installer_error(installer, Some(ErrorType::Java("no build".into())));
+        assert!(matches!(error, ErrorType::Installer(_)), "got: {error}");
+        let message = error.to_string();
+        assert!(
+            message.contains(
+                "program not found
+no build"
+            ),
+            "got: {message}"
+        );
     }
 
     #[test]
