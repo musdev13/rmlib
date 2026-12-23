@@ -209,13 +209,27 @@ fn load_version_data_fabric_profile_present() {
 }
 
 #[test]
-fn load_version_data_fabric_profile_missing() {
-    let dir = TempDir::new("lvd_fabric_missing");
+fn load_version_data_loader_profile_missing_err() {
+    let dir = TempDir::new("lvd_loader_missing");
     let paths = make_paths_with_json(&dir, minimal_version_json());
 
-    let data = load_version_data("1.20.1", Some("0.99.0"), None, &paths, false).unwrap();
-    assert_eq!(data.main_class, "net.minecraft.client.main.Main");
-    assert!(data.modloader_json.is_none());
+    let fabric = load_version_data("1.20.1", Some("0.99.0"), None, &paths, false)
+        .err()
+        .unwrap();
+    assert!(
+        fabric.contains("Fabric 0.99.0 is not installed"),
+        "got: {fabric}"
+    );
+    assert!(fabric.contains("0.99.0.json"), "got: {fabric}");
+
+    let neoforge = load_version_data("1.20.1", None, Some("47.1.99"), &paths, false)
+        .err()
+        .unwrap();
+    assert!(
+        neoforge.contains("NeoForge 47.1.99 is not installed"),
+        "got: {neoforge}"
+    );
+    assert!(neoforge.contains("47.1.99.json"), "got: {neoforge}");
 }
 
 #[test]
@@ -1165,7 +1179,11 @@ async fn run_client_to_log_expands_the_home_directory() {
     let _home = common::HomeGuard::new(&dir.join("home"));
 
     let log = std::path::Path::new("~/logs/latest.log");
-    assert!(rmlib::core::run::run_client_to_log(&opts, log).await.is_err());
+    assert!(
+        rmlib::core::run::run_client_to_log(&opts, log)
+            .await
+            .is_err()
+    );
 
     assert!(dir.join("home/logs").is_dir());
     assert!(!std::path::Path::new("~").exists());

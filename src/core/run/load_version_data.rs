@@ -77,15 +77,10 @@ pub fn load_version_data(
 
             Some(read_json(&fabric_json_path)?)
         } else {
-            musutils::log!(
-                logs,
-                "{}: Fabric version `{}` requested, but profile JSON was not found at {:?}",
-                musutils::types::Status::Warn.as_colored_str(),
-                fab_ver,
-                fabric_json_path
-            );
-
-            None
+            return Err(format!(
+                "Fabric {fab_ver} is not installed for {version_id}: no {}",
+                fabric_json_path.display()
+            ));
         }
     } else if let Some(neoforge_ver) = neoforge_version {
         let neoforge_json_path = paths
@@ -106,15 +101,10 @@ pub fn load_version_data(
 
             Some(read_json(&neoforge_json_path)?)
         } else {
-            musutils::log!(
-                logs,
-                "{}: NeoForge version `{}` requested, but profile JSON was not found at {:?}",
-                musutils::types::Status::Warn.as_colored_str(),
-                neoforge_ver,
-                neoforge_json_path
-            );
-
-            None
+            return Err(format!(
+                "NeoForge {neoforge_ver} is not installed for {version_id}: no {}",
+                neoforge_json_path.display()
+            ));
         }
     } else {
         None
