@@ -1,4 +1,5 @@
 pub mod auth;
+pub mod skins;
 
 mod beta_proxy_server;
 

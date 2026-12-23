@@ -273,3 +273,88 @@ char *rmlib_ely_login_browser(rmlib_ely_device_callback callback, void *user_dat
 ```
 
 The callback receives JSON with `verification_uri`, `user_code`, and expiry details. This uses rml's public Ely.by OAuth client ID (`rml`), so no per-user environment setup is required. Open the URL and show the code to the user, then return from the callback; the function polls until the user approves or the code expires. The result is an `AuthResult` JSON string, freed with `rmlib_string_free`. Do not retain `device_json`; it is valid only during the callback.
+
+## Skin catalogue
+
+Mirrors [`extra::ely::skins`](../extra/ely.md#skin-catalogue), which describes the session, limits and duplicates.
+
+Unless noted otherwise, an export takes one JSON object and returns a JSON string to free with `rmlib_string_free`. On failure it returns `NULL` and sets `rmlib_last_error`. All of them except `rmlib_ely_session_logout` use the network.
+
+!!! warning
+    Exports that change something act immediately: there is no confirmation step.
+
+### Session
+
+Exports marked **account** also accept these keys:
+
+| Key | Type | Meaning |
+|---|---|---|
+| `cookie` | string | Account key for this call. Without it `ELY_COOKIE` is used, then the saved session. |
+| `auth_path` | string | Directory of the saved session. Default: `auth_path` from the config. |
+
+```c
+char *rmlib_ely_session_import(const char *opts_json);
+char *rmlib_ely_session_set(const char *opts_json);
+int32_t rmlib_ely_session_logout(const char *opts_json);
+char *rmlib_ely_whoami(const char *opts_json);
+```
+
+| Export | Options | Returns |
+|---|---|---|
+| `rmlib_ely_session_import` | `browser` (`auto`, `firefox`, `floorp`, `chrome`, `chromium`), `profile`, `auth_path` | `{"browser", "profile", "account"}` |
+| `rmlib_ely_session_set` | `cookie` (required), `auth_path` | The account |
+| `rmlib_ely_session_logout` | `auth_path` | `0`, also when nothing was saved; `-1` on error |
+| `rmlib_ely_whoami` | **account** | `{"id", "nickname", "skin"}` |
+
+`import` and `set` save the session only after the site accepts it. The key is never returned.
+
+### Reading
+
+```c
+char *rmlib_ely_skins_list(const char *opts_json);
+char *rmlib_ely_skins_mine(const char *opts_json);
+char *rmlib_ely_skins_stored(const char *opts_json);
+char *rmlib_ely_skins_tags(const char *term);
+char *rmlib_ely_skins_users(const char *term);
+char *rmlib_ely_skins_info(uint64_t id);
+char *rmlib_ely_skins_download(const char *opts_json);
+```
+
+`list`, `mine` and `stored` take a filter; every key is optional. `mine` and `stored` are **account** exports.
+
+```json
+{
+  "page": 1,
+  "sort": "time",
+  "type": "slim",
+  "kind": "Fantasy",
+  "tags": ["anime"],
+  "color": "935614",
+  "uploader": "Nick",
+  "sensitive": false
+}
+```
+
+`sort`: `best`, `time`. `type`: `old`, `new`, `slim`. `kind`: `Other`, `Comics`, `Adventure`, `Heroes`, `Evildoers`, `Weekend`, `Characters`, `Historical`, `Fantasy`, `Scientific`.
+
+`rmlib_ely_skins_tags` and `rmlib_ely_skins_users` take a plain string and return an array. `rmlib_ely_skins_download` takes `id`, `path`, `format` (`original`, `convert`) and `overwrite` (default `false`), and returns `{"path", "bytes"}`.
+
+### Changing
+
+```c
+char *rmlib_ely_skins_upload(const char *opts_json);
+char *rmlib_ely_skins_edit(const char *opts_json);
+char *rmlib_ely_skins_delete(const char *opts_json);
+char *rmlib_ely_skins_apply(const char *opts_json);
+char *rmlib_ely_skins_takeoff(const char *opts_json);
+```
+
+All of these are **account** exports.
+
+| Export | Options | Returns |
+|---|---|---|
+| `rmlib_ely_skins_upload` | `path` to a PNG | `{"id", "mine", "skin"}` |
+| `rmlib_ely_skins_edit` | `id` and any of `name`, `description`, `kind`, `color`, `tags` (array), `slim` (bool) | The updated skin |
+| `rmlib_ely_skins_delete` | `id` | The deleted skin |
+| `rmlib_ely_skins_apply` | `id` | `{"previous", "current"}` |
+| `rmlib_ely_skins_takeoff` | none | `{"previous", "current"}` |

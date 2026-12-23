@@ -197,7 +197,83 @@ RAII handle to a running beta proxy.
 - Dropping it signals the background thread to stop; the thread exits within ~50 ms.
 - There is no explicit `stop` method — drop is the only way.
 
-### Notes
+### Skin catalogue
+
+`rmlib::extra::ely::skins` works with the skins on <https://ely.by>: browsing, uploading, editing, deleting and wearing them.
+
+!!! warning
+    The site has no public API for this. The requests were worked out from the site itself (December 2026) and can break without notice.
+
+### Session
+
+Reading the catalogue is anonymous. Account operations need an `ElySession`: the value of the site's `identity` cookie. It is **not** the game token returned by `login`, and it gives full access to the account on the site. `Debug` does not print it.
+
+| Function | Meaning |
+|---|---|
+| `ElySession::parse(text)` | Accepts `KEY`, `identity=KEY`, or a whole `Cookie` header. |
+| `resolve_session(explicit, auth_dir)` | The explicit key, then the `ELY_COOKIE` environment variable, then the saved session. |
+| `save_session_at` / `load_session_at` / `delete_session_at` | `<auth_path>/ely-site.json`, mode `0600` on Unix. `None` uses `auth_path` from the config. |
+| `browser::import_session(browser, profile)` | Reads the cookie from an installed browser. Neither verifies nor saves it. |
+
+Browser support:
+
+| Browser | Linux | Windows |
+|---|---|---|
+| Firefox, Floorp | yes | yes |
+| Chrome, Chromium | yes; the key comes from the system keyring (Secret Service) when the browser uses it | only cookies in the older `v10` format |
+
+Current Chrome versions on Windows lock cookies to the browser itself (`v20`, app-bound encryption). These are not decrypted: the error asks to provide the key by hand. Chrome import is tested on synthetic databases only, not on a real Chrome profile, and the Windows code is only checked to compile.
+
+`Browser::Auto` tries Firefox and Floorp first and turns to Chrome and Chromium only if they have no session.
+
+### `ElySkins`
+
+Create it with `ElySkins::anonymous()` or `ElySkins::new(session)`.
+
+| Method | Session | Result |
+|---|---|---|
+| `list(&SkinFilter)` | no | `SkinPage`, 40 skins per page, at most 250 pages |
+| `mine(&SkinFilter)` | yes | Skins uploaded by the account |
+| `stored(&SkinFilter)` | yes | Skins saved by the account, including other people's |
+| `tags(term)`, `users(term)` | no | Suggestions |
+| `info(id)` | no | `SkinInfo` |
+| `download(id, SkinFormat)` | no | PNG bytes; `save_png` writes them to a file |
+| `whoami()` | yes | `ElyAccount` with the worn skin |
+| `upload(png)` | yes | `UploadResult` |
+| `edit(id, &SkinEdit)` | yes | Updated `SkinInfo`; fields left as `None` are kept |
+| `delete(id)` | yes | The deleted `SkinInfo`. Irreversible. |
+| `apply(id)`, `takeoff()` | yes | `ApplyResult` with the previous and current skin |
+
+`prepare_edit` and `prepare_delete` run the same checks without changing anything.
+
+- The site has no search by skin name.
+- **Duplicates.** Uploading an image that already exists creates nothing. `UploadResult::mine` is `false` when it belongs to someone else: it can be worn but not edited.
+- The site detects the arm model itself. Correct it with `SkinEdit::slim`.
+- A skin that is being worn cannot be deleted.
+- Uploads are limited to `MAX_SKIN_SIZE` (196608 bytes). 64x64 is known to work; 64x32 and HD uploads are untested.
+
+### Example
+
+```rust
+use rmlib::extra::ely::skins::{ElySkins, SkinFilter, SkinType, resolve_session};
+
+let filter = SkinFilter {
+    skin_type: Some(SkinType::Slim),
+    tags: vec!["anime".into()],
+    ..SkinFilter::default()
+};
+let page = ElySkins::anonymous().list(&filter).await?;
+
+let account = ElySkins::new(resolve_session(None, None)?);
+let result = account.apply(page.items[0].id).await?;
+println!("previous skin: {:?}", result.previous);
+```
+
+### Errors
+
+`ElySkinsError`. The site often reports failures with HTTP 200; these become `Api(message)`. Others worth handling: `NotAuthenticated`, `NotOwner(id)`, `NotFound`, `InvalidArgument` (rejected before the change is sent), `Browser`.
+
+## Notes
 
 When both `LaunchOptions.ely` and `LaunchOptions.betafix` are true, `spawn_client` starts the local Ely.by beta skin proxy on port 43523 and keeps it alive until the launched process exits. A port conflict is returned as a launch error. Applications using the lower-level `build_argv` and spawning Java themselves must start `start_beta_proxy(43523)` and keep its guard alive.
 

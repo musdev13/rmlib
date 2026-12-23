@@ -15,7 +15,7 @@ Thanks for your interest in the project!
 
 `src/extra/` currently contains three areas:
 
-- `extra/ely` (feature `ely`) — Ely.by auth, authlib-injector patch, beta skin proxy.
+- `extra/ely` (feature `ely`) — Ely.by auth, authlib-injector patch, beta skin proxy, skin catalogue (`skins/`).
 - `extra/fabric` (feature `fabric`) — Fabric Loader: version listing and installation.
 - `extra/neoforge` (feature `neoforge`) — NeoForge: version listing and installation.
 - `extra/profiles` (feature `profiles`) — saved account profiles for Ely.by and Microsoft accounts.
@@ -250,7 +250,7 @@ Questions and suggestions — in Issues.
 
 Сейчас `src/extra/` содержит три области:
 
-- `extra/ely` (фича `ely`) — авторизация Ely.by, патч authlib-injector, beta-прокси для скинов.
+- `extra/ely` (фича `ely`) — авторизация Ely.by, патч authlib-injector, beta-прокси для скинов, каталог скинов (`skins/`).
 - `extra/fabric` (фича `fabric`) — Fabric Loader: список версий и установка.
 - `extra/neoforge` (фича `neoforge`) — NeoForge: список версий и установка.
 - `extra/profiles` (фича `profiles`) — сохранённые профили аккаунтов Ely.by и Microsoft.

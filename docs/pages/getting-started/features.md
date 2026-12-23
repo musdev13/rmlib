@@ -41,6 +41,7 @@ Ely.by authentication and the `authlib-injector` patch. Implies `core`.
 - `rmlib::extra::ely::login` — authenticate with Ely.by, returns `AuthResult`.
 - `rmlib::extra::ely::install_patch` — download `authlib-injector.jar` into the libs directory.
 - `rmlib::extra::ely::start_beta_proxy` — start a local skin proxy for old beta versions.
+- `rmlib::extra::ely::skins` — browse, upload, edit and wear skins from the Ely.by catalogue.
 
 ### `profiles`
 
