@@ -28,8 +28,19 @@ pub struct LaunchSettings {
 impl LaunchSettings {
     fn check(&self) -> Result<(), InstanceError> {
         if let Some(wrapper) = &self.wrapper {
-            split_args(wrapper)
+            let words = split_args(wrapper)
                 .map_err(|e| InstanceError::InvalidSettings(format!("invalid wrapper: {e}")))?;
+            // Stored settings are used from any directory
+            if words.first().is_some_and(|program| {
+                let path = Path::new(program);
+                program.contains(std::path::is_separator)
+                    && !path.is_absolute()
+                    && !path.starts_with("~")
+            }) {
+                return Err(InstanceError::InvalidSettings(
+                    "give the wrapper as a command on PATH or an absolute path".into(),
+                ));
+            }
         }
         if let Some((name, _)) = self
             .env
