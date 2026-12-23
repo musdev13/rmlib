@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use super::download::{self, Hashes, Policy};
 use super::dto::{
-    InstallParams, InstallResult, InstallSource, InstalledFile, ProjectType, SkipReason,
+    InstallParams, InstallResult, InstallSource, InstalledFile, Project, ProjectType, SkipReason,
     SkippedDependency, Version, VersionFile, VersionFilters,
 };
 use super::error::ModrinthError;
@@ -11,12 +11,13 @@ use super::hash;
 use super::project;
 use super::version;
 
+const DATAPACK_LOADER: &str = "datapack";
+
 pub async fn install_project(
     id_or_slug: &str,
     params: &InstallParams,
 ) -> Result<InstallResult, ModrinthError> {
     let proj = project::get_project(id_or_slug).await?;
-    let project_type = parse_project_type(&proj.project_type);
     let filters = VersionFilters {
         game_versions: params.minecraft_version.clone().map(|v| vec![v]),
         loaders: params.loader.clone().map(|l| vec![l]),
@@ -37,6 +38,7 @@ pub async fn install_project(
     })?;
     let selected = selected.clone();
 
+    let project_type = content_type(&proj, &selected);
     let target_dir = resolve_install_dir(project_type, params)?;
 
     let installed = install_version_files(&selected, &target_dir, params).await?;
@@ -71,7 +73,7 @@ pub async fn install_version(
 ) -> Result<InstallResult, ModrinthError> {
     let ver = version::get_version(version_id).await?;
     let proj = project::get_project(&ver.project_id).await?;
-    let project_type = parse_project_type(&proj.project_type);
+    let project_type = content_type(&proj, &ver);
     let target_dir = resolve_install_dir(project_type, params)?;
     let installed = install_version_files(&ver, &target_dir, params).await?;
     Ok(InstallResult {
@@ -88,7 +90,7 @@ pub async fn install_from_hash(
 ) -> Result<InstallResult, ModrinthError> {
     let ver = version::get_version_by_hash(hash).await?;
     let proj = project::get_project(&ver.project_id).await?;
-    let project_type = parse_project_type(&proj.project_type);
+    let project_type = content_type(&proj, &ver);
     let target_dir = resolve_install_dir(project_type, params)?;
     let installed = install_version_files(&ver, &target_dir, params).await?;
     Ok(InstallResult {
@@ -116,22 +118,21 @@ pub async fn install_datapack(
     let target = world_dir.join("datapacks");
 
     let proj = project::get_project(id_or_slug).await?;
-    let project_type = parse_project_type(&proj.project_type);
-    if project_type != ProjectType::Datapack {
+    if !is_datapack(&proj) {
         return Err(ModrinthError::UnsupportedContentType(
             proj.project_type.clone(),
         ));
     }
     let filters = VersionFilters {
         game_versions: params.minecraft_version.clone().map(|v| vec![v]),
-        loaders: None,
+        loaders: Some(vec![DATAPACK_LOADER.to_string()]),
         version_type: params.version_type,
     };
     let versions = version::get_project_versions(&proj.id, &filters).await?;
     let selected = version::select_compatible_version(
         &versions,
         params.minecraft_version.as_deref(),
-        None,
+        Some(DATAPACK_LOADER),
         params.version_type,
     )
     .ok_or_else(|| {
@@ -139,12 +140,49 @@ pub async fn install_datapack(
     })?
     .clone();
     let installed = install_version_files(&selected, &target, params).await?;
+    let skipped = if params.install_required_dependencies {
+        required_dependencies(&selected)
+    } else {
+        Vec::new()
+    };
     Ok(InstallResult {
         source: InstallSource::Datapack,
-        project_type: Some(project_type),
+        project_type: Some(ProjectType::Datapack),
         installed,
-        skipped: Vec::new(),
+        skipped,
     })
+}
+
+// Modrinth reports data packs as `mod`: only the loaders tell them apart
+fn is_datapack(project: &Project) -> bool {
+    parse_project_type(&project.project_type) == ProjectType::Datapack
+        || project.loaders.iter().any(|l| l == DATAPACK_LOADER)
+}
+
+// `minecraft` is a resource pack in the same file
+fn content_type(project: &Project, version: &Version) -> ProjectType {
+    let only_datapack = version.supports_loader(DATAPACK_LOADER)
+        && version
+            .loaders
+            .iter()
+            .all(|l| l == DATAPACK_LOADER || l == "minecraft");
+    match parse_project_type(&project.project_type) {
+        ProjectType::Mod if only_datapack => ProjectType::Datapack,
+        project_type => project_type,
+    }
+}
+
+fn required_dependencies(version: &Version) -> Vec<SkippedDependency> {
+    version
+        .dependencies
+        .iter()
+        .filter(|d| d.is_required())
+        .filter_map(|d| d.project_id.clone())
+        .map(|project_id| SkippedDependency {
+            project_id,
+            reason: SkipReason::UnsupportedContentType,
+        })
+        .collect()
 }
 
 pub fn resolve_install_dir(
@@ -398,6 +436,7 @@ async fn collect_dependencies(
             continue;
         };
         let selected = selected.clone();
+        let dep_type = content_type(&dep_project, &selected);
         let target_dir = match resolve_install_dir(dep_type, params) {
             Ok(d) => d,
             Err(_) => {
@@ -697,5 +736,66 @@ mod mrpack_tests {
         let dir = tempfile::tempdir().unwrap();
         assert!(install_mrpack(file.path(), dir.path()).await.is_err());
         assert!(!dir.path().parent().unwrap().join("escape").exists());
+    }
+}
+
+#[cfg(test)]
+mod datapack_tests {
+    use super::*;
+
+    fn project(project_type: &str, loaders: &[&str]) -> Project {
+        Project {
+            project_type: project_type.to_string(),
+            loaders: loaders.iter().map(|l| l.to_string()).collect(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn datapack_is_recognised_by_loader() {
+        assert!(is_datapack(&project("mod", &["datapack", "fabric"])));
+        assert!(is_datapack(&project("datapack", &[])));
+        assert!(!is_datapack(&project("mod", &["fabric", "neoforge"])));
+        assert!(!is_datapack(&project("resourcepack", &["minecraft"])));
+    }
+
+    #[test]
+    fn datapack_version_is_not_a_mod() {
+        let content_type = |project_type: &str, loaders: &[&str]| {
+            let project = project(project_type, &["datapack", "fabric", "minecraft"]);
+            let version = Version {
+                loaders: loaders.iter().map(|l| l.to_string()).collect(),
+                ..Default::default()
+            };
+            content_type(&project, &version)
+        };
+        assert_eq!(content_type("mod", &["datapack"]), ProjectType::Datapack);
+        assert_eq!(
+            content_type("mod", &["datapack", "minecraft"]),
+            ProjectType::Datapack
+        );
+        assert_eq!(content_type("mod", &["fabric"]), ProjectType::Mod);
+        assert_eq!(
+            content_type("mod", &["datapack", "fabric"]),
+            ProjectType::Mod
+        );
+        let resourcepack = content_type("resourcepack", &["datapack", "minecraft"]);
+        assert_eq!(resourcepack, ProjectType::Resourcepack);
+    }
+
+    #[test]
+    fn required_dependencies_of_a_datapack_are_reported() {
+        let version: Version = serde_json::from_value(serde_json::json!({
+            "id": "v",
+            "dependencies": [
+                { "project_id": "needed", "dependency_type": "required" },
+                { "project_id": "extra", "dependency_type": "optional" }
+            ]
+        }))
+        .unwrap();
+        let skipped = required_dependencies(&version);
+        assert_eq!(skipped.len(), 1);
+        assert_eq!(skipped[0].project_id, "needed");
+        assert_eq!(skipped[0].reason, SkipReason::UnsupportedContentType);
     }
 }

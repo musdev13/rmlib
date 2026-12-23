@@ -155,7 +155,7 @@ JSON `InstallResult`: `{ "source": "project", "project_type": "mod", "installed"
 - filesystem errors,
 - API / network errors.
 
-`rmlib_modrinth_install_datapack` additionally requires `game_path` to contain `saves/<world_name>/`; the world directory is not created.
+`rmlib_modrinth_install_datapack` additionally requires `game_path` to contain `saves/<world_name>/`; the world directory is not created. `loader` is ignored, and a project without the `datapack` loader is an error.
 
 ### Example (C)
 

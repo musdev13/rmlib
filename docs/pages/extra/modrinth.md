@@ -261,6 +261,10 @@ use rmlib::extra::modrinth::install::install_datapack;
 let result = install_datapack("terralith", "MyWorld", std::path::Path::new("./game"), &params).await?;
 ```
 
+Modrinth lists data packs as projects of type `mod` with `datapack` among their loaders. Only versions with that loader are considered, so a project that also ships Fabric or NeoForge jars installs its data pack; `loader` in `InstallParams` is ignored. A project without a data pack is rejected with `UnsupportedContentType`.
+
+Required dependencies of a data pack are not installed: with `install_required_dependencies` they are listed in `skipped`. The other install functions reject a version that is only a data pack, unless `install_dir` is set: it would not work in `mods/`.
+
 The world directory must already exist; the module does not create a fake save. An invalid world name (empty, `.`, `..`, containing `/` or `\`) is rejected.
 
 ### Dependencies
