@@ -1,4 +1,3 @@
-use std::io::Read;
 use std::path::Path;
 
 use serde_json::Value;
@@ -6,16 +5,7 @@ use serde_json::Value;
 use super::dto::ResourcepackInfo;
 use super::error::RpError;
 use super::icon::save_icon;
-
-pub(crate) fn read_entry<R: Read + std::io::Seek>(
-    zip: &mut zip::ZipArchive<R>,
-    name: &str,
-) -> Option<Vec<u8>> {
-    let mut f = zip.by_name(name).ok()?;
-    let mut buf = Vec::new();
-    f.read_to_end(&mut buf).ok()?;
-    Some(buf)
-}
+use crate::extra::resman::archive::read_entry;
 
 pub(crate) fn analyze_zip(path: &Path) -> Result<ResourcepackInfo, RpError> {
     let file = std::fs::File::open(path)?;
