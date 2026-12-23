@@ -544,6 +544,28 @@ async fn rejects_invalid_assets_and_unsafe_ids() {
         );
     }
 }
+#[tokio::test]
+async fn only_legacy_assets_are_copied_by_name() {
+    use rmlib::core::version::install::process_assets;
+    let hash = "a9993e364706816aba3e25717850c26c9cd0d89d";
+    for (index, copied) in [("legacy", true), ("pre-1.6", false), ("1.7.4", false)] {
+        let tmp = TempDir::new("named_assets");
+        let root = tmp.path();
+        write_file(&root.join(format!("objects/a9/{hash}")), b"abc");
+        write_file(
+            &root.join(format!("indexes/{index}.json")),
+            serde_json::json!({"objects":{"icons/a.png":{"hash":hash}}})
+                .to_string()
+                .as_bytes(),
+        );
+        let version = serde_json::json!({"assets":index,"assetIndex":{"id":index}});
+
+        process_assets(&version, root, 1, true).await.unwrap();
+
+        let named = root.join("virtual/legacy/icons/a.png");
+        assert_eq!(named.is_file(), copied, "{index}");
+    }
+}
 #[cfg(target_os = "linux")]
 #[test]
 fn extracts_only_selected_natives() {

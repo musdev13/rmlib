@@ -7,6 +7,7 @@ mod check_rules;
 mod game_handle;
 mod get_library_group_artifact;
 mod launch_options;
+pub(crate) mod legacy_assets;
 mod load_version_data;
 mod parse_argument_list;
 mod prepare_paths;

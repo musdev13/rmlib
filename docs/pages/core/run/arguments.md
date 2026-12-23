@@ -447,7 +447,7 @@ The launcher's `build_launch_context` populates `context.placeholders` with thes
 | `assets_root` | `paths.assets` |
 | `assets_index_name` | `version_data.asset_index_name` |
 | `natives_directory` | `paths.native` |
-| `game_assets` | `paths.assets` |
+| `game_assets` | `paths.assets`, for 1.6–1.7.2 `paths.assets/virtual/legacy` |
 | `classpath` | `classpath.classpath` |
 | `classpath_separator` | `classpath.separator` |
 | `library_directory` | `version_data.loader_libs_path` |

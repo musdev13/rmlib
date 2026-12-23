@@ -9,6 +9,7 @@ use tokio::sync::{Mutex, Notify, mpsc, watch};
 
 use crate::core::run::LaunchOptions;
 use crate::core::run::build_command::build_argv;
+use crate::core::run::legacy_assets::prepare_resources;
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -86,6 +87,7 @@ pub async fn spawn_client(
     };
     #[cfg(not(feature = "ely"))]
     let keep_alive: Option<Box<dyn Send>> = None;
+    prepare_resources(opts).await?;
     spawn_argv_with_keepalive(&argv, &spawn_dir, capture_output, keep_alive)
 }
 

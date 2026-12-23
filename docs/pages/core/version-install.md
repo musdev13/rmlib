@@ -414,7 +414,7 @@ Steps:
 2. Creates `assets_path/indexes/` and `assets_path/objects/`.
 3. If the index file does not exist, downloads it from `assetIndex.url` (SHA-1-verified via the `assetIndex.sha1` field).
 4. Parses the index, iterates `objects`, and downloads each object from `resources.download.minecraft.net/<first-2-chars-of-hash>/<hash>` into `objects/<first-2>/<hash>`.
-5. For legacy versions (`assets == "legacy"` or `assets == "pre-1.6"`), copies each object into `assets/virtual/legacy/<resource_name>`.
+5. For 1.6–1.7.2 (`assets == "legacy"`), copies each object into `assets/virtual/legacy/<resource_name>`. Assets of versions before 1.6 (`assets == "pre-1.6"`) are copied into the game directory by [`spawn_client`](run/command.md#spawn_client).
 
 Returns:
 
