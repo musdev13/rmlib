@@ -439,6 +439,28 @@ fn launch_logs_the_output_without_the_token() {
     );
 }
 
+#[test]
+fn a_failed_launch_keeps_the_previous_logs() {
+    let tmp = TempDir::new("inst_keep_log");
+    let _home = HomeGuard::new(tmp.path());
+    let instances = Instances::at(tmp.join("instances"));
+    let fun = instances.create("fun", &installed(&tmp)).unwrap();
+    let prepared = prepare(&instances, "fun", true).0.unwrap();
+    fs::create_dir_all(fun.dir.join("logs")).unwrap();
+    fs::write(&prepared.latest_log, "last game").unwrap();
+    let extra = tmp.write("extra.log", b"last game");
+
+    // The instance names a Java that is not there
+    let result = block_on(launch(&prepared, Some(&extra), |_| {}));
+
+    assert!(
+        matches!(result, Err(InstanceError::Launch(_))),
+        "{result:?}"
+    );
+    assert_eq!(fs::read(&prepared.latest_log).unwrap(), b"last game");
+    assert_eq!(fs::read(&extra).unwrap(), b"last game");
+}
+
 #[cfg(feature = "modrinth")]
 mod modpacks {
     use std::io::Write;

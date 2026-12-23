@@ -285,9 +285,11 @@ mod tests {
     use std::fs;
     use std::path::PathBuf;
 
+    #[cfg(unix)]
+    use super::install_loader;
     use super::{
-        InstallerOutput, TAIL_LINES, failed_downloads, install_loader, installer_error,
-        move_installed_files, run_and_collect,
+        InstallerOutput, TAIL_LINES, failed_downloads, installer_error, move_installed_files,
+        run_and_collect,
     };
     use crate::core::version::ErrorType;
 

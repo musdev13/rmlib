@@ -127,11 +127,16 @@ mod tests {
         let abandoned = dir.join("bin/.java.part-1-0");
         let running = dir.join("bin/.java.part-2-0");
         let java = dir.join("bin/java");
+        let downloader = crate::core::download::temp_file(&dir.join("bin"), false)
+            .unwrap()
+            .into_temp_path()
+            .keep()
+            .unwrap();
         let hour_ago = std::time::SystemTime::now() - Duration::from_secs(3600);
         for path in [&abandoned, &running, &java] {
             std::fs::write(path, b"java").unwrap();
         }
-        for path in [&abandoned, &java] {
+        for path in [&abandoned, &downloader, &java] {
             let file = std::fs::File::options().write(true).open(path).unwrap();
             file.set_modified(hour_ago).unwrap();
         }
@@ -139,6 +144,7 @@ mod tests {
         remove_abandoned_parts(&dir);
 
         assert!(!abandoned.exists());
+        assert!(!downloader.exists());
         assert!(running.exists());
         assert!(java.exists());
         let _ = std::fs::remove_dir_all(&dir);

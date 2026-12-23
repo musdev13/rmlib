@@ -148,6 +148,8 @@ impl From<reqwest::Error> for Failure {
 pub(crate) fn temp_file(dir: &Path, private: bool) -> std::io::Result<NamedTempFile> {
     #[cfg_attr(not(unix), allow(unused_mut))]
     let mut builder = tempfile::Builder::new();
+    // The name `remove_abandoned_parts` knows, for files left by a killed process
+    builder.prefix(".rmlib.part-");
     #[cfg(unix)]
     if !private {
         use std::os::unix::fs::PermissionsExt;

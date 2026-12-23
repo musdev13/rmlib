@@ -301,6 +301,14 @@ fn open_log(path: &Path) -> std::io::Result<std::fs::File> {
     std::fs::File::create_new(path)
 }
 
+fn create_log(path: &Path) -> Result<(PathBuf, std::fs::File), InstanceError> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(InstanceError::io(parent))?;
+    }
+    let file = std::fs::File::create(path).map_err(InstanceError::io(path))?;
+    Ok((path.to_path_buf(), file))
+}
+
 /// Starts the game and waits for it. The output goes to `on_output`, to the latest log
 /// of the instance, and to `log_file` if given. The access token is masked in both files.
 pub async fn launch(
@@ -308,14 +316,23 @@ pub async fn launch(
     log_file: Option<&Path>,
     mut on_output: impl FnMut(LaunchOutput<'_>),
 ) -> Result<ExitStatus, InstanceError> {
+    // Short values such as "null" are no secrets and would mangle the text
+    let token = Some(prepared.options.token.as_str()).filter(|t| t.len() >= 16);
+    let game = spawn_client_with(&prepared.options, &prepared.extras, true)
+        .await
+        .map_err(InstanceError::Launch)?;
+
+    // Opened after the start: a failed launch keeps the previous logs
     let mut logs: Vec<(PathBuf, std::fs::File)> = Vec::new();
     if let Some(path) = log_file {
-        let path = musutils::fs::expand(path);
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(InstanceError::io(parent))?;
+        match create_log(&musutils::fs::expand(path)) {
+            Ok(log) => logs.push(log),
+            Err(error) => {
+                game.kill();
+                let _ = game.wait().await;
+                return Err(error);
+            }
         }
-        let file = std::fs::File::create(&path).map_err(InstanceError::io(&path))?;
-        logs.push((path, file));
     }
     let latest = &prepared.latest_log;
     if logs.iter().all(|(path, _)| path != latest) {
@@ -327,12 +344,6 @@ pub async fn launch(
             }),
         }
     }
-
-    // Short values such as "null" are no secrets and would mangle the text
-    let token = Some(prepared.options.token.as_str()).filter(|t| t.len() >= 16);
-    let game = spawn_client_with(&prepared.options, &prepared.extras, true)
-        .await
-        .map_err(InstanceError::Launch)?;
     let mut exited = false;
     loop {
         tokio::select! {

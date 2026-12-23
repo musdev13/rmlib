@@ -7,6 +7,7 @@ use serde_json::Value;
 
 use super::error::InstanceError;
 use super::launch::PlayEvent;
+use crate::core::run::legacy_assets::LegacyAssets;
 use crate::core::run::{dto::LaunchContext, resolve_environment, verify_libraries::artifacts};
 use crate::core::version::install::{InstallOptions, install_with};
 
@@ -52,10 +53,8 @@ fn assets_missing(json: &Value, assets: &Path) -> bool {
     let Some(objects) = index["objects"].as_object() else {
         return true;
     };
-    let legacy = json["assets"]
-        .as_str()
-        .map(|a| a == "legacy" || a == "pre-1.6")
-        .unwrap_or(index_id == "legacy");
+    // Assets before 1.6 have no copies here: they are copied into the game at launch
+    let legacy = LegacyAssets::of(json) == Some(LegacyAssets::Virtual);
     objects.iter().any(|(name, object)| {
         let Some(hash) = object["hash"]
             .as_str()
@@ -293,5 +292,26 @@ impl Shared {
         });
         install.await?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::assets_missing;
+
+    #[test]
+    fn only_legacy_assets_need_copies_by_name() {
+        let temp = tempfile::tempdir().unwrap();
+        let assets = temp.path();
+        let hash = "a9993e364706816aba3e25717850c26c9cd0d89d";
+        std::fs::create_dir_all(assets.join("indexes")).unwrap();
+        std::fs::create_dir_all(assets.join("objects/a9")).unwrap();
+        std::fs::write(assets.join("objects/a9").join(hash), b"abc").unwrap();
+        let index = serde_json::json!({"objects": {"a.ogg": {"hash": hash}}}).to_string();
+        for (id, missing) in [("legacy", true), ("pre-1.6", false), ("1.7.4", false)] {
+            std::fs::write(assets.join(format!("indexes/{id}.json")), &index).unwrap();
+            let json = serde_json::json!({"assets": id, "assetIndex": {"id": id}});
+            assert_eq!(assets_missing(&json, assets), missing, "{id}");
+        }
     }
 }
