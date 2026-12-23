@@ -8,6 +8,7 @@ use tokio::process::Command;
 use tokio::sync::{Mutex, Notify, mpsc, watch};
 
 use crate::core::run::build_command::build_argv_with;
+use crate::core::run::legacy_assets::prepare_resources;
 use crate::core::run::{LaunchExtras, LaunchOptions};
 
 #[cfg(windows)]
@@ -105,6 +106,7 @@ pub(crate) async fn spawn(
     };
     #[cfg(not(feature = "ely"))]
     let keep_alive: Option<Box<dyn Send>> = None;
+    prepare_resources(opts).await?;
     spawn_argv_with_keepalive(&argv, &spawn_dir, capture_output, keep_alive)
 }
 

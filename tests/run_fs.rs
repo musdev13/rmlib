@@ -854,6 +854,54 @@ fn options_for(paths: &rmlib::core::run::LaunchPaths) -> LaunchOptions {
 }
 
 #[test]
+fn build_argv_fills_arguments_of_old_versions() {
+    let dir = TempDir::new("argv_old");
+    let mut version = minimal_version_json();
+    version.as_object_mut().unwrap().remove("arguments");
+    version["minecraftArguments"] =
+        json!("${auth_player_name} ${auth_session} --userProperties ${user_properties}");
+    let paths = make_paths_with_json(&dir, version);
+    let mut opts = options_for(&paths);
+    opts.uuid = "00000000-0000-0000-0000-000000000001".into();
+
+    let argv = build_argv(&opts, false).unwrap();
+
+    assert_eq!(
+        argv[argv.len() - 4..],
+        [
+            "Steve",
+            "token:token:00000000000000000000000000000001",
+            "--userProperties",
+            "{}"
+        ]
+    );
+}
+
+#[test]
+fn build_argv_points_old_versions_to_assets_with_names() {
+    for (index, expected) in [
+        ("legacy", "assets/virtual/legacy"),
+        ("pre-1.6", "assets"),
+        ("1.7.4", "assets"),
+    ] {
+        let dir = TempDir::new("argv_assets");
+        let mut version = minimal_version_json();
+        version.as_object_mut().unwrap().remove("arguments");
+        version["assets"] = json!(index);
+        version["minecraftArguments"] = json!("--assetsDir ${game_assets}");
+        let paths = make_paths_with_json(&dir, version);
+
+        let argv = build_argv(&options_for(&paths), false).unwrap();
+
+        assert_eq!(
+            std::path::Path::new(argv.last().unwrap()),
+            dir.join(expected),
+            "{index}"
+        );
+    }
+}
+
+#[test]
 fn build_argv_end_to_end() {
     let dir = TempDir::new("build_argv");
     let paths = make_paths_with_json(&dir, minimal_version_json());
@@ -1124,6 +1172,29 @@ async fn spawn_client_missing_version_json_errors() {
         .err()
         .unwrap();
     assert!(err.contains("client json not found"), "got: {err}");
+}
+
+#[tokio::test]
+async fn spawn_client_puts_sounds_into_the_game_directory() {
+    for (index, copied) in [("pre-1.6", true), ("legacy", false)] {
+        let dir = TempDir::new("spawn_sounds");
+        let mut version = minimal_version_json();
+        version["assets"] = json!(index);
+        version["assetIndex"] = json!({ "id": index });
+        let paths = make_paths_with_json(&dir, version);
+        dir.write(
+            &format!("assets/indexes/{index}.json"),
+            br#"{"objects":{"music/calm1.ogg":{"hash":"aa11"}}}"#,
+        );
+        dir.write("assets/objects/aa/aa11", b"sound");
+        let mut opts = options_for(&paths);
+        opts.java_path = Some(dir.join("no-such-java").to_string_lossy().into_owned());
+
+        assert!(rmlib::core::run::spawn_client(&opts, true).await.is_err());
+
+        let sound = dir.join("game/resources/music/calm1.ogg");
+        assert_eq!(sound.is_file(), copied, "{index}");
+    }
 }
 
 #[tokio::test]

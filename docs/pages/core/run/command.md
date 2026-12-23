@@ -200,7 +200,7 @@ Same as [`spawn_client`](#spawn_client) without captured output, followed by [`G
 ### Returns
 
 - `Ok(ExitStatus)` — the game ran and exited. A non-zero status means the game itself failed or crashed.
-- `Err(String)` — the command could not be assembled, or `java` could not be spawned or waited for. These errors are **not** printed; the caller is expected to report them.
+- `Err(String)` — the command could not be assembled, the sounds of a version before 1.6 could not be copied, or `java` could not be spawned or waited for. These errors are **not** printed; the caller is expected to report them.
 
 ### Example
 
@@ -227,6 +227,8 @@ pub async fn spawn_client(opts: &LaunchOptions, capture_output: bool) -> Result<
 
 Assembles the command (exactly as `build_argv` would), spawns a Java executable and returns without waiting for it to exit. Prints nothing.
 
+Versions before 1.6 play sounds only from `<game_path>/resources`, so their assets are copied there before the launch, about 50 MB. Files that already exist are not replaced. If you start the game yourself with the result of `build_argv`, this is not done.
+
 ### Parameters
 
 | Parameter | Meaning |
@@ -239,7 +241,7 @@ With `capture_output = true`, read the lines until `None` — unread lines accum
 ### Returns
 
 - `Ok(GameHandle)` — the game was started.
-- `Err(String)` — the command could not be assembled, or `java` could not be spawned (`failed to execute java process: <e>`).
+- `Err(String)` — the command could not be assembled, the sounds could not be copied (`could not copy sounds to <path>: <e>`), or `java` could not be spawned (`failed to execute java process: <e>`).
 
 Must be called from within a Tokio runtime.
 

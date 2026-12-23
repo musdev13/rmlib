@@ -5,6 +5,8 @@ use std::path::Path;
 use crate::core::download::{Job, batch};
 use musutils::http::HttpError;
 
+use crate::core::run::legacy_assets::LegacyAssets;
+
 pub async fn process_assets(
     version_json: &serde_json::Value,
     assets_path: &Path,
@@ -72,11 +74,8 @@ pub(crate) async fn process_assets_reporting(
     let mut jobs = Vec::new();
     let mut legacy_copies = Vec::new();
 
-    let is_legacy = version_json
-        .get("assets")
-        .and_then(|a| a.as_str())
-        .map(|a| a == "legacy" || a == "pre-1.6")
-        .unwrap_or(index_id == "legacy");
+    // Assets before 1.6 have the same names and other content
+    let is_legacy = LegacyAssets::of(version_json) == Some(LegacyAssets::Virtual);
 
     let mut seen = std::collections::HashSet::new();
 
@@ -100,7 +99,9 @@ pub(crate) async fn process_assets_reporting(
 
         if is_legacy {
             let legacy_target = virtual_legacy_dir.join(resource_name);
-            legacy_copies.push((object_file_path.clone(), legacy_target));
+            if !super::cached(&legacy_target, Some(hash)).await {
+                legacy_copies.push((object_file_path.clone(), legacy_target));
+            }
         }
 
         if !seen.insert(hash) {
@@ -117,12 +118,15 @@ pub(crate) async fn process_assets_reporting(
         });
     }
 
-    batch(jobs, aassets, on_progress).await?;
+    let downloaded = batch(jobs, aassets, on_progress).await;
     for (src, dst) in legacy_copies {
+        if !src.is_file() {
+            continue;
+        }
         if let Some(parent) = dst.parent() {
             fs::create_dir_all(parent).map_err(io)?;
         }
         fs::copy(src, dst).map_err(io)?;
     }
-    Ok(())
+    downloaded
 }

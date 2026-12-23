@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use crate::core::run::build_classpath::ClasspathData;
 use crate::core::run::dto::LaunchContext;
+use crate::core::run::legacy_assets::LegacyAssets;
 use crate::core::run::load_version_data::VersionData;
 use crate::core::run::prepare_paths::LaunchPaths;
 use crate::core::run::resolve_environment::LaunchEnvironment;
@@ -28,6 +29,14 @@ pub fn build_launch_context(
     placeholders.insert("auth_uuid".to_string(), uuid.to_string());
 
     placeholders.insert("auth_access_token".to_string(), token.to_string());
+
+    placeholders.insert(
+        "auth_session".to_string(),
+        format!("token:{token}:{}", uuid.replace('-', "")),
+    );
+
+    // 1.7.3-1.8.9 parse it as JSON
+    placeholders.insert("user_properties".to_string(), "{}".to_string());
 
     placeholders.insert("user_type".to_string(), user_type.to_string());
 
@@ -63,9 +72,14 @@ pub fn build_launch_context(
         paths.native.to_string_lossy().into_owned(),
     );
 
+    // Not before 1.6: while launchwrapper loads an icon, the game starts in the default directory
+    let game_assets = match LegacyAssets::of(&version_data.version_json) {
+        Some(LegacyAssets::Virtual) => paths.assets.join("virtual").join("legacy"),
+        _ => paths.assets.clone(),
+    };
     placeholders.insert(
         "game_assets".to_string(),
-        paths.assets.to_string_lossy().into_owned(),
+        game_assets.to_string_lossy().into_owned(),
     );
 
     placeholders.insert("classpath".to_string(), classpath.classpath.clone());

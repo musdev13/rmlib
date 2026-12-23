@@ -204,6 +204,7 @@ Same as `rmlib_build_argv` (`logs` is ignored), plus:
 
 - Prints `preparing launch sequence...`, `spawn dir - …`, `spawning java process...`, `instance started successfully! Press Ctrl+C to exit.`, then waits for the process and prints the exit status.
 - If the command cannot be assembled (a `build_argv` error) or the Java executable (custom or from `PATH`) cannot be spawned, returns `-1`. Message via `rmlib_last_error`.
+- For versions before 1.6 copies their sounds to `<game_path>/resources` first, about 50 MB. Files that already exist are not replaced. `rmlib_build_argv` does not do this.
 - **Blocks** until the game process exits. This can be hours. Do not call it on a UI thread.
 
 ### Returns
@@ -211,7 +212,7 @@ Same as `rmlib_build_argv` (`logs` is ignored), plus:
 | Value | Meaning |
 |---|---|
 | `0` | The game started and exited. Its own exit status is **not** reported — use `rmlib_spawn_client` and `rmlib_game_wait` if you need it. |
-| `-1` | Missing required JSON keys, JSON parse error, the command could not be assembled, `java` could not be spawned or waited for, or a panic. Message via `rmlib_last_error`. |
+| `-1` | Missing required JSON keys, JSON parse error, the command could not be assembled, sounds could not be copied, `java` could not be spawned or waited for, or a panic. Message via `rmlib_last_error`. |
 
 ### Example (Python)
 
@@ -260,7 +261,7 @@ typedef struct RmlibGame RmlibGame;
 RmlibGame *rmlib_spawn_client(const char *opts_json);
 ```
 
-Assembles the command (same as `rmlib_build_argv`), spawns a Java executable and returns a handle without waiting for the game to exit — same as `core::run::spawn_client`. Prints nothing.
+Assembles the command (same as `rmlib_build_argv`), spawns a Java executable and returns a handle without waiting for the game to exit — same as `core::run::spawn_client`. Prints nothing. For versions before 1.6 copies their sounds first, like `rmlib_run_client`.
 
 ### Options schema
 
@@ -277,7 +278,7 @@ With `"capture_output": true`, read the lines until `NULL`. Output uses a bounde
 | Case | Return value |
 |---|---|
 | Game started | An opaque handle (`RmlibGame *`). Must be freed with `rmlib_game_free`. |
-| The command could not be assembled, or `java` could not be spawned | `NULL`, message via `rmlib_last_error`. |
+| The command could not be assembled, sounds could not be copied, or `java` could not be spawned | `NULL`, message via `rmlib_last_error`. |
 
 ### Example (Python)
 

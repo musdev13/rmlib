@@ -61,6 +61,8 @@ assert_eq!(ctx.placeholders["auth_player_name"], "Steve");
 | `auth_uuid` | `uuid` |
 | `auth_access_token` | `token` |
 | `auth_xuid` | `xuid` |
+| `auth_session` | `token:<token>:<uuid without dashes>`, for versions before 1.7 |
+| `user_properties` | `{}`, for 1.7.3–1.8.9 |
 | `user_type` | `"msa"` or `"mojang"` (mojang when `ely`) |
 | `version_name` | `version_id` |
 | `version_type` | `version_json.type` (default `"release"`) |
@@ -68,7 +70,7 @@ assert_eq!(ctx.placeholders["auth_player_name"], "Steve");
 | `assets_root` | `paths.assets` |
 | `assets_index_name` | `version_data.asset_index_name` |
 | `natives_directory` | `paths.native` |
-| `game_assets` | `paths.assets` |
+| `game_assets` | `paths.assets`, for 1.6–1.7.2 `paths.assets/virtual/legacy` |
 | `classpath` | `classpath.classpath` |
 | `classpath_separator` | `classpath.separator` |
 | `library_directory` | `version_data.loader_libs_path` |
