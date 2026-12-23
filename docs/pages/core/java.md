@@ -162,6 +162,7 @@ Downloads the runtime `req` into `<runtime_path>/<component>/` and returns its J
 
 - The source depends on the platform, see [Sources](#sources).
 - Every file is checked: SHA-1 for Mojang builds, SHA-256 of the archive for Temurin. Paths and link targets that would leave the runtime directory are rejected.
+- An installed Temurin build stays available until the archive of the new one is downloaded and checked.
 - On macOS and Linux, executables get their executable bit and the links of the runtime are created.
 - `on_event` is called from the task that awaits `install_java`, **never** concurrently.
 - Prints progress messages to stderr, like the rest of the install.

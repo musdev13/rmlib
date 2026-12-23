@@ -608,6 +608,41 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_failed_temurin_download_keeps_the_installed_java() {
+        let archive = tar_gz(&[("jdk/bin/java", b"new")]);
+        let url = temurin_server(archive, "00".repeat(32));
+        let runtime = temp_dir("temurin_keep");
+        let dir = runtime.join("java-runtime-delta");
+        let java = dir.join(JAVA);
+        std::fs::create_dir_all(java.parent().unwrap()).unwrap();
+        std::fs::write(&java, "old").unwrap();
+        std::fs::write(dir.join(".version"), "jdk-17.0.0+1").unwrap();
+
+        let err = install_from(
+            JavaSource::Temurin {
+                os: "linux",
+                arch: "aarch64",
+            },
+            ("", &format!("{url}/api")),
+            &requirement(17),
+            &runtime,
+            true,
+            4,
+            &|_| {},
+        )
+        .await
+        .unwrap_err();
+
+        assert!(err.to_string().contains("SHA-256 mismatch"), "got: {err}");
+        assert_eq!(
+            find_java("java-runtime-delta", &runtime),
+            Some(java.clone())
+        );
+        assert_eq!(std::fs::read(&java).unwrap(), b"old");
+        let _ = std::fs::remove_dir_all(&runtime);
+    }
+
+    #[tokio::test]
     async fn temurin_install_rejects_links_outside_the_runtime() {
         let gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
         let mut builder = tar::Builder::new(gz);

@@ -50,7 +50,6 @@ pub(crate) async fn install(
     };
     let (link, checksum) = (field("link")?, field("checksum")?);
 
-    forget_version(dir);
     let bytes = get_file(link).await?;
     on_event(InstallEvent::Progress {
         stage: InstallStage::Java,
@@ -65,6 +64,7 @@ pub(crate) async fn install(
     if !actual.eq_ignore_ascii_case(checksum) {
         return Err(ErrorType::Java(format!("SHA-256 mismatch for {link}")));
     }
+    forget_version(dir);
     // Unpacking takes a second or two, too long for a runtime thread
     let target = dir.to_path_buf();
     let zip_archive = link
