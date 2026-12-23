@@ -84,6 +84,7 @@ pub(crate) async fn install_loader(
     version_id: &str,
     fabric_version: &str,
 ) -> Result<(), ErrorType> {
+    let _lock = crate::core::dir_lock::shared(&[versions_path, libs_path]).await;
     let fabric_dir = versions_path
         .join("modloaders")
         .join("fabric")

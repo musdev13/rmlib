@@ -23,6 +23,7 @@ where
             opts.libs_path.clone(),
             opts.assets_path.clone(),
         )?;
+    let _lock = crate::core::dir_lock::shared(&[&versions, &libs, &assets]).await;
     let version_path = crate::core::version::install::prepare_version_files(
         &versions,
         &libs,
