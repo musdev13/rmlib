@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use super::dto::{Download, ModUpgrade, NewMod, Problem, SkippedMod, UpgradeOptions, UpgradePlan};
 use super::error::UpgradeError;
-use crate::extra::instances::{InstanceError, Instances, Loader};
+use crate::extra::instances::{Instance, InstanceError, Instances, Loader};
 use crate::extra::modrinth::version::{get_project_versions, get_version, versions_from_hashes};
 use crate::extra::modrinth::{
     ModrinthError, Version, VersionFilters, VersionType, hash, latest_versions_from_hashes,
@@ -322,13 +322,8 @@ async fn add_dependencies(
 }
 
 impl Instances {
-    /// Looks up the mods of an instance on Modrinth and works out their upgrades
-    /// for its Minecraft version and loader. Nothing is changed.
-    pub async fn plan_upgrade(
-        &self,
-        name: &str,
-        options: &UpgradeOptions,
-    ) -> Result<UpgradePlan, UpgradeError> {
+    /// The instance and what its mods have to fit.
+    fn target(&self, name: &str, channel: VersionType) -> Result<(Instance, Target), UpgradeError> {
         let instance = self.get(name)?;
         if self.snapshots(name)?.pending() {
             return Err(InstanceError::Interrupted(instance.name).into());
@@ -346,7 +341,7 @@ impl Instances {
         let target = Target {
             game_version,
             loader,
-            channels: match options.channel {
+            channels: match channel {
                 VersionType::Release => &[VersionType::Release],
                 VersionType::Beta => &[VersionType::Release, VersionType::Beta],
                 VersionType::Alpha => {
@@ -354,6 +349,17 @@ impl Instances {
                 }
             },
         };
+        Ok((instance, target))
+    }
+
+    /// Looks up the mods of an instance on Modrinth and works out their upgrades
+    /// for its Minecraft version and loader. Nothing is changed.
+    pub async fn plan_upgrade(
+        &self,
+        name: &str,
+        options: &UpgradeOptions,
+    ) -> Result<UpgradePlan, UpgradeError> {
+        let (instance, target) = self.target(name, options.channel)?;
         let dir = mods_dir(&instance.dir)?;
         let (jars, links) = jars(&dir)?;
         let selected = selection(&options.files, &jars)?;
@@ -496,5 +502,108 @@ impl Instances {
             skipped,
             problems,
         })
+    }
+}
+
+impl Instances {
+    /// Plans adding the Modrinth project `project_id` (the ID, not the slug) with
+    /// the required dependencies that are not installed yet. Changes nothing;
+    /// apply with [`Instances::apply_upgrade`].
+    ///
+    /// The plan has no upgrades. The requested mod is the first of `added`, with
+    /// an empty `needed_by`. A project that is already installed gives an empty
+    /// plan whose `skipped` names the file.
+    pub async fn plan_mod_install(
+        &self,
+        name: &str,
+        project_id: &str,
+        channel: VersionType,
+    ) -> Result<UpgradePlan, UpgradeError> {
+        let (instance, target) = self.target(name, channel)?;
+        let dir = mods_dir(&instance.dir)?;
+        let (jars, _) = jars(&dir)?;
+        let hashes: Vec<&str> = jars
+            .iter()
+            .map(|jar| jar.sha1.as_str())
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect();
+        let mut current: HashMap<String, Version> = HashMap::new();
+        for batch in hashes.chunks(BATCH) {
+            current.extend(versions_from_hashes(batch).await?);
+        }
+
+        let mut plan = UpgradePlan {
+            instance: instance.name,
+            game_version: target.game_version.clone(),
+            loader: target.loader.to_string(),
+            upgrades: Vec::new(),
+            added: Vec::new(),
+            unknown: jars
+                .iter()
+                .filter(|jar| !current.contains_key(&jar.sha1))
+                .map(|jar| jar.name.clone())
+                .collect(),
+            up_to_date: Vec::new(),
+            skipped: Vec::new(),
+            problems: Vec::new(),
+        };
+        if let Some(jar) = jars.iter().find(|jar| {
+            current
+                .get(&jar.sha1)
+                .is_some_and(|v| v.project_id == project_id)
+        }) {
+            plan.skipped.push(SkippedMod {
+                file: jar.name.clone(),
+                reason: "already installed".into(),
+            });
+            return Ok(plan);
+        }
+
+        let none = || {
+            ModrinthError::NoCompatibleVersion(format!(
+                "no version for Minecraft {} with {}",
+                target.game_version, target.loader
+            ))
+        };
+        let version = target.newest(project_id).await?.ok_or_else(none)?;
+        let (file, download) = download_of(&version).ok_or_else(none)?;
+        let mut taken = drop_collisions(&dir, &mut Vec::new(), &mut Vec::new())?;
+        if !taken.insert(key(&file)) {
+            plan.skipped.push(SkippedMod {
+                reason: "a file of this name already exists".into(),
+                file,
+            });
+            return Ok(plan);
+        }
+        let mut mods: Vec<Final> = jars
+            .iter()
+            .filter_map(|jar| {
+                Some(Final {
+                    file: jar.name.clone(),
+                    enabled: jar.enabled,
+                    changed: false,
+                    version: current.get(&jar.sha1)?.clone(),
+                })
+            })
+            .collect();
+        plan.added.push(NewMod {
+            file: file.clone(),
+            project_id: project_id.to_string(),
+            version: version.version_number.clone(),
+            needed_by: String::new(),
+            download,
+        });
+        mods.push(Final {
+            file,
+            enabled: true,
+            changed: true,
+            version,
+        });
+        let dependencies =
+            add_dependencies(&target, &mut mods, &mut taken, &mut plan.problems).await?;
+        plan.added.extend(dependencies);
+        plan.problems.extend(incompatibilities(&mods));
+        Ok(plan)
     }
 }

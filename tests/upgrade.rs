@@ -467,3 +467,44 @@ fn instances_it_cannot_upgrade_are_refused() {
     }
     let _ = &f.tmp;
 }
+
+#[test]
+fn a_new_mod_comes_with_its_missing_dependencies() {
+    let f = fixture("up_install");
+    f.catalog.lock().unwrap().version(
+        "c1",
+        "C",
+        1,
+        "c.jar",
+        json!([{"project_id": "L", "dependency_type": "required"}]),
+    );
+    let install = |project: &str| {
+        block_on(
+            f.instances
+                .plan_mod_install("fun", project, VersionType::Release),
+        )
+    };
+
+    let plan = install("C").unwrap();
+    assert!(plan.upgrades.is_empty());
+    assert_eq!(
+        plan.added
+            .iter()
+            .map(|m| (m.file.as_str(), m.needed_by.as_str()))
+            .collect::<Vec<_>>(),
+        [("c.jar", ""), ("lib.jar", "c.jar")]
+    );
+    f.assert_untouched();
+    block_on(f.instances.apply_upgrade(&plan, false, |_| {})).unwrap();
+    assert_eq!(
+        f.files(),
+        ["a-1.jar", "b-1.jar.disabled", "c.jar", "lib.jar", "own.jar"]
+    );
+
+    let again = install("C").unwrap();
+    assert!(again.is_empty());
+    assert_eq!(again.skipped[0].file, "c.jar");
+    // Installed but disabled still counts
+    assert!(install("B").unwrap().is_empty());
+    assert!(matches!(install("nothing"), Err(UpgradeError::Modrinth(_))));
+}
