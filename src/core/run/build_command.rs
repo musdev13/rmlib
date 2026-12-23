@@ -105,7 +105,7 @@ fn build(opts: &LaunchOptions, extras: &LaunchExtras, logs: bool) -> Result<Buil
     if let Some(first) = argv.first_mut() {
         *first = resolve_java_executable(custom_java.as_deref(), first).to_string();
     }
-    argv.splice(0..0, wrapper.iter().cloned());
+    argv.splice(0..0, wrapper);
     Ok(BuiltCommand { argv })
 }
 

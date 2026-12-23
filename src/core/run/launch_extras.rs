@@ -154,14 +154,20 @@ fn declares(data: &VersionData, feature: &str) -> bool {
 
 impl LaunchExtras {
     /// The wrapper to start, after checking it and the variables.
-    pub(crate) fn command_prefix(&self) -> Result<&[String], String> {
+    pub(crate) fn command_prefix(&self) -> Result<Vec<String>, String> {
         for (name, value) in &self.env {
             if !is_env_name(name) || value.contains('\0') {
                 return Err(format!("invalid environment variable: {name:?}"));
             }
         }
-        let wrapper = self.wrapper.as_deref().unwrap_or_default();
-        if let Some(program) = wrapper.first() {
+        let mut wrapper = self.wrapper.clone().unwrap_or_default();
+        if let Some(program) = wrapper.first_mut() {
+            // The game starts in another directory than the launcher
+            if program.contains(std::path::is_separator) {
+                let path = musutils::fs::expand(&*program);
+                let path = std::path::absolute(&path).unwrap_or(path);
+                *program = path.to_string_lossy().into_owned();
+            }
             let own = self.env.iter().rev().find(|(name, _)| name == "PATH");
             let path = match own {
                 Some((_, value)) => Some(value.into()),
