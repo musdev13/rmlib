@@ -50,6 +50,39 @@ fn hide_jwt(text: &mut String) {
     }
 }
 
+/// Words that announce a token in logs of mods and servers, in any case. After
+/// `token=` any long value is one; after the others it must also hold a digit, or
+/// it is prose or a class name.
+const ANNOUNCING: [(&str, bool); 4] = [
+    ("token=", false),
+    ("token:", true),
+    ("session token", true),
+    ("bearer", true),
+];
+
+fn hide_announced(text: &mut String) {
+    for (key, needs_digit) in ANNOUNCING {
+        let mut from = 0;
+        // Only ASCII is lowered, so the positions stay those of `text`
+        while let Some(found) = text.to_ascii_lowercase()[from..].find(key) {
+            let after = from + found + key.len();
+            let rest = &text[after..];
+            let skipped = rest.len() - rest.trim_start_matches([' ', '=', ':', '"', '\'']).len();
+            let start = after + skipped;
+            let length = text[start..]
+                .find(|c| !is_secret_char(c))
+                .unwrap_or(text.len() - start);
+            let value = &text[start..start + length];
+            let apart = skipped > 0 || key.ends_with(['=', ':']);
+            if apart && length >= 16 && (!needs_digit || value.bytes().any(|b| b.is_ascii_digit()))
+            {
+                text.replace_range(start..start + length, "<hidden>");
+            }
+            from = after;
+        }
+    }
+}
+
 /// `token:<access token>:<uuid>`, as the game prints its session.
 fn hide_session(text: &mut String) {
     let mut from = 0;
@@ -114,6 +147,7 @@ pub fn mask(text: &str) -> String {
     }
     hide_session(&mut out);
     hide_jwt(&mut out);
+    hide_announced(&mut out);
     hide_users(&mut out);
     out
 }

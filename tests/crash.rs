@@ -497,3 +497,34 @@ fn a_chunk_that_failed_to_load_is_a_corrupt_world() {
             .contains("[12, -4]")
     );
 }
+
+#[test]
+fn announced_tokens_are_masked_and_prose_is_not() {
+    let secret = "Zq4f9aK2mVxW7pLr0TbN";
+    for line in [
+        format!("session token={secret}"),
+        format!("Session Token {secret}"),
+        format!("session token: \"{secret}\""),
+        format!("?token={secret}&x=1"),
+        "token=abcdefghijklmnopqrstuvwxyz".into(),
+        format!("TOKEN: {secret}"),
+        format!("Authorization: Bearer {secret}"),
+        "id eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl".into(),
+    ] {
+        let masked = mask(&line);
+        assert!(
+            !masked.contains(secret) && !masked.contains("abcdefghij") && !masked.contains("eyJ"),
+            "{line} -> {masked}"
+        );
+    }
+    for text in [
+        "token count: 5",
+        "token: expected identifier",
+        "Unexpected token: com.example.parser.Identifier",
+        "Bearer authentication is required",
+        "the session token has expired",
+        "tokens=12",
+    ] {
+        assert_eq!(mask(text), text);
+    }
+}

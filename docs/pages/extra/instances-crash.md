@@ -21,7 +21,7 @@ for finding in &report.analysis.findings {
 | `inspect_file(path, &context)` | One file |
 | `find_evidence(game_dir)` | The files of the last run, and older reports left out |
 | `read_evidence(path)` | At most the first 512 KiB and the last 4 MiB, lossily decoded |
-| `mask(text)` | Hides tokens, account ids and user names; drops control characters |
+| `mask(text)` | Hides tokens (also after `token=`, `token:`, `session token`, `Bearer`, and JWTs), account ids and user names; drops control characters |
 
 A `Finding` has `cause` (`CrashCause`), `confidence` (`High`, `Medium`, `Low`), `summary`, `evidence` (the masked log line), `mods`, `fix`, an optional `rml` `command` and the `source` file. `CrashContext` fills the commands: instance name, game directory, Minecraft version and loader (the last two are otherwise read from the log).
 
