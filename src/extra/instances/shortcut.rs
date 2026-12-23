@@ -1,0 +1,324 @@
+//! Desktop entries that start an instance, following the freedesktop.org Desktop
+//! Entry Specification. Only entries marked as made for the instance are
+//! replaced or removed.
+
+use std::fmt;
+use std::path::{Path, PathBuf};
+
+use super::error::InstanceError;
+use super::store::Instances;
+
+const INSTANCE_KEY: &str = "X-RML-Instance=";
+const DIR_KEY: &str = "X-RML-Instance-Dir=";
+// File names are limited to 255 bytes
+const MAX_SLUG: usize = 200;
+
+const SUPPORTED: bool = cfg!(all(
+    unix,
+    not(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "android"
+    ))
+));
+
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum ShortcutError {
+    Instance(InstanceError),
+    /// Desktop entries are a feature of Linux and BSD desktops.
+    Unsupported,
+    Io {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    /// A file with the name of the entry that was not made for this instance.
+    Foreign(PathBuf),
+    /// The path of the launcher cannot be written in a desktop entry.
+    Launcher(PathBuf),
+    /// No home directory, or no desktop directory.
+    NoDirectory(&'static str),
+}
+
+impl fmt::Display for ShortcutError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ShortcutError::Instance(e) => write!(f, "{e}"),
+            ShortcutError::Unsupported => {
+                f.write_str("shortcuts are not supported on this system (Linux and BSD only)")
+            }
+            ShortcutError::Io { path, source } => write!(f, "{}: {source}", path.display()),
+            ShortcutError::Foreign(path) => write!(
+                f,
+                "{} was not made for this instance: not touched",
+                path.display()
+            ),
+            ShortcutError::Launcher(path) => write!(
+                f,
+                "a desktop entry cannot start {}: the path must be absolute, text, and have no '=' or control characters",
+                path.display()
+            ),
+            ShortcutError::NoDirectory(what) => write!(f, "no {what} directory"),
+        }
+    }
+}
+
+impl std::error::Error for ShortcutError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            ShortcutError::Instance(e) => Some(e),
+            ShortcutError::Io { source, .. } => Some(source),
+            _ => None,
+        }
+    }
+}
+
+impl From<InstanceError> for ShortcutError {
+    fn from(e: InstanceError) -> Self {
+        ShortcutError::Instance(e)
+    }
+}
+
+fn io(path: &Path) -> impl FnOnce(std::io::Error) -> ShortcutError {
+    let path = path.to_path_buf();
+    move |source| ShortcutError::Io { path, source }
+}
+
+fn home() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+}
+
+fn xdg(variable: &str, fallback: &str) -> Option<PathBuf> {
+    std::env::var_os(variable)
+        .map(PathBuf::from)
+        // The specification asks to ignore relative paths
+        .filter(|p| p.is_absolute())
+        .or_else(|| home().map(|home| home.join(fallback)))
+}
+
+fn menu_dir() -> Option<PathBuf> {
+    Some(xdg("XDG_DATA_HOME", ".local/share")?.join("applications"))
+}
+
+/// The desktop directory named in `user-dirs.dirs`, else `~/Desktop`.
+fn desktop_dir() -> Option<PathBuf> {
+    let home = home()?;
+    let named = xdg("XDG_CONFIG_HOME", ".config")
+        .and_then(|config| std::fs::read_to_string(config.join("user-dirs.dirs")).ok())
+        .and_then(|text| {
+            text.lines().rev().find_map(|line| {
+                let value = line.trim().strip_prefix("XDG_DESKTOP_DIR=")?;
+                let value = value.strip_prefix('"')?.strip_suffix('"')?;
+                Some(match value.strip_prefix("$HOME") {
+                    Some(rest) => home.join(rest.trim_start_matches('/')),
+                    None => PathBuf::from(value),
+                })
+            })
+        });
+    match named {
+        // `$HOME/` means that there is no desktop directory
+        Some(dir) if dir == home || !dir.is_absolute() => None,
+        Some(dir) => Some(dir),
+        None => Some(home.join("Desktop")),
+    }
+}
+
+/// `rml-instance-<name>.desktop`, different for different names.
+fn file_name(name: &str) -> String {
+    let mut slug = String::new();
+    for byte in name.bytes() {
+        if byte.is_ascii_alphanumeric() || byte == b'-' {
+            slug.push(char::from(byte));
+        } else {
+            slug.push_str(&format!("_{byte:02x}"));
+        }
+    }
+    if slug.len() > MAX_SLUG {
+        use sha1::Digest as _;
+        let hash = sha1::Sha1::digest(name.as_bytes());
+        let hex: String = hash.iter().map(|b| format!("{b:02x}")).collect();
+        slug.truncate(MAX_SLUG - 41);
+        slug = format!("{slug}-{hex}");
+    }
+    format!("rml-instance-{slug}.desktop")
+}
+
+/// One argument of `Exec`: quoted if it must be, field codes disarmed.
+fn exec_argument(argument: &str) -> String {
+    const RESERVED: &str = " \t\n\"'\\><~|&;$*?#()`";
+    let argument = argument.replace('%', "%%");
+    if !argument.is_empty() && !argument.chars().any(|c| RESERVED.contains(c)) {
+        return argument;
+    }
+    let mut quoted = String::from("\"");
+    for c in argument.chars() {
+        if matches!(c, '"' | '`' | '$' | '\\') {
+            quoted.push('\\');
+        }
+        quoted.push(c);
+    }
+    quoted.push('"');
+    quoted
+}
+
+/// The escape of every string value, applied after the quoting of `Exec`.
+fn value(text: &str) -> String {
+    text.replace('\\', "\\\\")
+}
+
+fn entry(name: &str, dir: &str, launcher: &str) -> String {
+    let exec = [launcher, "play", name].map(exec_argument).join(" ");
+    format!(
+        "[Desktop Entry]\nType=Application\nName={}\nComment={}\nExec={}\nIcon=applications-games\n\
+         Terminal=false\nCategories=Game;\n{INSTANCE_KEY}{}\n{DIR_KEY}{}\n",
+        value(name),
+        value(&format!("Play the Minecraft instance {name}")),
+        value(&exec),
+        value(name),
+        value(dir),
+    )
+}
+
+/// Whether the entry at `path` was made for the instance `name` in `dir`.
+fn owns(path: &Path, name: &str, dir: Option<&str>) -> bool {
+    // A link could point at any file
+    if !path.symlink_metadata().is_ok_and(|m| m.is_file()) {
+        return false;
+    }
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return false;
+    };
+    let has = |key: &str, wanted: &str| {
+        let line = format!("{key}{}", value(wanted));
+        text.lines().any(|l| l == line)
+    };
+    has(INSTANCE_KEY, name) && dir.is_none_or(|dir| has(DIR_KEY, dir))
+}
+
+fn entry_paths(name: &str) -> Vec<PathBuf> {
+    let file = file_name(name);
+    [menu_dir(), desktop_dir()]
+        .into_iter()
+        .flatten()
+        .map(|dir| dir.join(&file))
+        .collect()
+}
+
+/// Removes the entries of an instance that was deleted. Failures are ignored.
+pub(super) fn forget(name: &str, dir: &Path) {
+    if !SUPPORTED {
+        return;
+    }
+    let Some(dir) = dir.to_str() else { return };
+    for path in entry_paths(name) {
+        if owns(&path, name, Some(dir)) {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+impl Instances {
+    /// Adds the instance to the application menu, and with `desktop` to the desktop.
+    /// `launcher` is the absolute path of the `rml` program. Returns the written files.
+    pub fn create_shortcut(
+        &self,
+        name: &str,
+        launcher: &Path,
+        desktop: bool,
+    ) -> Result<Vec<PathBuf>, ShortcutError> {
+        if !SUPPORTED {
+            return Err(ShortcutError::Unsupported);
+        }
+        let instance = self.get(name)?;
+        let program = launcher
+            .to_str()
+            .filter(|p| launcher.is_absolute() && !p.contains('=') && !p.contains(char::is_control))
+            .ok_or_else(|| ShortcutError::Launcher(launcher.to_path_buf()))?;
+        let dir = instance
+            .dir
+            .to_str()
+            .filter(|d| !d.contains(char::is_control))
+            .ok_or_else(|| ShortcutError::Launcher(instance.dir.clone()))?;
+        let mut targets = vec![menu_dir().ok_or(ShortcutError::NoDirectory("data"))?];
+        if desktop {
+            targets.push(
+                desktop_dir()
+                    .filter(|d| d.is_dir())
+                    .ok_or(ShortcutError::NoDirectory("desktop"))?,
+            );
+        }
+        let file = file_name(name);
+        let targets: Vec<_> = targets.into_iter().map(|d| d.join(&file)).collect();
+        // Both are checked before either is written
+        if let Some(path) = targets
+            .iter()
+            .find(|p| p.symlink_metadata().is_ok() && !owns(p, name, None))
+        {
+            return Err(ShortcutError::Foreign(path.clone()));
+        }
+        let text = entry(name, dir, program);
+        for path in &targets {
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent).map_err(io(parent))?;
+            }
+            musutils::fs::write_atomic(path, &text).map_err(io(path))?;
+            // Desktops start a file on the desktop only if it may be executed
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
+                    .map_err(io(path))?;
+            }
+        }
+        Ok(targets)
+    }
+
+    /// Removes the entries made for the instance and returns them.
+    pub fn remove_shortcut(&self, name: &str) -> Result<Vec<PathBuf>, ShortcutError> {
+        if !SUPPORTED {
+            return Err(ShortcutError::Unsupported);
+        }
+        let instance = self.get(name)?;
+        let dir = instance.dir.to_str();
+        let mut removed = Vec::new();
+        for path in entry_paths(name) {
+            if path.symlink_metadata().is_err() {
+                continue;
+            }
+            // Made for an instance of this name elsewhere: not ours to remove
+            if dir.is_none() || !owns(&path, name, dir) {
+                return Err(ShortcutError::Foreign(path));
+            }
+            std::fs::remove_file(&path).map_err(io(&path))?;
+            removed.push(path);
+        }
+        Ok(removed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn file_names_differ_and_fit() {
+        assert_eq!(file_name("fun"), "rml-instance-fun.desktop");
+        assert_eq!(file_name("a b.c_d"), "rml-instance-a_20b_2ec_5fd.desktop");
+        let long = "ы".repeat(64);
+        let other = format!("{}a", "ы".repeat(63));
+        assert!(file_name(&long).len() <= 255);
+        assert_ne!(file_name(&long), file_name(&other));
+    }
+
+    #[test]
+    fn exec_is_quoted_twice() {
+        assert_eq!(exec_argument("/usr/bin/rml"), "/usr/bin/rml");
+        assert_eq!(exec_argument("50%"), "50%%");
+        assert_eq!(exec_argument("a b"), "\"a b\"");
+        assert_eq!(exec_argument("a$`b"), "\"a\\$\\`b\"");
+        // A literal backslash takes four in the file
+        assert_eq!(value(&exec_argument("a\\b")), "\"a\\\\\\\\b\"");
+    }
+}

@@ -92,6 +92,44 @@ pub struct LaunchExtras {
     /// File where the game records the quick play session (`has_quick_plays_support`).
     /// Ignored by versions that do not support it.
     pub quick_play_log: Option<String>,
+    /// Command put before Java with its arguments, such as `["gamemoderun"]`.
+    /// `None` and an empty list start Java directly; for instances `None` also
+    /// means "what `rml.json` says".
+    pub wrapper: Option<Vec<String>>,
+    /// Variables added to the environment of the game; a later one wins.
+    pub env: Vec<(String, String)>,
+}
+
+/// Whether `name` can be set as a variable and written in a shell command.
+pub fn is_env_name(name: &str) -> bool {
+    !name.starts_with(|c: char| c.is_ascii_digit())
+        && !name.is_empty()
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+// What `Command` would start for `program`
+fn find_program(program: &str, path: Option<&std::ffi::OsStr>) -> bool {
+    let runnable = |file: &std::path::Path| {
+        let Ok(metadata) = std::fs::metadata(file) else {
+            return false;
+        };
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
+        }
+        #[cfg(not(unix))]
+        {
+            metadata.is_file()
+        }
+    };
+    let found = |file: std::path::PathBuf| {
+        runnable(&file) || (cfg!(windows) && runnable(&file.with_extension("exe")))
+    };
+    if program.contains(std::path::is_separator) {
+        return found(program.into());
+    }
+    path.is_some_and(|path| std::env::split_paths(path).any(|dir| found(dir.join(program))))
 }
 
 /// What [`LaunchExtras`] mean for one version.
@@ -115,6 +153,33 @@ fn declares(data: &VersionData, feature: &str) -> bool {
 }
 
 impl LaunchExtras {
+    /// The wrapper to start, after checking it and the variables.
+    pub(crate) fn command_prefix(&self) -> Result<Vec<String>, String> {
+        for (name, value) in &self.env {
+            if !is_env_name(name) || value.contains('\0') {
+                return Err(format!("invalid environment variable: {name:?}"));
+            }
+        }
+        let mut wrapper = self.wrapper.clone().unwrap_or_default();
+        if let Some(program) = wrapper.first_mut() {
+            // The game starts in another directory than the launcher
+            if program.contains(std::path::is_separator) {
+                let path = musutils::fs::expand(&*program);
+                let path = std::path::absolute(&path).unwrap_or(path);
+                *program = path.to_string_lossy().into_owned();
+            }
+            let own = self.env.iter().rev().find(|(name, _)| name == "PATH");
+            let path = match own {
+                Some((_, value)) => Some(value.into()),
+                None => std::env::var_os("PATH"),
+            };
+            if !find_program(program, path.as_deref()) {
+                return Err(format!("wrapper {program:?} not found or not executable"));
+            }
+        }
+        Ok(wrapper)
+    }
+
     pub(crate) fn resolve(&self, data: &VersionData) -> Result<Resolved, String> {
         let mut out = Resolved::default();
         if let Some(Resolution { width, height }) = self.resolution {

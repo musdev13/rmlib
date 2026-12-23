@@ -424,6 +424,14 @@ impl Instances {
             std::fs::remove_file(&file).map_err(InstanceError::io(&file))?;
             std::fs::write(&file, bytes).map_err(InstanceError::io(&file))?;
         }
+        // The copy has not been played
+        let played = staging.path().join(super::playtime::DIRECTORY);
+        match std::fs::remove_dir_all(&played) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound && !played.is_symlink() => {
+                return Err(InstanceError::io(&played)(e));
+            }
+            _ => {}
+        }
         write_config(staging.path(), &config, source.pack.as_ref())?;
         staging.commit()?;
         self.get(name)
@@ -441,9 +449,11 @@ impl Instances {
         }
         if metadata.file_type().is_symlink() {
             // A link to a directory is removed with `remove_dir` on Windows
-            return std::fs::remove_file(&dir)
+            std::fs::remove_file(&dir)
                 .or_else(|_| std::fs::remove_dir(&dir))
-                .map_err(InstanceError::io(&dir));
+                .map_err(InstanceError::io(&dir))?;
+            super::shortcut::forget(name, &dir);
+            return Ok(());
         }
         // Renamed first, so that a failure part way leaves no half instance behind
         let trash = tempfile::Builder::new()
@@ -452,6 +462,7 @@ impl Instances {
             .map_err(InstanceError::io(&self.root))?;
         let doomed = trash.path().join("instance");
         std::fs::rename(&dir, &doomed).map_err(InstanceError::io(&dir))?;
+        super::shortcut::forget(name, &dir);
         std::fs::remove_dir_all(&doomed).map_err(InstanceError::io(&doomed))
     }
 }

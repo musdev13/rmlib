@@ -78,6 +78,7 @@ pub(crate) async fn install_from(
     on_event(InstallEvent::Stage {
         stage: InstallStage::Java,
     });
+    let _lock = crate::core::dir_lock::shared(&[runtime_path]).await;
     let dir = component_dir(runtime_path, &req.component)
         .ok_or_else(|| ErrorType::Java(format!("invalid Java component '{}'", req.component)))?;
     eprintln!(

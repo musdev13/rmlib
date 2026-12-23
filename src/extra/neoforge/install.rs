@@ -119,6 +119,7 @@ pub(crate) async fn install_loader(
     maven_url: &str,
     output: InstallerOutput,
 ) -> Result<(), ErrorType> {
+    let _lock = crate::core::dir_lock::shared(&[versions_path, libs_path]).await;
     let parent = versions_path.join("modloaders/neoforge");
     std::fs::create_dir_all(&parent).map_err(with_path(&parent))?;
     let temp_dir = tempfile::tempdir_in(parent)?;

@@ -175,3 +175,30 @@ fn feature_rules_match_every_named_feature() {
         &["is_demo_user"]
     ));
 }
+
+#[cfg(unix)]
+#[test]
+fn a_wrapper_stands_before_java_and_variables_before_the_command() {
+    let tmp = TempDir::new("extras_wrapper");
+    let options = options(&tmp, MODERN);
+    let mut extras = LaunchExtras::default();
+    extras.wrapper = Some(vec!["env".into(), "A B".into()]);
+    extras.env = vec![("X_1".into(), "a b$c".into()), ("Y".into(), String::new())];
+    let argv = build_argv_with(&options, &extras, false).unwrap();
+    assert_eq!(argv[..3], ["env", "A B", "java"]);
+    let command = rmlib::core::run::build_command_with(&options, &extras, true).unwrap();
+    assert!(
+        command.starts_with("X_1=\"a b\\$c\" Y=\"\" env \"A B\" java "),
+        "{command}"
+    );
+
+    extras.wrapper = Some(vec!["rmlib-no-such-wrapper".into()]);
+    let error = build_argv_with(&options, &extras, false).unwrap_err();
+    assert!(error.contains("wrapper"), "{error}");
+
+    extras.wrapper = None;
+    for name in ["", "1X", "A-B", "A B", "A=B"] {
+        extras.env = vec![(name.into(), "1".into())];
+        assert!(build_argv_with(&options, &extras, false).is_err(), "{name}");
+    }
+}

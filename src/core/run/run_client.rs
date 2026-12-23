@@ -23,7 +23,7 @@ pub async fn run_client_with(
     extras: &LaunchExtras,
 ) -> Result<ExitStatus, String> {
     let argv = build_argv_with(opts, extras, false)?;
-    print_launch_info(opts, argv.first().map(String::as_str).unwrap_or("java"));
+    print_launch_info(opts, java_of(&argv, extras));
     println!(
         "{}: preparing launch sequence...",
         musutils::types::Status::Task.as_colored_str()
@@ -65,7 +65,7 @@ pub async fn run_client_to_log_with(
             .map_err(|e| format!("could not create log directory: {e}"))?;
     }
     let argv = build_argv_with(opts, extras, false)?;
-    print_launch_info(opts, argv.first().map(String::as_str).unwrap_or("java"));
+    print_launch_info(opts, java_of(&argv, extras));
     let game = spawn_client_with(opts, extras, true).await?;
     let mut log = match tokio::fs::File::create(&log_path).await {
         Ok(log) => log,
@@ -93,6 +93,12 @@ pub async fn run_client_to_log_with(
         .await
         .map_err(|e| format!("could not flush game log: {e}"))?;
     game.wait().await
+}
+
+// The wrapper stands before Java
+fn java_of<'a>(argv: &'a [String], extras: &LaunchExtras) -> &'a str {
+    let wrapper = extras.wrapper.as_deref().map_or(0, <[String]>::len);
+    argv.get(wrapper).map_or("java", String::as_str)
 }
 
 fn print_launch_info(opts: &LaunchOptions, java: &str) {

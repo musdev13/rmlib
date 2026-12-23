@@ -53,6 +53,7 @@ fn build(opts: &LaunchOptions, extras: &LaunchExtras, logs: bool) -> Result<Buil
     )
     .map_err(|e| format!("invalid library metadata: {e}"))?;
 
+    let wrapper = extras.command_prefix()?;
     let extras = extras.resolve(&version_data)?;
     let mut context = build_launch_context(
         &opts.version_id,
@@ -104,6 +105,7 @@ fn build(opts: &LaunchOptions, extras: &LaunchExtras, logs: bool) -> Result<Buil
     if let Some(first) = argv.first_mut() {
         *first = resolve_java_executable(custom_java.as_deref(), first).to_string();
     }
+    argv.splice(0..0, wrapper);
     Ok(BuiltCommand { argv })
 }
 
@@ -131,9 +133,10 @@ pub fn build_command_with(
     logs: bool,
 ) -> Result<String, String> {
     build(opts, extras, logs).map(|c| {
-        c.argv
-            .into_iter()
-            .map(super::assemble_command::quote)
+        let env = extras.env.iter().map(|(name, value)| {
+            format!("{name}={}", super::assemble_command::quote(value.clone()))
+        });
+        env.chain(c.argv.into_iter().map(super::assemble_command::quote))
             .collect::<Vec<_>>()
             .join(" ")
     })

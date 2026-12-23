@@ -28,7 +28,7 @@ pub use build_launch_context::build_launch_context;
 pub use check_rules::{check_rules, check_rules_with_features};
 pub use game_handle::{GameHandle, GameLine, GameStream, spawn_client, spawn_client_with};
 pub use get_library_group_artifact::get_library_group_artifact;
-pub use launch_extras::{LaunchExtras, QuickPlay, Resolution, ServerAddress};
+pub use launch_extras::{LaunchExtras, QuickPlay, Resolution, ServerAddress, is_env_name};
 pub use launch_options::LaunchOptions;
 pub use load_version_data::{VersionData, load_version_data};
 pub use parse_argument_list::{parse_argument_list, parse_argument_list_with_features};
