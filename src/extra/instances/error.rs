@@ -44,6 +44,8 @@ pub enum InstanceError {
     },
     Java(String),
     Launch(String),
+    /// A stop was asked for before the game was started.
+    Stopped,
     /// The backup of worlds before a launch failed: the game was not started.
     WorldBackup(super::worlds::WorldError),
     Pack(String),
@@ -91,6 +93,7 @@ impl fmt::Display for InstanceError {
             ),
             InstanceError::Java(msg) => write!(f, "java: {msg}"),
             InstanceError::Launch(msg) => f.write_str(msg),
+            InstanceError::Stopped => f.write_str("stopped before the game was started"),
             InstanceError::WorldBackup(e) => write!(f, "backup of worlds before launch: {e}"),
             InstanceError::Pack(msg) => write!(f, "modpack: {msg}"),
             InstanceError::Interrupted(name) => write!(

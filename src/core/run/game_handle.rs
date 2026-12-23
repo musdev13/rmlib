@@ -197,7 +197,7 @@ fn spawn_argv_with_keepalive(
 
 /// The processes started by `pid`, found through `/proc`.
 #[cfg(target_os = "linux")]
-fn descendants(pid: u32) -> Vec<u32> {
+pub(crate) fn descendants(pid: u32) -> Vec<u32> {
     let mut parents = Vec::new();
     let Ok(entries) = std::fs::read_dir("/proc") else {
         return Vec::new();
@@ -232,7 +232,7 @@ fn descendants(pid: u32) -> Vec<u32> {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn descendants(_pid: u32) -> Vec<u32> {
+pub(crate) fn descendants(_pid: u32) -> Vec<u32> {
     Vec::new()
 }
 

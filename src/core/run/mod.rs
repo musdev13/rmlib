@@ -5,6 +5,8 @@ mod build_command;
 mod build_launch_context;
 mod check_rules;
 mod game_handle;
+#[cfg(all(unix, feature = "instances"))]
+pub(crate) use game_handle::descendants;
 mod get_library_group_artifact;
 mod launch_extras;
 mod launch_options;

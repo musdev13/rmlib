@@ -63,6 +63,8 @@ Export, Prism import, wrappers, shortcuts, playtime and cleaning are in [sharing
 
 If `rml.json` has `world_backup_keep`, `launch` first backs up the changed [worlds](instances-worlds.md) and reports each with `LaunchOutput::WorldBackedUp`; a failure is `InstanceError::WorldBackup` and the game is not started. When the game exits with a failure, a line `[rml] game process exited with status: …` is added to the log files, for [crash analysis](instances-crash.md).
 
+`launch_stoppable` is `launch` with a `tokio::sync::mpsc` receiver of `Stop::Terminate` (`SIGTERM` to the game; Unix only) and `Stop::Kill`. It still waits for the game and records the playtime exactly; a stop sent before the game starts gives `InstanceError::Stopped`. A launcher should handle its signals this way, as `rml play` does: one that dies of them loses the time since the last save.
+
 Errors are the `InstanceError` enum. `prepare` and `launch` write nothing to stdout: progress arrives as events, Java installer messages go to stderr, and the NeoForge installer output is captured, with its last lines in the error if it fails. When passing the result to `build_command_with`, set `logs` to `true` to keep it that way.
 
 ## Snapshots and upgrades

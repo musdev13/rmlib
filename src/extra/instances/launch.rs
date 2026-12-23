@@ -5,14 +5,18 @@ use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
 use std::time::Duration;
 
+use tokio::sync::mpsc;
+
 use super::error::InstanceError;
 use super::install::{Events, Shared};
 use super::playtime::{HEARTBEAT, Session};
 use super::settings::load_launch_settings;
 use super::store::{Instance, Instances, Loader};
 use crate::core::config::Paths;
+#[cfg(unix)]
+use crate::core::run::descendants;
 use crate::core::run::{
-    GameLine, GameStream, LaunchExtras, LaunchOptions, spawn_client_with, split_args,
+    GameHandle, GameLine, GameStream, LaunchExtras, LaunchOptions, spawn_client_with, split_args,
 };
 use crate::core::version::install::InstallEvent;
 use crate::extra::profiles::{
@@ -339,12 +343,63 @@ fn create_log(path: &Path) -> Result<(PathBuf, std::fs::File), InstanceError> {
     Ok((path.to_path_buf(), file))
 }
 
+/// What a caller of [`launch_stoppable`] asks of the game.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stop {
+    /// Ask it to end: `SIGTERM` to it and to what a wrapper started. Elsewhere
+    /// than on Unix nothing is sent, and the game is only waited for.
+    Terminate,
+    /// Kill it.
+    Kill,
+}
+
+fn stop_game(game: &GameHandle, stop: Stop) {
+    match stop {
+        Stop::Kill => game.kill(),
+        Stop::Terminate => terminate(game),
+    }
+}
+
+#[cfg(unix)]
+fn terminate(game: &GameHandle) {
+    // A process that was waited for may have given its number away
+    if game.try_wait().is_some() {
+        return;
+    }
+    let Some(pid) = game.pid() else { return };
+    for pid in std::iter::once(pid).chain(descendants(pid)) {
+        if let Ok(pid) = libc::pid_t::try_from(pid)
+            && pid > 1
+        {
+            // SAFETY: no memory is involved; one process, never a group
+            unsafe { libc::kill(pid, libc::SIGTERM) };
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn terminate(_game: &GameHandle) {}
+
 /// Starts the game and waits for it. The output goes to `on_output`, to the latest log
 /// of the instance, and to `log_file` if given. The access token is masked in both files.
 pub async fn launch(
     prepared: &PreparedLaunch,
     log_file: Option<&Path>,
+    on_output: impl FnMut(LaunchOutput<'_>),
+) -> Result<ExitStatus, InstanceError> {
+    let (_, mut never) = mpsc::channel(1);
+    launch_stoppable(prepared, log_file, on_output, &mut never).await
+}
+
+/// [`launch`] that can be told to end the game through `stops`, and still waits for
+/// it and records the time played. A stop sent before the game is started gives
+/// [`InstanceError::Stopped`]. A launcher that handles signals uses this: one that
+/// dies of them loses the time since it was last saved.
+pub async fn launch_stoppable(
+    prepared: &PreparedLaunch,
+    log_file: Option<&Path>,
     mut on_output: impl FnMut(LaunchOutput<'_>),
+    stops: &mut mpsc::Receiver<Stop>,
 ) -> Result<ExitStatus, InstanceError> {
     // Short values such as "null" are no secrets and would mangle the text
     let token = Some(prepared.options.token.as_str()).filter(|t| t.len() >= 16);
@@ -355,6 +410,9 @@ pub async fn launch(
         |backup| (output.borrow_mut())(LaunchOutput::WorldBackedUp(backup)),
         |recovery| (output.borrow_mut())(LaunchOutput::WorldsRecovered(recovery)),
     )?;
+    if stops.try_recv().is_ok() {
+        return Err(InstanceError::Stopped);
+    }
     let game = spawn_client_with(&prepared.options, &prepared.extras, true)
         .await
         .map_err(InstanceError::Launch)?;
@@ -419,6 +477,7 @@ pub async fn launch(
                 on_output(LaunchOutput::Line(&line));
             }
             _ = heartbeat.tick() => beat(),
+            Some(stop) = stops.recv() => stop_game(&game, stop),
             _ = game.wait(), if !exited => exited = true,
             _ = tokio::time::sleep(DRAIN_TIMEOUT), if exited => break,
         }
@@ -428,6 +487,7 @@ pub async fn launch(
         tokio::select! {
             status = game.wait() => break status,
             _ = heartbeat.tick() => beat(),
+            Some(stop) = stops.recv() => stop_game(&game, stop),
         }
     };
     if let Some(session) = session {

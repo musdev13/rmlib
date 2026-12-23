@@ -439,6 +439,45 @@ fn launch_logs_the_output_without_the_token() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn a_launch_can_be_stopped() {
+    use rmlib::extra::instances::{Stop, launch_stoppable};
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = TempDir::new("inst_stop");
+    let _home = HomeGuard::new(tmp.path());
+    let java = tmp.write(
+        "java",
+        b"#!/bin/sh\ntrap 'echo asked; exit 7' TERM\necho ready\nwhile :; do sleep 0.1; done\n",
+    );
+    fs::set_permissions(&java, fs::Permissions::from_mode(0o755)).unwrap();
+    let instances = Instances::at(tmp.join("instances"));
+    instances.create("fun", &installed(&tmp)).unwrap();
+    let prepared = prepare(&instances, "fun", true).0.unwrap();
+    let (sender, mut stops) = tokio::sync::mpsc::channel(2);
+
+    // Asked before the start: nothing runs
+    sender.try_send(Stop::Terminate).unwrap();
+    let result = block_on(launch_stoppable(&prepared, None, |_| {}, &mut stops));
+    assert!(matches!(result, Err(InstanceError::Stopped)), "{result:?}");
+
+    let status = block_on(launch_stoppable(
+        &prepared,
+        None,
+        |output| {
+            if let rmlib::extra::instances::LaunchOutput::Line(line) = output
+                && line.text == "ready"
+            {
+                sender.try_send(Stop::Terminate).unwrap();
+            }
+        },
+        &mut stops,
+    ))
+    .unwrap();
+    assert_eq!(status.code(), Some(7));
+    assert_eq!(instances.playtime("fun").unwrap().launches, 1);
+}
+
 #[test]
 fn a_failed_launch_keeps_the_previous_logs() {
     let tmp = TempDir::new("inst_keep_log");

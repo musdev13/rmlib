@@ -31,7 +31,9 @@ pub use clean::{
 pub use error::InstanceError;
 #[cfg(feature = "modrinth")]
 pub use export::{ExportError, ExportOptions, ExportReport};
-pub use launch::{LaunchOutput, PlayEvent, PlayOptions, PreparedLaunch, launch};
+pub use launch::{
+    LaunchOutput, PlayEvent, PlayOptions, PreparedLaunch, Stop, launch, launch_stoppable,
+};
 #[cfg(feature = "modrinth")]
 pub use mrpack::PackImport;
 pub use name::{sanitize_name, validate_name};
