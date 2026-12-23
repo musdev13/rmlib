@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use super::archive::{self, Manifest, Tree};
 use super::error::WorldError;
 use super::in_use::in_use;
+use super::recover::{BACKUPS_LOCK, PARTIAL, busy};
 use crate::extra::instances::Instance;
 
 const BACKUPS: &str = "rml-backups/worlds";
@@ -158,6 +159,10 @@ impl Worlds {
         self.dir.join("saves")
     }
 
+    pub(super) fn backups_root(&self) -> PathBuf {
+        self.dir.join(BACKUPS)
+    }
+
     /// Where the backups of `world` are kept.
     pub fn backup_dir(&self, world: &str) -> Result<PathBuf, WorldError> {
         check_name(world)?;
@@ -255,13 +260,15 @@ impl Worlds {
         let tree = Tree::read(&path)?;
         let dir = self.backup_dir(world)?;
         std::fs::create_dir_all(&dir).map_err(WorldError::io(&dir))?;
+        // Keeps `recover` of another process off the partial file
+        let _busy = busy(&self.backups_root().join(BACKUPS_LOCK));
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default();
         let manifest = Manifest::new(world, now.as_millis() as u64, options.reason, &tree);
         // Removed again unless it gets its name
         let mut partial = tempfile::Builder::new()
-            .prefix(".partial-")
+            .prefix(PARTIAL)
             .tempfile_in(&dir)
             .map_err(WorldError::io(&dir))?;
         let temp = partial.path().to_path_buf();

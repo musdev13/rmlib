@@ -7,6 +7,7 @@ use super::archive;
 use super::backup::{BackupInfo, BackupOptions, BackupReason, Worlds, check_name};
 use super::error::WorldError;
 use super::in_use::in_use;
+use super::recover::{ASIDE, SAVES_LOCK, STAGING, busy};
 use crate::extra::instances::validate_name;
 
 #[derive(Debug, Clone, Default)]
@@ -88,9 +89,11 @@ impl Worlds {
             }
         }
         std::fs::create_dir_all(&saves).map_err(WorldError::io(&saves))?;
+        // Keeps `recover` of another process off the folders made here
+        let _busy = busy(&saves.join(SAVES_LOCK));
         // In `saves`, so that the swap is a rename on one file system
         let staging = tempfile::Builder::new()
-            .prefix(".rml-restore-")
+            .prefix(STAGING)
             .tempdir_in(&saves)
             .map_err(WorldError::io(&saves))?;
         let built = staging.path().join("world");
@@ -108,25 +111,33 @@ impl Worlds {
             None
         };
         if exists {
+            // Never removed by being dropped: between the renames it holds the world
             let aside = tempfile::Builder::new()
-                .prefix(".rml-old-")
+                .prefix(ASIDE)
                 .tempdir_in(&saves)
-                .map_err(WorldError::io(&saves))?;
-            let old = aside.path().join(name);
-            rename(&target, &old).map_err(WorldError::io(&target))?;
+                .map_err(WorldError::io(&saves))?
+                .keep();
+            let old = aside.join(name);
+            if let Err(error) = rename(&target, &old) {
+                let _ = std::fs::remove_dir(&aside);
+                return Err(WorldError::io(&target)(error));
+            }
             if let Err(error) = rename(&built, &target) {
                 return Err(match rename(&old, &target) {
-                    Ok(()) => WorldError::io(&target)(error),
-                    Err(e) => {
-                        // Never removed: this is the world
-                        let _ = aside.keep();
-                        WorldError::io(&old)(io::Error::new(
-                            e.kind(),
-                            format!("the world is left here, move it back by hand: {e}"),
-                        ))
+                    Ok(()) => {
+                        let _ = std::fs::remove_dir(&aside);
+                        WorldError::io(&target)(error)
                     }
+                    Err(e) => WorldError::io(&old)(io::Error::new(
+                        e.kind(),
+                        format!(
+                            "the world is left here, the next world command moves it back: {e}"
+                        ),
+                    )),
                 });
             }
+            // The world is in the safety backup; a failure leaves it for `recover`
+            let _ = std::fs::remove_dir_all(&aside);
         } else {
             // Renaming onto an empty directory would replace it
             if target.symlink_metadata().is_ok() {
@@ -186,8 +197,45 @@ mod tests {
             assert!(matches!(result, Err(WorldError::Io { .. })), "{result:?}");
             let text = std::fs::read_to_string(world.join("level.dat")).unwrap();
             assert_eq!(text, "current");
-            assert_eq!(entries(&tmp.path().join("saves")), ["w"]);
+            assert_eq!(entries(&tmp.path().join("saves")), [".rml-lock", "w"]);
         }
+    }
+
+    // The process dies between the two renames of the swap
+    #[test]
+    fn a_kill_in_the_swap_window_is_recovered() {
+        let tmp = tempfile::tempdir().unwrap();
+        let saves = tmp.path().join("saves");
+        let world = saves.join("w");
+        std::fs::create_dir_all(&world).unwrap();
+        std::fs::write(world.join("level.dat"), "backed up").unwrap();
+        let worlds = Worlds::at(tmp.path());
+        worlds.backup("w", &BackupOptions::default()).unwrap();
+        std::fs::write(world.join("level.dat"), "current").unwrap();
+
+        let calls = Cell::new(0);
+        let options = RestoreOptions {
+            replace: true,
+            ..Default::default()
+        };
+        let died = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            worlds.restore_with("w", &options, &|from, to| {
+                calls.set(calls.get() + 1);
+                assert!(calls.get() < 2, "killed");
+                std::fs::rename(from, to)
+            })
+        }));
+        assert!(died.is_err() && !world.exists());
+        // A killed process also leaves the unpacked copy
+        std::fs::create_dir_all(saves.join(".rml-restore-abc123/world")).unwrap();
+
+        let recovery = worlds.recover();
+        assert_eq!(recovery.restored, ["w"]);
+        assert!(recovery.kept.is_empty(), "{recovery:?}");
+        let text = std::fs::read_to_string(world.join("level.dat")).unwrap();
+        assert_eq!(text, "current");
+        assert_eq!(entries(&saves), [".rml-lock", "w"]);
+        assert!(worlds.recover().is_empty());
     }
 
     #[test]

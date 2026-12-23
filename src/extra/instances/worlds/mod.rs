@@ -8,9 +8,11 @@ mod backup;
 mod error;
 mod in_use;
 mod launch;
+mod recover;
 mod restore;
 
 pub use backup::{BackupInfo, BackupOptions, BackupReason, WorldInfo, Worlds};
 pub use error::WorldError;
 pub(super) use launch::before_launch;
+pub use recover::Recovery;
 pub use restore::{RestoreOptions, Restored};

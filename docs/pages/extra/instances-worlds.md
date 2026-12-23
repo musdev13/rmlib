@@ -35,6 +35,10 @@ Archives are `<game dir>/rml-backups/worlds/<world>/<id>.zip`, with the world un
 
 **Restore.** `restore` verifies and unpacks the archive into a temporary folder in `saves`, refusing unsafe paths, links, sizes that differ from the declared ones, more than 1,000,000 entries or 256 GiB. An existing world needs `replace` (else `WorldError::Exists`), is backed up, and is swapped with two renames; if the second fails it is moved back. A world folder that is a link is `WorldError::Symlink`. `as_name` restores under another name.
 
+**Interrupted operations.** `Worlds::recover()` returns a `Recovery`: a world that a killed restore had moved to `saves/.rml-old-*` returns to its name (`restored`), stale `.partial-*` archives and `.rml-restore-*` copies are deleted (`removed`), and a replaced world that no backup holds is left alone (`kept`). Running operations hold a shared lock (`saves/.rml-lock`, `rml-backups/worlds/.lock`), so their files are not touched. `recover` is not called by the other methods: call it before them. `launch` calls it and reports with `LaunchOutput::WorldsRecovered`.
+
+**Linked `saves`.** A `saves` directory that is a symbolic link is followed on purpose.
+
 **Setting.** `Instances::world_backup_keep(name)` and `set_world_backup_keep(name, keep)` store `world_backup_keep` in `rml.json`; [`launch`](instances.md#launching) follows it.
 
 Errors are the `WorldError` enum.

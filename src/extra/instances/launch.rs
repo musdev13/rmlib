@@ -292,6 +292,8 @@ pub enum LaunchOutput<'a> {
     },
     /// A world was backed up before the game started.
     WorldBackedUp(&'a super::worlds::BackupInfo),
+    /// Leftovers of an interrupted world operation were dealt with.
+    WorldsRecovered(&'a super::worlds::Recovery),
 }
 
 fn open_log(path: &Path) -> std::io::Result<std::fs::File> {
@@ -332,9 +334,13 @@ pub async fn launch(
 ) -> Result<ExitStatus, InstanceError> {
     // Short values such as "null" are no secrets and would mangle the text
     let token = Some(prepared.options.token.as_str()).filter(|t| t.len() >= 16);
-    super::worlds::before_launch(Path::new(&prepared.options.game_path), |backup| {
-        on_output(LaunchOutput::WorldBackedUp(backup))
-    })?;
+    // Both callbacks report through `on_output`
+    let output = std::cell::RefCell::new(&mut on_output);
+    super::worlds::before_launch(
+        Path::new(&prepared.options.game_path),
+        |backup| (output.borrow_mut())(LaunchOutput::WorldBackedUp(backup)),
+        |recovery| (output.borrow_mut())(LaunchOutput::WorldsRecovered(recovery)),
+    )?;
     let game = spawn_client_with(&prepared.options, &prepared.extras, true)
         .await
         .map_err(InstanceError::Launch)?;

@@ -6,6 +6,7 @@ use std::path::Path;
 use serde_json::{Map, Value};
 
 use super::backup::{BackupInfo, BackupOptions, BackupReason, Worlds};
+use super::recover::Recovery;
 use crate::extra::instances::{InstanceError, Instances};
 use crate::extra::profiles::DEFAULT_INSTANCE_FILE;
 
@@ -68,7 +69,13 @@ impl Instances {
 pub(in crate::extra::instances) fn before_launch(
     game_dir: &Path,
     mut made: impl FnMut(&BackupInfo),
+    mut recovered: impl FnMut(&Recovery),
 ) -> Result<(), InstanceError> {
+    // Whatever the settings: a killed restore may have left a world out of place
+    let recovery = Worlds::at(game_dir).recover();
+    if !recovery.is_empty() {
+        recovered(&recovery);
+    }
     // A game directory without rml.json has no settings
     if !game_dir.join(DEFAULT_INSTANCE_FILE).is_file() {
         return Ok(());

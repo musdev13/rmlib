@@ -31,6 +31,8 @@ fn entries(dir: &Path) -> Vec<String> {
                 .collect()
         })
         .unwrap_or_default();
+    // Lock files stay
+    names.retain(|n| !n.ends_with("lock"));
     names.sort();
     names
 }
@@ -382,4 +384,61 @@ fn the_setting_is_an_extra_key_of_rml_json() {
     assert_eq!(instances.get("fun").unwrap().config, fun.config);
     tmp.write("fun/rml.json", br#"{"world_backup_keep":"many"}"#);
     assert!(instances.world_backup_keep("fun").is_err());
+}
+
+#[test]
+fn stale_leftovers_are_removed_but_never_a_running_ones() {
+    let tmp = TempDir::new("w_stale");
+    world(&tmp, "w");
+    let worlds = Worlds::at(tmp.path());
+    worlds.backup("w", &manual()).unwrap();
+    let partial = tmp.write("rml-backups/worlds/w/.partial-abc123", b"half");
+    let staging = tmp.write("saves/.rml-restore-abc123/world/level.dat", b"copy");
+    let other = tmp.write("saves/.rml-restore-mine/notes.txt", b"not unpacked by rml");
+
+    // An operation of another process is running
+    let running = |path: &str| {
+        let file = File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(tmp.join(path))
+            .unwrap();
+        file.lock_shared().unwrap();
+        file
+    };
+    let saves = running("saves/.rml-lock");
+    let backups = running("rml-backups/worlds/.lock");
+    assert!(worlds.recover().is_empty());
+    assert!(partial.is_file() && staging.is_file());
+    drop((saves, backups));
+
+    let recovery = worlds.recover();
+    assert_eq!(recovery.removed.len(), 2, "{recovery:?}");
+    assert!(!partial.exists() && !staging.exists());
+    assert!(other.is_file());
+    assert_eq!(worlds.backups("w").unwrap().len(), 1);
+}
+
+#[test]
+fn a_replaced_world_is_deleted_only_if_a_backup_has_it() {
+    let tmp = TempDir::new("w_aside");
+    world(&tmp, "w");
+    let worlds = Worlds::at(tmp.path());
+    // A world that no backup holds, while another one has its name
+    let only = tmp.write("saves/.rml-old-aaaaaa/w/level.dat", b"only copy");
+    let recovery = worlds.recover();
+    assert_eq!(recovery.kept, [only.parent().unwrap()]);
+    assert!(only.is_file());
+    fs::remove_dir_all(tmp.join("saves/.rml-old-aaaaaa")).unwrap();
+
+    // Left behind although the swap was done
+    worlds.backup("w", &manual()).unwrap();
+    fs::create_dir(tmp.join("saves/.rml-old-bbbbbb")).unwrap();
+    fs::rename(tmp.join("saves/w"), tmp.join("saves/.rml-old-bbbbbb/w")).unwrap();
+    tmp.write("saves/w/level.dat", b"restored");
+    let recovery = worlds.recover();
+    assert!(recovery.restored.is_empty() && recovery.kept.is_empty());
+    assert!(!tmp.join("saves/.rml-old-bbbbbb").exists());
+    assert_eq!(read(&tmp, "saves/w/level.dat"), "restored");
 }
