@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use super::error::InstanceError;
 use super::install::{Events, Shared};
+use super::settings::load_launch_settings;
 use super::store::{Instance, Instances, Loader};
 use crate::core::config::Paths;
 use crate::core::run::{
@@ -14,7 +15,7 @@ use crate::core::run::{
 };
 use crate::core::version::install::InstallEvent;
 use crate::extra::profiles::{
-    Account, AccountWarning, DEFAULT_USERNAME, ProfileKind, find_profile,
+    Account, AccountWarning, DEFAULT_INSTANCE_FILE, DEFAULT_USERNAME, ProfileKind, find_profile,
 };
 
 const DEFAULT_RAM: &str = "4G";
@@ -107,6 +108,10 @@ impl Instances {
         };
         let jvm_args = split("jvm_args", &config.jvm_args)?;
         let game_args = split("game_args", &config.game_args)?;
+        let mut extras = play.extras.clone();
+        load_launch_settings(&instance.dir.join(DEFAULT_INSTANCE_FILE))?.apply(&mut extras)?;
+        // Before anything is downloaded: a missing wrapper stops the launch
+        extras.command_prefix().map_err(InstanceError::Launch)?;
 
         // Before anything is downloaded: a missing profile must not turn into offline play
         let ely = config.ely.unwrap_or(false);
@@ -182,6 +187,14 @@ impl Instances {
         let fabric = instance.config.fabric.clone();
         let neoforge = instance.config.neoforge.clone();
 
+        // `clean` must not remove what is being checked and installed
+        let _lock = crate::core::dir_lock::shared(&[
+            &shared.versions,
+            &shared.libs,
+            &shared.assets,
+            &shared.runtime,
+        ])
+        .await;
         let json = shared.minecraft(&version, events).await?;
         #[cfg(feature = "fabric")]
         if let Some(loader) = &fabric {
@@ -251,7 +264,7 @@ impl Instances {
         Ok(PreparedLaunch {
             latest_log: log_path(&instance),
             options,
-            extras: play.extras.clone(),
+            extras,
         })
     }
 }

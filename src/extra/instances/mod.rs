@@ -13,6 +13,7 @@ mod launch;
 #[cfg(feature = "modrinth")]
 mod mrpack;
 mod name;
+mod settings;
 pub(crate) mod snapshot;
 mod store;
 #[cfg(all(feature = "modrinth", feature = "resman-mods"))]
@@ -26,6 +27,7 @@ pub use launch::{LaunchOutput, PlayEvent, PlayOptions, PreparedLaunch, launch};
 #[cfg(feature = "modrinth")]
 pub use mrpack::PackImport;
 pub use name::{sanitize_name, validate_name};
+pub use settings::{LaunchSettings, load_launch_settings};
 pub use snapshot::{
     Change, KEEP_AUTOMATIC, RollbackPlan, RollbackReport, SnapshotError, SnapshotEvent,
     SnapshotInfo, SnapshotKind, Snapshots,
