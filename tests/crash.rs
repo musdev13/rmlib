@@ -1,0 +1,345 @@
+#![cfg(feature = "instances")]
+
+mod common;
+
+use std::fs::{self, File, FileTimes};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+use common::TempDir;
+use rmlib::extra::instances::crash::{
+    Analysis, Confidence, CrashCause, CrashContext, Finding, analyze, inspect, inspect_file, mask,
+    read_evidence,
+};
+
+fn fixture(name: &str) -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/crash")
+        .join(name);
+    fs::read_to_string(path).unwrap()
+}
+
+fn context() -> CrashContext {
+    let mut context = CrashContext::default();
+    context.instance = Some("fun".into());
+    context.game_dir = Some("/games/fun".into());
+    context
+}
+
+fn run(name: &str) -> Analysis {
+    analyze(&fixture(name), &context())
+}
+
+fn first(analysis: &Analysis, cause: CrashCause) -> &Finding {
+    analysis
+        .findings
+        .iter()
+        .find(|f| f.cause == cause)
+        .unwrap_or_else(|| panic!("no {cause:?} in {analysis:#?}"))
+}
+
+#[test]
+fn every_cause_is_recognised() {
+    use CrashCause::*;
+    for (file, cause, command) in [
+        ("java_version.log", WrongJava, Some("rml java install 21")),
+        ("legacy_java.log", WrongJava, Some("rml java install 8")),
+        ("fabric_java.log", WrongJava, Some("rml java install 21")),
+        (
+            "heap.txt",
+            OutOfMemory,
+            Some("rml instance edit fun --ram 6G"),
+        ),
+        (
+            "metaspace.log",
+            OutOfMemory,
+            Some("rml instance edit fun --jvm-args=-XX:MaxMetaspaceSize=512M"),
+        ),
+        (
+            "native_memory.log",
+            OutOfMemory,
+            Some("rml instance edit fun --ram 2G"),
+        ),
+        ("killed.log", Killed, Some("rml instance edit fun --ram 2G")),
+        (
+            "bad_xmx.log",
+            InvalidJvmOption,
+            Some("rml instance edit fun --ram 4G"),
+        ),
+        (
+            "bad_option.log",
+            InvalidJvmOption,
+            Some("rml instance edit fun --unset jvm-args"),
+        ),
+        (
+            "duplicates.log",
+            DuplicateMods,
+            Some("rml resman mods list --game-path /games/fun"),
+        ),
+        (
+            "mixin.log",
+            Mixin,
+            Some("rml resman mods disable lithium --game-path /games/fun"),
+        ),
+        (
+            "wrong_loader.log",
+            WrongLoader,
+            Some("rml resman mods list --game-path /games/fun"),
+        ),
+        (
+            "missing_class.txt",
+            MissingClass,
+            Some("rml resman mods disable entityculling --game-path /games/fun"),
+        ),
+        ("opengl.log", Graphics, None),
+        ("corrupt_jar.log", CorruptArchive, None),
+        (
+            "corrupt_world.log",
+            CorruptWorld,
+            Some("rml world list fun"),
+        ),
+        (
+            "corrupt_chunk.log",
+            CorruptWorld,
+            Some("rml world list fun"),
+        ),
+        ("auth.log", Authentication, Some("rml login ms refresh")),
+        ("hs_err_driver.log", NativeCrash, None),
+    ] {
+        let analysis = run(file);
+        assert!(!analysis.is_unknown(), "{file}: {analysis:#?}");
+        let found = first(&analysis, cause);
+        assert_eq!(found.command.as_deref(), command, "{file}: {found:#?}");
+        assert!(
+            !found.evidence.is_empty() && !found.fix.is_empty(),
+            "{file}"
+        );
+        assert_eq!(analysis.findings[0].confidence, found.confidence, "{file}");
+    }
+}
+
+#[test]
+fn details_of_the_findings() {
+    let java = run("java_version.log");
+    assert_eq!(
+        first(&java, CrashCause::WrongJava).summary,
+        "Java 21 is needed, the game ran on Java 17"
+    );
+    assert_eq!(
+        first(&run("mixin.log"), CrashCause::Mixin).mods,
+        ["lithium"]
+    );
+    assert_eq!(
+        first(&run("hs_err_driver.log"), CrashCause::Graphics).evidence,
+        "# C  [nvoglv64.dll+0xbdbe4]"
+    );
+    assert_eq!(
+        first(&run("corrupt_jar.log"), CrashCause::CorruptArchive).mods,
+        ["appleskin-fabric-3.0.jar"]
+    );
+    assert_eq!(
+        first(&run("duplicates.log"), CrashCause::DuplicateMods).mods[0],
+        "jei"
+    );
+}
+
+#[test]
+fn missing_dependencies_get_an_install_command() {
+    let fabric = run("fabric_missing.log");
+    let commands: Vec<_> = fabric
+        .findings
+        .iter()
+        .map(|f| (f.cause, f.command.clone().unwrap()))
+        .collect();
+    let install = |name: &str| {
+        (
+            CrashCause::MissingDependency,
+            format!(
+                "rml modrinth install {name} --game-path /games/fun --game-version 1.21.1 --loader fabric --deps"
+            ),
+        )
+    };
+    assert_eq!(commands, [install("fabric-api"), install("sodium")]);
+    assert_eq!(fabric.findings[0].mods, ["modmenu", "fabric-api"]);
+
+    for (file, needed) in [
+        ("neoforge_missing.log", "geckolib"),
+        ("neoforge_missing_report.txt", "curios"),
+    ] {
+        let analysis = run(file);
+        let found = first(&analysis, CrashCause::MissingDependency);
+        assert!(found.mods.contains(&needed.to_string()), "{found:?}");
+        assert!(
+            found.command.as_ref().unwrap().contains(needed),
+            "{found:?}"
+        );
+    }
+}
+
+#[test]
+fn incompatible_fabric_mods() {
+    let analysis = run("fabric_incompatible.log");
+    let summaries: Vec<_> = analysis.findings.iter().map(|f| &f.summary).collect();
+    assert_eq!(
+        summaries,
+        [
+            "mod iris does not work with the installed version of sodium",
+            "mod oldthing is for another Minecraft version",
+            "mod newer needs another Fabric Loader version",
+        ]
+    );
+}
+
+#[test]
+fn hints_are_not_presented_as_causes() {
+    for file in ["auth_offline.log", "non_fabric.log"] {
+        let analysis = run(file);
+        assert!(analysis.is_unknown(), "{file}: {analysis:#?}");
+        assert!(
+            analysis
+                .findings
+                .iter()
+                .all(|f| f.confidence == Confidence::Low)
+        );
+    }
+    let unknown = run("unknown.log");
+    assert!(unknown.findings.is_empty(), "{unknown:#?}");
+    assert!(unknown.is_unknown());
+    assert!(
+        unknown
+            .exceptions
+            .iter()
+            .any(|l| l.contains("NullPointerException")),
+        "{unknown:#?}"
+    );
+    // Warnings of a working game are not findings
+    let fine = analyze(
+        "[main/WARN]: Mixin apply for mod foo failed: nothing\n[main/WARN]: java.lang.ClassNotFoundException: a.B\n[main/INFO]: Stopping!",
+        &CrashContext::default(),
+    );
+    assert!(
+        fine.findings.is_empty() && fine.exceptions.is_empty(),
+        "{fine:#?}"
+    );
+}
+
+#[test]
+fn text_from_a_log_cannot_shape_a_command() {
+    let text = "Mod 'x' (a;rm) 1 requires any version of b$(id), which is missing!\n\
+                Mixin apply for mod --force failed x";
+    for finding in analyze(text, &context()).findings {
+        let command = finding.command.unwrap_or_default();
+        assert!(!command.contains([';', '$']), "{command}");
+        assert!(!command.contains("--force"), "{command}");
+    }
+}
+
+#[test]
+fn secrets_and_user_names_are_masked() {
+    let jwt = "eyJraWQiOiJhYyJ9.eyJ4dWlkIjoiMjUzNSJ9.c2lnbmF0dXJl";
+    let text = format!(
+        "java.lang.IllegalStateException: --accessToken {jwt} (Session ID is token:0123456789abcdef0123:aaaa) at /home/steve/.minecraft and C:\\Users\\Alex Doe\\x\u{1b}[31m"
+    );
+    let masked = mask(&text);
+    for secret in [jwt, "0123456789abcdef", "steve", "Alex", "\u{1b}"] {
+        assert!(!masked.contains(secret), "{masked}");
+    }
+    assert!(masked.contains("/home/<user>/.minecraft"), "{masked}");
+    let analysis = analyze(&text, &CrashContext::default());
+    assert!(!format!("{analysis:?}").contains("steve"));
+    assert_eq!(mask("the access_token is fine"), "the access_token is fine");
+}
+
+fn set_age(path: &Path, seconds: u64) {
+    let time = SystemTime::now() - Duration::from_secs(seconds);
+    File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_times(FileTimes::new().set_modified(time))
+        .unwrap();
+}
+
+fn put(tmp: &TempDir, path: &str, fixture_name: &str) -> PathBuf {
+    tmp.write(path, fixture(fixture_name).as_bytes())
+}
+
+#[test]
+fn an_old_report_is_not_taken_for_the_last_run() {
+    let tmp = TempDir::new("crash_old");
+    let old = put(&tmp, "crash-reports/crash-old.txt", "heap.txt");
+    set_age(&old, 3600);
+    let log = put(&tmp, "logs/rml-latest.log", "bad_xmx.log");
+    let previous = put(&tmp, "logs/latest.log", "mixin.log");
+    set_age(&previous, 3000);
+
+    let report = inspect(tmp.path(), &context()).unwrap();
+    assert_eq!(report.sources, std::slice::from_ref(&log));
+    assert_eq!(report.older, std::slice::from_ref(&old));
+    assert_eq!(report.analysis.findings.len(), 1, "{report:#?}");
+    assert_eq!(
+        report.analysis.findings[0].cause,
+        CrashCause::InvalidJvmOption
+    );
+    assert_eq!(report.analysis.findings[0].source, Some(log));
+
+    let alone = inspect_file(&old, &context()).unwrap();
+    assert_eq!(alone.analysis.findings[0].cause, CrashCause::OutOfMemory);
+}
+
+#[test]
+fn the_reports_of_the_last_run_are_read() {
+    let tmp = TempDir::new("crash_current");
+    let report_file = put(&tmp, "crash-reports/crash-now.txt", "heap.txt");
+    let native = put(&tmp, "hs_err_pid7.log", "hs_err_driver.log");
+    let log = put(&tmp, "logs/rml-latest.log", "unknown.log");
+    let report = inspect(tmp.path(), &context()).unwrap();
+    assert_eq!(report.sources, [report_file, native, log]);
+    assert!(report.older.is_empty());
+    assert!(
+        report
+            .analysis
+            .findings
+            .iter()
+            .any(|f| f.cause == CrashCause::OutOfMemory)
+    );
+}
+
+#[test]
+fn a_report_named_by_the_log_counts_and_a_newer_game_log_wins() {
+    let tmp = TempDir::new("crash_named");
+    let named = put(&tmp, "crash-reports/crash-named.txt", "heap.txt");
+    set_age(&named, 3600);
+    let rml = put(&tmp, "logs/rml-latest.log", "bad_xmx.log");
+    set_age(&rml, 1800);
+    let game = tmp.write(
+        "logs/latest.log",
+        b"#@!@# Game crashed! Crash report saved to: #@!@# /x/crash-reports/crash-named.txt\n",
+    );
+    let report = inspect(tmp.path(), &context()).unwrap();
+    assert_eq!(report.sources, [named, game]);
+}
+
+#[test]
+fn nothing_to_read() {
+    let tmp = TempDir::new("crash_none");
+    let report = inspect(tmp.path(), &context()).unwrap();
+    assert!(report.sources.is_empty());
+    assert!(report.analysis.findings.is_empty());
+    assert!(inspect_file(&tmp.join("none"), &context()).is_err());
+    assert!(inspect_file(tmp.path(), &context()).is_err());
+}
+
+#[test]
+fn large_and_broken_logs_are_read_in_parts() {
+    let tmp = TempDir::new("crash_large");
+    let mut bytes = b"Loading Minecraft 1.21.1 with Fabric Loader 0.16.9\n\xff\xfe\n".to_vec();
+    bytes.resize(bytes.len() + 8 * 1024 * 1024, b'x');
+    bytes.extend_from_slice(b"\njava.lang.OutOfMemoryError: Java heap space\n");
+    let path = tmp.write("big.log", &bytes);
+    let text = read_evidence(&path).unwrap();
+    assert!(text.len() < 6 * 1024 * 1024);
+    assert!(text.starts_with("Loading Minecraft"));
+    let report = inspect_file(&path, &context()).unwrap();
+    assert_eq!(report.analysis.findings[0].cause, CrashCause::OutOfMemory);
+}

@@ -1,0 +1,2 @@
+[stdout] [18:02:11] [Render thread/FATAL]: Unreported exception thrown!
+[stdout] java.lang.OutOfMemoryError: Metaspace

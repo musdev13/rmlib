@@ -1,0 +1,6 @@
+[stdout] [19:01:12] [Render thread/WARN]: @Mixin target net.irrelevant.Thing was not found foo.mixins.json:ThingMixin from mod foo
+[stdout] [19:01:14] [Render thread/FATAL]: Unreported exception thrown!
+[stdout] org.spongepowered.asm.mixin.transformer.throwables.MixinTransformerError: An unexpected critical error was encountered
+[stdout] 	at org.spongepowered.asm.mixin.transformer.MixinProcessor.applyMixins(MixinProcessor.java:392)
+[stdout] Caused by: org.spongepowered.asm.mixin.throwables.MixinApplyError: Mixin [lithium.mixins.json:ai.pathing.PathNodeMixin from mod lithium] from phase [DEFAULT] in config [lithium.mixins.json] FAILED during APPLY
+[stdout] Caused by: org.spongepowered.asm.mixin.injection.throwables.InvalidInjectionException: Critical injection failure: @Inject annotation on onInit could not find any targets matching 'method_1' in net.minecraft.class_4.

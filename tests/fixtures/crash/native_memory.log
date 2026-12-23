@@ -1,0 +1,3 @@
+[stdout] #
+[stdout] # There is insufficient memory for the Java Runtime Environment to continue.
+[stdout] # Native memory allocation (mmap) failed to map 2147483648 bytes for committing reserved memory.

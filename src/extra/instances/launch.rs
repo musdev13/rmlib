@@ -385,5 +385,18 @@ pub async fn launch(
             _ = tokio::time::sleep(DRAIN_TIMEOUT), if exited => break,
         }
     }
-    game.wait().await.map_err(InstanceError::Launch)
+    let status = game.wait().await.map_err(InstanceError::Launch)?;
+    // Only for a failed run: `crash` tells a killed game from the log
+    if !status.success() {
+        let entry = format!("[rml] game process exited with status: {status}\n");
+        for (path, file) in &mut logs {
+            if let Err(error) = file.write_all(entry.as_bytes()) {
+                on_output(LaunchOutput::LogFailed {
+                    path,
+                    error: &error,
+                });
+            }
+        }
+    }
+    Ok(status)
 }

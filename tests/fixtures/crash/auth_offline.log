@@ -1,0 +1,2 @@
+[stdout] [Render thread/WARN]: Failed to fetch user properties
+[stdout] com.mojang.authlib.exceptions.InvalidCredentialsException: Status: 401

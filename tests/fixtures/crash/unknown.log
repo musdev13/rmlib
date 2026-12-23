@@ -1,0 +1,5 @@
+[stdout] [Render thread/INFO]: Setting user: steve
+[stdout] [Render thread/FATAL]: Unreported exception thrown!
+[stdout] java.lang.NullPointerException: Cannot invoke "net.minecraft.class_1.method()" because "this.field" is null
+[stdout] 	at knot//net.minecraft.class_2.method_1(class_2.java:10)
+[rml] game process exited with status: exit status: 255

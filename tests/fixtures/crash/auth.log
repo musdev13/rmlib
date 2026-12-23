@@ -1,0 +1,2 @@
+[stdout] [Render thread/INFO]: Connecting to example.org, 25565
+[stdout] [Render thread/WARN]: Client disconnected with reason: Failed to log in: Invalid session (Try restarting your game and the launcher)
