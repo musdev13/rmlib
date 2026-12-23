@@ -104,10 +104,12 @@ Installs the selected runtime, skipping downloads when the installed files pass
 the manager's local verification.
 
 ```json
-{"component":"java-runtime-gamma","major":21,"runtime_path":null}
+{"component":"java-runtime-delta","major":21,"runtime_path":null}
 ```
 
-Returns JSON with `executable` and `already_installed`; returns `NULL` on error.
+Returns JSON with `executable` and `already_installed`; returns `NULL` on error,
+also when `component` is a Java of another `major`. Without `major`, it is taken from
+a standard `component`, else it is `8`.
 Install progress uses the standard event callback.
 
 ## `rmlib_java_install_for_version`
@@ -154,7 +156,7 @@ Repairs can choose `"provider": "mojang"`, `"adoptium"` or `"openjdk"`; omitted
 provider defaults to Mojang.
 
 ```json
-{"name":"java-runtime-gamma","runtime_path":null,"repair":true,"major":21}
+{"name":"java-runtime-delta","runtime_path":null,"repair":true,"major":21}
 ```
 
 Returns JSON with `name`, `missing`, `corrupt` and `repaired`; returns `NULL` on

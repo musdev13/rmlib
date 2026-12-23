@@ -110,7 +110,8 @@ JDK/JREs. Each `JavaInstall` has a selector `name`, `kind` (`Managed` or `System
 `component_for_major(major)` returns the default Mojang component for Java 8, 16, 17,
 21 or 25. Java 27 is available through `JavaProvider::Adoptium` or
 `JavaProvider::OpenJdk` with a selector such as `openjdk-27`. `install_java_runtime(component, major, runtime_path, on_event)` installs the
-runtime and skips network work if its executable and local metadata are healthy.
+runtime and skips network work if its executable and local metadata are healthy. A
+`component` of another `major` is an error.
 `install_java_runtime_with_provider` accepts `JavaProvider::Mojang`, `Adoptium` or
 `OpenJdk`. The latter two download Eclipse Temurin, an OpenJDK distribution, through
 the Adoptium API on supported Windows, Linux and macOS architectures.

@@ -12,6 +12,8 @@ pub use find_java::find_java;
 pub use install_java::install_java;
 pub use java_requirement::{JavaRequirement, required_java};
 pub use java_source::JavaProvider;
+#[cfg(feature = "ffi")]
+pub(crate) use manager::component_major;
 pub use manager::{
     JavaInstall, JavaInstallResult, JavaKind, JavaVerification, JavaVersionInstallResult,
     available_java, component_for_major, install_java_for_version, install_java_runtime,

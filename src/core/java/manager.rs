@@ -52,8 +52,8 @@ pub fn component_for_major(major: u32) -> Option<&'static str> {
     match major {
         8 => Some("jre-legacy"),
         16 => Some("java-runtime-alpha"),
-        17 => Some("java-runtime-beta"),
-        21 => Some("java-runtime-gamma"),
+        17 => Some("java-runtime-gamma"),
+        21 => Some("java-runtime-delta"),
         25 => Some("java-runtime-epsilon"),
         _ => None,
     }
@@ -71,6 +71,7 @@ where
 {
     let current = verify_java(component, runtime_path, false, Some(major), |_| {}).await?;
     if current.missing.is_empty() && current.corrupt.is_empty() {
+        check_major(component, major, runtime_path)?;
         let executable = find_java(component, runtime_path).ok_or_else(|| {
             ErrorType::Java(format!(
                 "no Java executable in {}",
@@ -93,6 +94,7 @@ where
         on_event,
     )
     .await?;
+    check_major(component, major, runtime_path)?;
     Ok(JavaInstallResult {
         executable,
         already_installed: false,
@@ -115,6 +117,7 @@ where
     }
     let current = verify_java(component, runtime_path, false, Some(major), |_| {}).await?;
     if current.missing.is_empty() && current.corrupt.is_empty() {
+        check_major(component, major, runtime_path)?;
         let executable = find_java(component, runtime_path).ok_or_else(|| {
             ErrorType::Java(format!(
                 "no Java executable in {}",
@@ -138,10 +141,26 @@ where
         on_event,
     )
     .await?;
+    check_major(component, major, runtime_path)?;
     Ok(JavaInstallResult {
         executable,
         already_installed: false,
     })
+}
+
+fn check_major(component: &str, major: u32, runtime_path: &Path) -> Result<(), ErrorType> {
+    let release = release_path(&runtime_path.join(component));
+    let installed = std::fs::read_to_string(release)
+        .ok()
+        .and_then(|content| runtime_major(&content));
+    match installed {
+        // Temurin has no Java 16
+        Some(17) if major == 16 => Ok(()),
+        Some(installed) if installed != major => Err(ErrorType::Java(format!(
+            "{component} is Java {installed}, not Java {major}"
+        ))),
+        _ => Ok(()),
+    }
 }
 
 /// Install the Java runtime required by a Minecraft version JSON document.
@@ -536,7 +555,7 @@ fn runtime_major(text: &str) -> Option<u32> {
     }
 }
 
-fn component_major(component: &str) -> Option<u32> {
+pub(crate) fn component_major(component: &str) -> Option<u32> {
     component
         .strip_prefix("adoptium-java-")
         .or_else(|| component.strip_prefix("openjdk-"))
@@ -545,7 +564,7 @@ fn component_major(component: &str) -> Option<u32> {
             [8, 16, 17, 21, 25]
                 .into_iter()
                 .find(|major| component_for_major(*major) == Some(component))
-                .or_else(|| (component == "java-runtime-delta").then_some(21))
+                .or_else(|| (component == "java-runtime-beta").then_some(17))
         })
 }
 
@@ -662,6 +681,39 @@ mod tests {
             [runtime.join("bin").join(java_exe), runtime.join("release")]
         );
         assert!(!report.repaired);
+    }
+
+    #[test]
+    fn majors_and_components_match_mojang() {
+        for (major, component) in [
+            (8, "jre-legacy"),
+            (16, "java-runtime-alpha"),
+            (17, "java-runtime-gamma"),
+            (21, "java-runtime-delta"),
+            (25, "java-runtime-epsilon"),
+        ] {
+            assert_eq!(component_for_major(major), Some(component));
+            assert_eq!(component_major(component), Some(major));
+        }
+        assert_eq!(component_major("java-runtime-beta"), Some(17));
+        assert_eq!(component_for_major(11), None);
+    }
+
+    #[tokio::test]
+    async fn install_java_runtime_rejects_a_component_of_another_major() {
+        let temp = tempfile::tempdir().unwrap();
+        let runtime = temp.path().join("java-runtime-gamma");
+        let java_exe = if cfg!(windows) { "java.exe" } else { "java" };
+        std::fs::create_dir_all(runtime.join("bin")).unwrap();
+        std::fs::write(runtime.join(".version"), "17.0.8").unwrap();
+        std::fs::write(runtime.join("release"), "JAVA_VERSION=\"17.0.8\"\n").unwrap();
+        std::fs::write(runtime.join("bin").join(java_exe), b"java").unwrap();
+
+        let error = install_java_runtime("java-runtime-gamma", 21, temp.path(), |_| {})
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("is Java 17, not Java 21"));
+        assert!(check_major("java-runtime-gamma", 16, temp.path()).is_ok());
     }
 
     #[tokio::test]
