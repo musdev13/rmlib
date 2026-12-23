@@ -29,6 +29,14 @@ pub fn build_launch_context(
 
     placeholders.insert("auth_access_token".to_string(), token.to_string());
 
+    placeholders.insert(
+        "auth_session".to_string(),
+        format!("token:{token}:{}", uuid.replace('-', "")),
+    );
+
+    // 1.7.3-1.8.9 parse it as JSON
+    placeholders.insert("user_properties".to_string(), "{}".to_string());
+
     placeholders.insert("user_type".to_string(), user_type.to_string());
 
     placeholders.insert("version_name".to_string(), version_id.to_string());

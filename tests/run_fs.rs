@@ -854,6 +854,30 @@ fn options_for(paths: &rmlib::core::run::LaunchPaths) -> LaunchOptions {
 }
 
 #[test]
+fn build_argv_fills_arguments_of_old_versions() {
+    let dir = TempDir::new("argv_old");
+    let mut version = minimal_version_json();
+    version.as_object_mut().unwrap().remove("arguments");
+    version["minecraftArguments"] =
+        json!("${auth_player_name} ${auth_session} --userProperties ${user_properties}");
+    let paths = make_paths_with_json(&dir, version);
+    let mut opts = options_for(&paths);
+    opts.uuid = "00000000-0000-0000-0000-000000000001".into();
+
+    let argv = build_argv(&opts, false).unwrap();
+
+    assert_eq!(
+        argv[argv.len() - 4..],
+        [
+            "Steve",
+            "token:token:00000000000000000000000000000001",
+            "--userProperties",
+            "{}"
+        ]
+    );
+}
+
+#[test]
 fn build_argv_end_to_end() {
     let dir = TempDir::new("build_argv");
     let paths = make_paths_with_json(&dir, minimal_version_json());

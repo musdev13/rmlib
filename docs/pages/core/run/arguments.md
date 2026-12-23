@@ -438,6 +438,8 @@ The launcher's `build_launch_context` populates `context.placeholders` with thes
 | `auth_uuid` | `uuid` |
 | `auth_access_token` | `token` |
 | `auth_xuid` | `xuid` |
+| `auth_session` | `token:<token>:<uuid without dashes>`, for versions before 1.7 |
+| `user_properties` | `{}`, for 1.7.3–1.8.9 |
 | `user_type` | `"msa"` or `"mojang"` (mojang when `ely`) |
 | `version_name` | `version_id` |
 | `version_type` | `version_json.type` (default `"release"`) |
