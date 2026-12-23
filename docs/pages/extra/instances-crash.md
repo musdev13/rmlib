@@ -28,3 +28,5 @@ A `Finding` has `cause` (`CrashCause`), `confidence` (`High`, `Medium`, `Low`), 
 `Analysis::is_unknown()` is true when there is nothing better than a `Low` hint; `exceptions` and `suspected_mods` then show what is there. Mod ids from the log are put into commands only if they are plain identifiers.
 
 The last run is that of the newer of `logs/rml-latest.log` and `logs/latest.log`. A crash report or `hs_err_pid*.log` belongs to it if the log names it or it was written after the log was created (or, where that time is unknown, at most two minutes before the last log line).
+
+A class of Forge, NeoForge or Fabric that is missing while another loader runs is reported as a mod for another loader (`High` when the loader is known, else `Medium`). A damaged jar under `mods` is to be reinstalled; `rml verify --repair` is suggested only for game files or when the file is not named.

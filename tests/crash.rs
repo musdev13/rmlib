@@ -92,7 +92,11 @@ fn every_cause_is_recognised() {
             Some("rml resman mods disable entityculling --game-path /games/fun"),
         ),
         ("opengl.log", Graphics, None),
-        ("corrupt_jar.log", CorruptArchive, None),
+        (
+            "corrupt_jar.log",
+            CorruptArchive,
+            Some("rml resman mods remove --file /games/fun/mods/appleskin-fabric-3.0.jar"),
+        ),
         (
             "corrupt_world.log",
             CorruptWorld,
@@ -109,7 +113,9 @@ fn every_cause_is_recognised() {
         let analysis = run(file);
         assert!(!analysis.is_unknown(), "{file}: {analysis:#?}");
         let found = first(&analysis, cause);
-        assert_eq!(found.command.as_deref(), command, "{file}: {found:#?}");
+        // Paths are joined with the separator of the system
+        let shown = found.command.as_ref().map(|c| c.replace('\\', "/"));
+        assert_eq!(shown.as_deref(), command, "{file}: {found:#?}");
         assert!(
             !found.evidence.is_empty() && !found.fix.is_empty(),
             "{file}"
@@ -342,4 +348,140 @@ fn large_and_broken_logs_are_read_in_parts() {
     assert!(text.starts_with("Loading Minecraft"));
     let report = inspect_file(&path, &context()).unwrap();
     assert_eq!(report.analysis.findings[0].cause, CrashCause::OutOfMemory);
+}
+
+fn found(name: &str, loader: &str, minecraft: &str) -> Analysis {
+    let mut context = context();
+    context.loader = Some(loader.into());
+    context.minecraft = Some(minecraft.into());
+    analyze(&fixture(name), &context)
+}
+
+#[test]
+fn fml_dependency_wordings() {
+    let analysis = found("tester/06_neoforge_missing.log", "neoforge", "1.21.1");
+    let finding = first(&analysis, CrashCause::MissingDependency);
+    assert_eq!(finding.mods, ["create", "architectury"]);
+    for line in [
+        "\tMod ID: 'b', Requested by: 'a', Expected range: '[1,)', Actual version: '[MISSING]'",
+        "\tMod Id: 'b', Requested by: 'a', Expected range: '[1,)', Actual: NONE",
+        "Mod §ea§r requires §6b§r 1.0 or above\n§7Currently, §6b§r§7 is §onot installed",
+    ] {
+        let line = line.replace("§6b§r§7 is §onot installed", "b is not installed");
+        let analysis = analyze(&line, &context());
+        assert_eq!(
+            first(&analysis, CrashCause::MissingDependency).mods,
+            ["a", "b"],
+            "{line}"
+        );
+    }
+}
+
+#[test]
+fn fabric_duplicates_name_both_files() {
+    let analysis = found("tester/07_duplicate_mod.log", "fabric", "1.20.1");
+    assert_eq!(
+        first(&analysis, CrashCause::DuplicateMods).mods,
+        [
+            "journeymap",
+            "journeymap-1.20.1-5.9.7-fabric.jar",
+            "journeymap-1.20.1-5.9.6-fabric.jar"
+        ]
+    );
+    let analysis = found("tester/05_fabric_incompatible.log", "fabric", "1.20.4");
+    first(&analysis, CrashCause::IncompatibleMods);
+}
+
+#[test]
+fn classes_of_another_loader() {
+    let analysis = found("tester/09_wrong_loader_mod.log", "fabric", "1.21.1");
+    let finding = first(&analysis, CrashCause::WrongLoader);
+    assert_eq!(finding.confidence, Confidence::High);
+    assert_eq!(analysis.findings.len(), 1, "{analysis:#?}");
+
+    let trace = "java.lang.NoClassDefFoundError: net/fabricmc/api/ModInitializer\n\tat TRANSFORMER/somemod@1.0/a.B.c(B.java:1)\n";
+    let mut context = context();
+    context.loader = Some("neoforge".into());
+    let analysis = analyze(trace, &context);
+    let finding = first(&analysis, CrashCause::WrongLoader);
+    assert_eq!(finding.mods, ["somemod"]);
+    assert!(
+        finding
+            .command
+            .as_ref()
+            .unwrap()
+            .contains("disable somemod")
+    );
+
+    // The loader's own classes, the old NeoForge packages and caught probes
+    for (loader, minecraft, text) in [
+        (
+            "fabric",
+            "1.21.1",
+            "java.lang.NoClassDefFoundError: net/fabricmc/x/Y",
+        ),
+        (
+            "neoforge",
+            "1.20.1",
+            "java.lang.NoClassDefFoundError: net/minecraftforge/x/Y",
+        ),
+        (
+            "fabric",
+            "1.21.1",
+            "[main/WARN]: Error loading class: net/minecraftforge/x/Y (java.lang.ClassNotFoundException: net/minecraftforge/x/Y)",
+        ),
+        (
+            "fabric",
+            "1.21.1",
+            "[main/WARN]: probe failed\njava.lang.ClassNotFoundException: net.neoforged.fml.ModList",
+        ),
+    ] {
+        context.loader = Some(loader.into());
+        context.minecraft = Some(minecraft.into());
+        let analysis = analyze(text, &context);
+        assert!(
+            analysis
+                .findings
+                .iter()
+                .all(|f| f.cause != CrashCause::WrongLoader),
+            "{text}: {analysis:#?}"
+        );
+    }
+}
+
+#[test]
+fn a_damaged_mod_is_reinstalled_not_repaired() {
+    let analysis = found("tester/12_corrupt_jar.log", "fabric", "1.20.1");
+    let finding = first(&analysis, CrashCause::CorruptArchive);
+    assert_eq!(finding.mods, ["fancymenu-3.0.1.jar"]);
+    assert_eq!(
+        finding.command.as_deref().unwrap().replace('\\', "/"),
+        "rml resman mods remove --file /games/fun/mods/fancymenu-3.0.1.jar"
+    );
+    let library = analyze(
+        "Invalid or corrupt jarfile /x/libraries/a/b/lib-1.jar",
+        &context(),
+    );
+    let finding = first(&library, CrashCause::CorruptArchive);
+    assert_eq!(finding.command, None);
+    assert!(finding.summary.contains("game file lib-1.jar"));
+}
+
+#[test]
+fn healthy_logs_stay_without_causes() {
+    for file in [
+        "tester/14_healthy_warnings.log",
+        "tester/15_healthy_mixin_debug.log",
+        "tester/17_healthy_clean_latest.log",
+    ] {
+        for loader in ["fabric", "neoforge"] {
+            let analysis = found(file, loader, "1.21.1");
+            assert!(analysis.findings.is_empty(), "{file}: {analysis:#?}");
+        }
+    }
+    let harmless = analyze(
+        "[main/INFO]: Duplicate mod entry merged\n[main/INFO]: Duplicate ID 'x' in x.jar\nDuplicate id value for 8!\nthis option is for Fabric users",
+        &context(),
+    );
+    assert!(harmless.findings.is_empty(), "{harmless:#?}");
 }

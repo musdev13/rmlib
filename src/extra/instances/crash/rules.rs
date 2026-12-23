@@ -58,6 +58,46 @@ fn after<'a>(line: &'a str, marker: &str) -> Option<&'a str> {
     line.find(marker).map(|at| &line[at + marker.len()..])
 }
 
+/// [`after`] ignoring the case; `marker` is lowercase.
+fn after_ci<'a>(line: &'a str, marker: &str) -> Option<&'a str> {
+    // ASCII lowercasing keeps every byte where it was
+    line.to_ascii_lowercase()
+        .find(marker)
+        .map(|at| &line[at + marker.len()..])
+}
+
+fn contains_ci(line: &str, marker: &str) -> bool {
+    after_ci(line, marker).is_some()
+}
+
+/// Progress messages, which do not report a failure.
+fn is_info(line: &str) -> bool {
+    ["/INFO]", "/DEBUG]", "/TRACE]"]
+        .iter()
+        .any(|level| line.contains(level))
+}
+
+/// Jars of the game and of the loaders, which stack traces name too.
+fn is_platform_jar(jar: &str) -> bool {
+    [
+        "client",
+        "server",
+        "minecraft",
+        "fabric-loader",
+        "neoforge",
+        "forge-",
+        "fmlcore",
+        "fmlloader",
+        "modlauncher",
+        "bootstraplauncher",
+        "securejarhandler",
+        "sponge-mixin",
+        "rt.jar",
+    ]
+    .iter()
+    .any(|start| jar.to_ascii_lowercase().starts_with(start))
+}
+
 /// The text up to the first of `ends`.
 fn until<'a>(text: &'a str, ends: &[char]) -> &'a str {
     text.split(|c| ends.contains(&c)).next().unwrap_or(text)
@@ -117,6 +157,15 @@ pub(super) fn suspected_mods(lines: &[&str]) -> Vec<String> {
         }
         if let Some(rest) = after(line, "TRANSFORMER/") {
             add_mod(&mut mods, until(rest, &['@', '/', ' ']));
+        }
+        // Fabric: "due to errors, provided by 'modid'"; NeoForge: "ModID: modid,"
+        for marker in ["provided by '", "ModID: "] {
+            if let Some(rest) = after(line, marker) {
+                let id = until(rest, &['\'', ',', ' ']);
+                if is_id(id) {
+                    add_mod(&mut mods, id);
+                }
+            }
         }
         // Names of injected methods: handler$abc000$modid$method
         for marker in ["handler$", "redirect$", "modify$", "wrapOperation$"] {
@@ -352,6 +401,9 @@ impl<'a> Rules<'a> {
             "Too small initial heap",
             "exceeds the maximum representable size",
             "Improperly specified VM option",
+            "Invalid thread stack size",
+            "Command-line option unrecognised",
+            "Could not create the Java Virtual Machine",
         ]) else {
             return;
         };
@@ -472,7 +524,9 @@ impl<'a> Rules<'a> {
         let mut mods = Vec::new();
         add_mod(&mut mods, by);
         add_mod(&mut mods, id);
-        if id == "minecraft" {
+        if id == "java" {
+            self.java(line, None, None, mods);
+        } else if id == "minecraft" {
             let command = self.disable(by);
             self.add(
                 CrashCause::IncompatibleMods,
@@ -522,50 +576,98 @@ impl<'a> Rules<'a> {
     fn neoforge_dependencies(&mut self) {
         for (i, line) in self.lines.iter().enumerate() {
             // Mod ID: 'a', Requested by: 'b', Expected range: '[1,)', Actual version: '[MISSING]'
-            if let (Some(id), Some(by)) = (after(line, "Mod ID: '"), after(line, "Requested by: '"))
-            {
-                let missing = line.contains("[MISSING]");
+            // Some loaders write "Mod Id:" and "Actual: NONE"
+            if let (Some(id), Some(by)) = (
+                after_ci(line, "mod id: '"),
+                after_ci(line, "requested by: '"),
+            ) {
+                let missing = [
+                    "[missing]",
+                    "actual: none",
+                    "actual version: 'none'",
+                    "actual version: 'null'",
+                    "actual: 'none'",
+                ]
+                .iter()
+                .any(|m| contains_ci(line, m));
                 self.neoforge_dependency(line, until(id, &['\'']), until(by, &['\'']), missing);
             }
-            // Crash reports: "Mod b requires a 1.0 or above" then "Currently, a is not installed"
+            // Crash reports and the error screen: "Mod b requires a 1.0 or above",
+            // then "Currently, a is not installed"
             if let Some(rest) = after(line, "Mod ")
-                && let Some((by, needs)) = rest.split_once(" requires ")
+                && let Some((by, needs)) = rest
+                    .split_once(" requires ")
+                    .or_else(|| rest.split_once(" only supports "))
                 && let Some(next) = self.lines[i + 1..]
                     .iter()
                     .take(3)
-                    .find(|l| l.contains("Currently, "))
+                    .find(|l| contains_ci(l, "currently, "))
                 && is_id(by)
             {
                 let id = until(needs, &[' ']);
                 if is_id(id) {
-                    self.neoforge_dependency(line, id, by, next.contains("is not installed"));
+                    self.neoforge_dependency(line, id, by, contains_ci(next, "is not installed"));
                 }
+            }
+            if contains_ci(line, "needs language provider") && !is_warning(line) {
+                let mods = jars(line);
+                let command = self.list_mods();
+                self.add(
+                    CrashCause::IncompatibleMods,
+                    Confidence::High,
+                    line,
+                    "a mod file is made for another loader version",
+                    mods,
+                    "get the release of the mod for this loader and game version, or remove it",
+                    command,
+                );
             }
         }
     }
 
     fn duplicates(&mut self) {
         for (i, line) in self.lines.iter().enumerate() {
-            let lower = line.to_lowercase();
-            if is_warning(line)
-                || !(lower.contains("duplicate mod")
-                    || lower.contains("duplicate versions for mod"))
-            {
+            let named = [
+                "duplicate mod",
+                "duplicate versions for mod",
+                "duplicate mandatory mod",
+            ]
+            .iter()
+            .any(|m| contains_ci(line, m));
+            // Fabric: "Duplicate ID 'x' found in a.jar and b.jar"
+            let in_files = after_ci(line, "duplicate id '").filter(|_| {
+                self.lines[i..]
+                    .iter()
+                    .take(3)
+                    .any(|l| contains_ci(l, ".jar"))
+            });
+            if is_warning(line) || is_info(line) || !(named || in_files.is_some()) {
                 continue;
             }
             let mut mods = Vec::new();
-            for next in self.lines[i..].iter().take(12) {
-                if let Some(id) = after(next, "Mod ID: '") {
+            if let Some(id) = in_files {
+                add_mod(&mut mods, until(id, &['\'']));
+            }
+            // A single-line message names everything itself; a list follows otherwise
+            let lines = if in_files.is_some() && jars(line).len() > 1 {
+                1
+            } else {
+                12
+            };
+            for next in self.lines[i..].iter().take(lines) {
+                if let Some(id) = after_ci(next, "mod id: '") {
                     add_mod(&mut mods, until(id, &['\'']));
                 }
-                if let Some(id) = after(next, "for mod id ") {
+                if let Some(id) = after_ci(next, "for mod id ") {
                     add_mod(
                         &mut mods,
                         until(id.trim_start_matches('\''), &['\'', ' ', ':']),
                     );
                 }
-                for jar in jars(next) {
-                    add_mod(&mut mods, &jar);
+                if !next.trim_start().starts_with("at ") {
+                    for jar in jars(next) {
+                        add_mod(&mut mods, &jar);
+                    }
                 }
             }
             let command = self.list_mods();
@@ -610,6 +712,8 @@ impl<'a> Rules<'a> {
                     || line.contains("MixinApplyError")
                     || line.contains("InvalidMixinException")
                     || line.contains("InvalidInjectionException")
+                    || line.contains("InjectionError: ")
+                    || line.contains("Critical injection failure")
                     || line.contains("MixinTransformerError")
                     || line.contains("MixinPreProcessorException"))
         };
@@ -662,16 +766,20 @@ impl<'a> Rules<'a> {
     fn wrong_loader(&mut self) {
         for (i, line) in self.lines.iter().enumerate() {
             let foreign = [
-                "is a Fabric mod and cannot be loaded",
-                "is for Fabric",
+                "is a fabric mod",
+                "is a quilt mod",
+                "is for fabric",
+                "is for forge",
+                "is for minecraft forge",
                 "brokenfile.fabric",
-                "is for Forge",
                 "brokenfile.minecraft_forge",
-                "is for an older version of NeoForge",
+                "is for an older version of neoforge",
             ]
             .iter()
-            .any(|m| line.contains(m));
-            if foreign {
+            .any(|m| contains_ci(line, m))
+                // Only about a file, not any sentence with these words
+                && (contains_ci(line, ".jar") || contains_ci(line, "cannot be loaded"));
+            if foreign && !is_warning(line) {
                 let mods = jars(line);
                 let command = self.list_mods();
                 let name = mods.first().cloned().unwrap_or_else(|| "a file".into());
@@ -708,6 +816,87 @@ impl<'a> Rules<'a> {
                     command,
                 );
             }
+        }
+    }
+
+    /// The level of the message a line of a stack trace belongs to.
+    fn in_warning(&self, at: usize) -> bool {
+        self.lines[..=at]
+            .iter()
+            .rev()
+            .take(60)
+            .find(|l| l.starts_with('['))
+            .is_some_and(|l| is_warning(l))
+    }
+
+    /// A class of another loader is absent: the mod was built for that loader.
+    fn foreign_classes(&mut self) {
+        let loader = self.context.loader.as_deref();
+        // NeoForge for 1.20.1 still had the packages of Forge
+        let old_neoforge = self.context.minecraft.as_deref() == Some("1.20.1");
+        let missing = |line: &str, package: &str| {
+            ["NoClassDefFoundError: ", "ClassNotFoundException: "]
+                .iter()
+                .filter_map(|m| after(line, m))
+                .any(|class| class.replace('.', "/").starts_with(package))
+        };
+        for (package, belongs) in [
+            ("net/minecraftforge/", "Forge"),
+            ("net/neoforged/", "NeoForge"),
+            ("net/fabricmc/", "Fabric"),
+        ] {
+            let native = match belongs {
+                "Forge" => loader == Some("neoforge") && old_neoforge,
+                "NeoForge" => loader == Some("neoforge"),
+                _ => loader == Some("fabric"),
+            };
+            if native {
+                continue;
+            }
+            let Some(at) = (0..self.lines.len()).find(|&i| {
+                let line = self.lines[i];
+                missing(line, package)
+                    && !is_warning(line)
+                    && !is_info(line)
+                    && !line.contains("Error loading class")
+                    && !self.in_warning(i)
+            }) else {
+                continue;
+            };
+            let trace = &self.lines[at.saturating_sub(10)..self.lines.len().min(at + 40)];
+            let mut mods = suspected_mods(trace);
+            for frame in trace.iter().filter(|l| l.trim_start().starts_with("at ")) {
+                for jar in jars(frame) {
+                    if !is_platform_jar(&jar) {
+                        add_mod(&mut mods, &jar);
+                    }
+                }
+            }
+            let command = match mods.iter().find(|m| is_id(m)) {
+                Some(id) => self.disable(id),
+                None => self.list_mods(),
+            };
+            let (confidence, summary) = if loader.is_some() {
+                (
+                    Confidence::High,
+                    format!("a mod made for {belongs} is running on another loader"),
+                )
+            } else {
+                (
+                    Confidence::Medium,
+                    format!("a mod needs {belongs}, which is not what runs"),
+                )
+            };
+            self.add(
+                CrashCause::WrongLoader,
+                confidence,
+                self.lines[at],
+                summary,
+                mods,
+                "replace the mod with its build for this loader, or disable it",
+                command,
+            );
+            return;
         }
     }
 
@@ -754,6 +943,7 @@ impl<'a> Rules<'a> {
             "GLX: Failed to create context",
             "Couldn't set pixel format",
             "No OpenGL context",
+            "Unable to initialize GLFW",
         ]) else {
             return;
         };
@@ -771,43 +961,86 @@ impl<'a> Rules<'a> {
     fn archives(&mut self) {
         let Some(at) = self.lines.iter().position(|l| {
             !is_warning(l)
+                && !is_info(l)
                 && [
-                    "zip END header not found",
-                    "invalid LOC header",
-                    "invalid CEN header",
-                    "Invalid or corrupt jarfile",
+                    "zip end header not found",
+                    "invalid loc header",
+                    "invalid cen header",
+                    "invalid or corrupt jarfile",
                     "error in opening zip file",
-                    "ZipException: invalid",
+                    "zipexception: invalid",
                 ]
                 .iter()
-                .any(|m| l.contains(m))
+                .any(|m| contains_ci(l, m))
         }) else {
             return;
         };
         let line = self.lines[at];
-        // The file is named on the line itself or just before it
-        let mods = self.lines[at.saturating_sub(3)..=at]
-            .iter()
-            .rev()
-            .map(|l| jars(l))
-            .find(|j| !j.is_empty())
-            .unwrap_or_default();
-        let command = match &self.context.minecraft {
-            Some(v)
-                if v.chars()
-                    .all(|c| c.is_ascii_alphanumeric() || ".-_".contains(c)) =>
+        // The file may be named before the exception or after its stack trace;
+        // the nearest line wins
+        let from = at.saturating_sub(3);
+        let to = self.lines.len().min(at + 12);
+        let mut near: Vec<usize> = (from..to)
+            .filter(|&i| !self.lines[i].trim_start().starts_with("at "))
+            .collect();
+        near.sort_by_key(|&i| i.abs_diff(at));
+        let named = near.into_iter().find_map(|i| {
+            let jar = jars(self.lines[i])
+                .into_iter()
+                .find(|j| !is_platform_jar(j))?;
+            Some((self.lines[i], jar))
+        });
+        let is_mod = named.as_ref().is_some_and(|(line, _)| {
+            ["mods/", "mods\\", "load mod", "mod file"]
+                .iter()
+                .any(|m| contains_ci(line, m))
+        });
+        let repair = self
+            .context
+            .minecraft
+            .as_deref()
+            .filter(|v| {
+                v.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || ".-_".contains(c))
+            })
+            .map(|v| format!("rml verify {v} --repair"));
+        let (summary, fix, command) = match &named {
+            Some((_, jar)) if is_mod => (
+                format!("the mod file {jar} is damaged or incomplete"),
+                "remove the file and install the mod again (`rml modrinth install`, or download it anew)",
+                self.context.game_dir.as_ref().map(|dir| {
+                    let file = dir.join("mods").join(jar);
+                    format!(
+                        "rml resman mods remove --file {}",
+                        quote(&super::mask::mask(&file.to_string_lossy()))
+                    )
+                }),
+            ),
+            Some((line, jar))
+                if ["libraries/", "libraries\\", "versions/", "versions\\"]
+                    .iter()
+                    .any(|m| line.contains(m)) =>
             {
-                Some(format!("rml verify {v} --repair"))
+                (
+                    format!("the game file {jar} is damaged or incomplete"),
+                    "repair the installation",
+                    repair,
+                )
             }
-            _ => None,
+            _ => (
+                "a jar or zip file is damaged or incomplete".to_string(),
+                "download the file again if it is a mod; `rml verify --repair` repairs only game files and libraries",
+                repair,
+            ),
         };
+        let mods = named.into_iter().map(|(_, jar)| jar).collect();
         self.add(
             CrashCause::CorruptArchive,
             Confidence::High,
             line,
-            "a jar or zip file is damaged or incomplete",
+            summary,
             mods,
-            "download the named mod again; for game files and libraries repair the installation",
+            fix,
             command,
         );
     }
@@ -818,6 +1051,8 @@ impl<'a> Rules<'a> {
             "Exception loading level",
             "Failed to load level",
             "Failed to read level data",
+            "Failed to load level.dat",
+            "Failed to load world data",
             "Loading NBT data",
             "Not in GZIP format",
             "Couldn't load chunk",
@@ -943,17 +1178,17 @@ pub(super) fn run(lines: &[&str], context: &CrashContext, suspected: &[String]) 
     rules.neoforge_dependencies();
     rules.duplicates();
     rules.wrong_loader();
+    rules.foreign_classes();
     rules.mixins();
     rules.graphics();
     rules.archives();
     rules.worlds();
     rules.native();
     // A missing class is only a symptom when a cause above explains it
-    if !rules
-        .findings
-        .iter()
-        .any(|f| f.confidence == Confidence::High)
-    {
+    if !rules.findings.iter().any(|f| {
+        f.confidence == Confidence::High
+            || f.cause == CrashCause::WrongLoader && f.confidence == Confidence::Medium
+    }) {
         rules.missing_classes();
     }
     rules.authentication();
