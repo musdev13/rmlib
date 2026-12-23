@@ -11,6 +11,13 @@ unsafe fn game_ref<'a>(game: *const RmlibGame) -> Result<&'a RmlibGame, String> 
     unsafe { game.as_ref() }.ok_or_else(|| "game handle is null".to_string())
 }
 
+fn write_exit_code(status: std::process::ExitStatus, exit_code: *mut i32) {
+    if !exit_code.is_null() {
+        // No code means the process was ended by a signal
+        unsafe { *exit_code = status.code().unwrap_or(-1) };
+    }
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rmlib_spawn_client(opts_json: *const c_char) -> *mut RmlibGame {
     let result = std::panic::catch_unwind(AssertUnwindSafe(|| {
@@ -63,12 +70,22 @@ pub unsafe extern "C" fn rmlib_game_kill(game: *const RmlibGame) -> i32 {
 pub unsafe extern "C" fn rmlib_game_wait(game: *const RmlibGame, exit_code: *mut i32) -> i32 {
     catch_i32(|| {
         let status = block_on(unsafe { game_ref(game) }?.wait())?;
-        if !exit_code.is_null() {
-            // No code means the process was ended by a signal
-            unsafe { *exit_code = status.code().unwrap_or(-1) };
-        }
+        write_exit_code(status, exit_code);
         Ok(())
     })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rmlib_game_try_wait(game: *const RmlibGame, exit_code: *mut i32) -> i32 {
+    let mut exited = false;
+    let result = catch_i32(|| {
+        if let Some(status) = unsafe { game_ref(game) }?.try_wait() {
+            write_exit_code(status?, exit_code);
+            exited = true;
+        }
+        Ok(())
+    });
+    if exited { 1 } else { result }
 }
 
 #[unsafe(no_mangle)]

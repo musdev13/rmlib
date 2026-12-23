@@ -378,6 +378,24 @@ int32_t rmlib_game_wait(const RmlibGame *game, int32_t *exit_code);
 | `0` | The game exited. |
 | `-1` | `game` is `NULL`, or waiting for the process failed. Message via `rmlib_last_error`. |
 
+## `rmlib_game_try_wait`
+
+```c
+int32_t rmlib_game_try_wait(const RmlibGame *game, int32_t *exit_code);
+```
+
+Checks whether the game has exited. Returns immediately, so it can be called from a UI thread.
+
+`exit_code` is the same as in `rmlib_game_wait` and is written only when the game has exited.
+
+### Returns
+
+| Value | Meaning |
+|---|---|
+| `1` | The game exited. |
+| `0` | The game is still running. |
+| `-1` | `game` is `NULL`, or waiting for the process failed. Message via `rmlib_last_error`. |
+
 ## `rmlib_game_free`
 
 ```c
