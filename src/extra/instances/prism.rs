@@ -455,6 +455,12 @@ impl Directory {
             return Ok(0);
         };
         let game = game.canonicalize().map_err(io(game))?;
+        // Else a prepared source could have any directory copied
+        if !game.starts_with(&self.root) || game == self.root {
+            return Err(PrismError::Unsafe(
+                "the game directory is a link that leads out of the instance".into(),
+            ));
+        }
         let mut budget = Budget::new();
         let mut ancestors = vec![game.clone()];
         let mut files = 0;

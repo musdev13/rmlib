@@ -179,4 +179,11 @@ fn links_that_leave_the_source_are_not_copied() {
         .filter(|s| matches!(s, Skipped::Link(_)))
         .count();
     assert_eq!(links, 3);
+
+    // The whole game directory as a link to somewhere else
+    fs::rename(&game, tmp.join("moved")).unwrap();
+    symlink(tmp.join("secret"), &game).unwrap();
+    let error = instances.import_prism(&source, Some("moved")).unwrap_err();
+    assert!(matches!(error, PrismError::Unsafe(_)), "{error}");
+    assert!(!instances.root().join("moved").exists());
 }
