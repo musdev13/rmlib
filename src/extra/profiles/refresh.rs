@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::core::auth::{get_profile, refresh_tokens};
+use crate::core::auth::{McProfile, get_profile, refresh_tokens};
 
 use super::dto::{Profile, ProfileKind};
 use super::error::ProfileError;
@@ -53,15 +53,22 @@ pub async fn refresh_ms_profile_at(
         }
     };
 
-    // The username stays: the file is looked up by it
-    profile.access_token = data.access_token;
-    profile.expires_at = Some(now.saturating_add(data.expires_in.unwrap_or(DEFAULT_TOKEN_SECS)));
-    profile.uuid = Some(data.uuid);
-    profile.xuid = Some(data.xuid);
-    profile.has_license = Some(data.has_license);
-
+    apply(&mut profile, data, now);
     save_profile_at(auth_dir, ProfileKind::Ms, &profile)?;
     Ok(profile)
+}
+
+// The username stays: the file is looked up by it
+fn apply(profile: &mut Profile, data: McProfile, now: u64) {
+    profile.xuid = Some(data.xuid);
+    profile.has_license = Some(data.has_license);
+    // Without a license these are placeholders
+    if data.has_license {
+        profile.access_token = data.access_token;
+        profile.expires_at =
+            Some(now.saturating_add(data.expires_in.unwrap_or(DEFAULT_TOKEN_SECS)));
+        profile.uuid = Some(data.uuid);
+    }
 }
 
 pub async fn refresh_ms_profile(username: &str) -> Result<Profile, ProfileError> {
@@ -70,7 +77,7 @@ pub async fn refresh_ms_profile(username: &str) -> Result<Profile, ProfileError>
 
 #[cfg(test)]
 mod tests {
-    use super::{Profile, needs_refresh};
+    use super::{McProfile, Profile, apply, needs_refresh};
 
     fn profile(expires_at: Option<u64>) -> Profile {
         Profile {
@@ -83,6 +90,40 @@ mod tests {
             refresh_token: None,
             expires_at,
         }
+    }
+
+    fn answer(has_license: bool) -> McProfile {
+        let value = |s: &str| if has_license { s } else { "no_license" }.to_string();
+        McProfile {
+            username: value("Renamed"),
+            uuid: value("new-uuid"),
+            access_token: value("new-token"),
+            xuid: "xuid".to_string(),
+            has_license,
+            expires_in: has_license.then_some(100),
+        }
+    }
+
+    #[test]
+    fn apply_updates_everything_but_the_username() {
+        let mut p = profile(Some(500));
+        apply(&mut p, answer(true), 1_000);
+        assert_eq!(p.username, "Musek");
+        assert_eq!(p.uuid.as_deref(), Some("new-uuid"));
+        assert_eq!(p.access_token, "new-token");
+        assert_eq!(p.expires_at, Some(1_100));
+        assert_eq!(p.has_license, Some(true));
+    }
+
+    #[test]
+    fn apply_without_a_license_keeps_the_uuid_and_token() {
+        let mut p = profile(Some(500));
+        p.uuid = Some("old-uuid".to_string());
+        apply(&mut p, answer(false), 1_000);
+        assert_eq!(p.uuid.as_deref(), Some("old-uuid"));
+        assert_eq!(p.access_token, "tok");
+        assert_eq!(p.has_license, Some(false));
+        assert!(needs_refresh(&p, 1_000));
     }
 
     #[test]

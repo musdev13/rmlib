@@ -2,7 +2,8 @@ use std::path::{Path, PathBuf};
 
 use super::install_java::install_java_with_provider;
 use super::java_source::JavaProvider;
-use super::{find_java, install_java, list_system_java, runtime_dir::component_dir};
+use super::runtime_dir::{component_dir, remove_abandoned_parts};
+use super::{find_java, install_java, list_system_java, mojang};
 use crate::core::version::ErrorType;
 use crate::core::version::install::InstallEvent;
 use std::io;
@@ -52,8 +53,8 @@ pub fn component_for_major(major: u32) -> Option<&'static str> {
     match major {
         8 => Some("jre-legacy"),
         16 => Some("java-runtime-alpha"),
-        17 => Some("java-runtime-beta"),
-        21 => Some("java-runtime-gamma"),
+        17 => Some("java-runtime-gamma"),
+        21 => Some("java-runtime-delta"),
         25 => Some("java-runtime-epsilon"),
         _ => None,
     }
@@ -71,6 +72,8 @@ where
 {
     let current = verify_java(component, runtime_path, false, Some(major), |_| {}).await?;
     if current.missing.is_empty() && current.corrupt.is_empty() {
+        check_major(component, major, runtime_path)?;
+        remove_abandoned_parts(&runtime_path.join(component));
         let executable = find_java(component, runtime_path).ok_or_else(|| {
             ErrorType::Java(format!(
                 "no Java executable in {}",
@@ -93,6 +96,7 @@ where
         on_event,
     )
     .await?;
+    check_major(component, major, runtime_path)?;
     Ok(JavaInstallResult {
         executable,
         already_installed: false,
@@ -115,6 +119,7 @@ where
     }
     let current = verify_java(component, runtime_path, false, Some(major), |_| {}).await?;
     if current.missing.is_empty() && current.corrupt.is_empty() {
+        check_major(component, major, runtime_path)?;
         let executable = find_java(component, runtime_path).ok_or_else(|| {
             ErrorType::Java(format!(
                 "no Java executable in {}",
@@ -138,10 +143,26 @@ where
         on_event,
     )
     .await?;
+    check_major(component, major, runtime_path)?;
     Ok(JavaInstallResult {
         executable,
         already_installed: false,
     })
+}
+
+fn check_major(component: &str, major: u32, runtime_path: &Path) -> Result<(), ErrorType> {
+    let release = release_path(&runtime_path.join(component));
+    let installed = std::fs::read_to_string(release)
+        .ok()
+        .and_then(|content| runtime_major(&content));
+    match installed {
+        // Temurin has no Java 16
+        Some(17) if major == 16 => Ok(()),
+        Some(installed) if installed != major => Err(ErrorType::Java(format!(
+            "{component} is Java {installed}, not Java {major}"
+        ))),
+        _ => Ok(()),
+    }
 }
 
 /// Install the Java runtime required by a Minecraft version JSON document.
@@ -212,7 +233,7 @@ pub fn available_java(runtime_path: &Path) -> Vec<JavaInstall> {
                     "bin/java"
                 })
             });
-            let version = std::fs::read_to_string(entry.path().join("release"))
+            let version = std::fs::read_to_string(release_path(&entry.path()))
                 .ok()
                 .and_then(|release| {
                     release.lines().find_map(|line| {
@@ -441,7 +462,7 @@ where
         })
     });
     let release = release_path(&dir);
-    let mut report = inspect_runtime(name, &marker, &release, &java);
+    let mut report = inspect_runtime(name, &dir, &release, &java).await?;
     if !repair || (report.missing.is_empty() && report.corrupt.is_empty()) {
         return Ok(report);
     }
@@ -469,7 +490,7 @@ where
     }
     let java = find_java(name, runtime_path).unwrap_or(java);
     let release = release_path(&dir);
-    report = inspect_runtime(name, &marker, &release, &java);
+    report = inspect_runtime(name, &dir, &release, &java).await?;
     report.repaired = true;
     Ok(report)
 }
@@ -478,18 +499,28 @@ fn release_path(dir: &Path) -> PathBuf {
     [
         dir.join("release"),
         dir.join("jre.bundle/Contents/Home/release"),
+        dir.join("Contents/Home/release"),
     ]
     .into_iter()
     .find(|path| path.is_file())
     .unwrap_or_else(|| dir.join("release"))
 }
 
-fn inspect_runtime(
+async fn inspect_runtime(
     name: &str,
-    marker: &Path,
+    dir: &Path,
     release: &Path,
     executable: &Path,
-) -> JavaVerification {
+) -> Result<JavaVerification, ErrorType> {
+    let owned = (name.to_owned(), dir.to_owned());
+    let paths = (release.to_owned(), executable.to_owned());
+    tokio::task::spawn_blocking(move || inspect_files(&owned.0, &owned.1, &paths.0, &paths.1))
+        .await
+        .map_err(|e| ErrorType::Java(format!("checking Java {name} failed: {e}")))
+}
+
+fn inspect_files(name: &str, dir: &Path, release: &Path, executable: &Path) -> JavaVerification {
+    let marker = &dir.join(".version");
     let mut report = JavaVerification {
         name: name.to_owned(),
         missing: Vec::new(),
@@ -514,8 +545,13 @@ fn inspect_runtime(
         }
         Err(_) => report.corrupt.push(release.to_path_buf()),
     }
+    let (missing, corrupt) = mojang::check_files(dir);
+    report.missing.extend(missing);
+    report.corrupt.extend(corrupt);
     report.missing.sort();
+    report.missing.dedup();
     report.corrupt.sort();
+    report.corrupt.dedup();
     report
 }
 
@@ -536,7 +572,7 @@ fn runtime_major(text: &str) -> Option<u32> {
     }
 }
 
-fn component_major(component: &str) -> Option<u32> {
+pub(crate) fn component_major(component: &str) -> Option<u32> {
     component
         .strip_prefix("adoptium-java-")
         .or_else(|| component.strip_prefix("openjdk-"))
@@ -545,7 +581,10 @@ fn component_major(component: &str) -> Option<u32> {
             [8, 16, 17, 21, 25]
                 .into_iter()
                 .find(|major| component_for_major(*major) == Some(component))
-                .or_else(|| (component == "java-runtime-delta").then_some(21))
+                .or_else(|| {
+                    let old = ["java-runtime-beta", "java-runtime-gamma-snapshot"];
+                    old.contains(&component).then_some(17)
+                })
         })
 }
 
@@ -662,6 +701,72 @@ mod tests {
             [runtime.join("bin").join(java_exe), runtime.join("release")]
         );
         assert!(!report.repaired);
+    }
+
+    #[tokio::test]
+    async fn verify_java_finds_a_changed_file() {
+        let temp = tempfile::tempdir().unwrap();
+        let runtime = temp.path().join("java-runtime-delta");
+        let java_exe = if cfg!(windows) { "java.exe" } else { "java" };
+        std::fs::create_dir_all(runtime.join("bin")).unwrap();
+        std::fs::write(runtime.join(".version"), "21.0.1").unwrap();
+        std::fs::write(runtime.join("release"), "JAVA_VERSION=\"21.0.1\"\n").unwrap();
+        std::fs::write(runtime.join("bin").join(java_exe), b"stub").unwrap();
+        let manifest = serde_json::json!({ "files": { format!("bin/{java_exe}"): {
+            "type": "file",
+            "downloads": { "raw": { "url": "http://127.0.0.1", "size": 4,
+                "sha1": "23524be9dba14bc2f1975b37f95c3381771595c8" } }
+        } } });
+        std::fs::write(runtime.join(".manifest.json"), manifest.to_string()).unwrap();
+        let verify = async || {
+            verify_java("java-runtime-delta", temp.path(), false, None, |_| {})
+                .await
+                .unwrap()
+        };
+
+        let report = verify().await;
+        assert_eq!(report.corrupt, [runtime.join("bin").join(java_exe)]);
+        assert!(report.missing.is_empty());
+
+        std::fs::write(runtime.join("bin").join(java_exe), b"java").unwrap();
+        assert!(verify().await.corrupt.is_empty());
+
+        std::fs::write(runtime.join(".manifest.json"), "{").unwrap();
+        assert_eq!(verify().await.corrupt, [runtime.join(".manifest.json")]);
+    }
+
+    #[test]
+    fn majors_and_components_match_mojang() {
+        for (major, component) in [
+            (8, "jre-legacy"),
+            (16, "java-runtime-alpha"),
+            (17, "java-runtime-gamma"),
+            (21, "java-runtime-delta"),
+            (25, "java-runtime-epsilon"),
+        ] {
+            assert_eq!(component_for_major(major), Some(component));
+            assert_eq!(component_major(component), Some(major));
+        }
+        assert_eq!(component_major("java-runtime-beta"), Some(17));
+        assert_eq!(component_major("java-runtime-gamma-snapshot"), Some(17));
+        assert_eq!(component_for_major(11), None);
+    }
+
+    #[tokio::test]
+    async fn install_java_runtime_rejects_a_component_of_another_major() {
+        let temp = tempfile::tempdir().unwrap();
+        let runtime = temp.path().join("java-runtime-gamma");
+        let java_exe = if cfg!(windows) { "java.exe" } else { "java" };
+        std::fs::create_dir_all(runtime.join("bin")).unwrap();
+        std::fs::write(runtime.join(".version"), "17.0.8").unwrap();
+        std::fs::write(runtime.join("release"), "JAVA_VERSION=\"17.0.8\"\n").unwrap();
+        std::fs::write(runtime.join("bin").join(java_exe), b"java").unwrap();
+
+        let error = install_java_runtime("java-runtime-gamma", 21, temp.path(), |_| {})
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("is Java 17, not Java 21"));
+        assert!(check_major("java-runtime-gamma", 16, temp.path()).is_ok());
     }
 
     #[tokio::test]

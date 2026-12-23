@@ -72,7 +72,7 @@ NUL-terminated UTF-8 string (e.g. `"~/rml/versions"`). The value is the **raw** 
 
 ### Errors
 
-Returns `NULL` and sets `rmlib_last_error` if the configuration cannot be loaded. The underlying Rust helper `get_versions_path()` panics on failure; the panic is caught by the FFI wrapper and reported as a `"panic: …"` message.
+Returns `NULL` and sets `rmlib_last_error` if the configuration cannot be loaded.
 
 ### Example (Python)
 

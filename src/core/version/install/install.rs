@@ -99,9 +99,6 @@ where
 
     let mut java_error = None;
     if opts.ijava {
-        on_event(InstallEvent::Stage {
-            stage: InstallStage::Java,
-        });
         let runtime_path = match &opts.runtime_path {
             Some(path) => Ok(musutils::fs::expand(path)),
             // Only the Java stage fails: the other paths may be given without a config

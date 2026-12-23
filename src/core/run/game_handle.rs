@@ -81,17 +81,8 @@ pub async fn spawn_client_with(
     extras: &LaunchExtras,
     capture_output: bool,
 ) -> Result<GameHandle, String> {
-    spawn(opts, extras, capture_output, false).await
-}
-
-/// `quiet` keeps the messages of the command builder off stdout.
-pub(crate) async fn spawn(
-    opts: &LaunchOptions,
-    extras: &LaunchExtras,
-    capture_output: bool,
-    quiet: bool,
-) -> Result<GameHandle, String> {
-    let argv = build_argv_with(opts, extras, quiet)?;
+    // Prints nothing: the messages of the command builder are for `run_client`
+    let argv = build_argv_with(opts, extras, true)?;
     let spawn_dir = musutils::fs::expand(opts.spawn_dir());
     #[cfg(feature = "ely")]
     let keep_alive: Option<Box<dyn Send>> = if opts.ely && opts.betafix {

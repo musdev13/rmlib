@@ -142,7 +142,8 @@ pub unsafe extern "C" fn rmlib_java_install_runtime(
     catch_cstr(|| {
         let options = parse_json_arg(opts_json)?;
         let component = get_str_field(&options, "component").ok_or("missing component")?;
-        let major = get_u32_field(&options, "major", 8);
+        let known_major = crate::core::java::component_major(&component).unwrap_or(8);
+        let major = get_u32_field(&options, "major", known_major);
         let provider = match get_str_field(&options, "provider")
             .as_deref()
             .unwrap_or("mojang")

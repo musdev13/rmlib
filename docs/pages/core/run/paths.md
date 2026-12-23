@@ -101,7 +101,7 @@ The parsed version and mod loader JSONs, plus the fields a launch needs from the
 | Field | Meaning |
 |---|---|
 | `version_json` | The version's `versions/<id>/<id>.json` parsed as JSON. |
-| `modloader_json` | The mod loader profile JSON (`fabric` / `neoforge`), if one was requested and found. |
+| `modloader_json` | The mod loader profile JSON (`fabric` / `neoforge`), if one was requested. |
 | `main_class` | The Java main class to launch. Takes the mod loader profile's `mainClass` if present, otherwise the version's. |
 | `asset_index_name` | The `assetIndex.id` field, or `"legacy"` if absent. |
 | `loader_libs_path` | The libraries directory the mod loader's libraries live in. `libs` for vanilla, `libs/modloaders/fabric` for Fabric, `libs/modloaders/neoforge` for NeoForge. |
@@ -138,16 +138,14 @@ Reads the version JSON, optionally reads a mod loader profile JSON, and returns 
 |---|---|---|---|
 | No mod loader | `None` | `version_json.mainClass` | `paths.libs` |
 | `fabric_version` given, profile exists | `Some(fabric profile)` | `fabric profile.mainClass` | `paths.libs/modloaders/fabric` |
-| `fabric_version` given, profile missing | `None` (warned) | `version_json.mainClass` | `paths.libs/modloaders/fabric` |
 | `neoforge_version` given, profile exists | `Some(neoforge profile)` | `neoforge profile.mainClass` | `paths.libs/modloaders/neoforge` |
-| `neoforge_version` given, profile missing | `None` (warned) | `version_json.mainClass` | `paths.libs/modloaders/neoforge` |
 
-Note that `loader_libs_path` **always** points at the mod loader directory when a version is requested, even if the profile is missing. That means `verify_libraries` (see [Classpath](classpath.md)) will look there for loader libraries; if the profile was missing, there is nothing to find.
+A requested profile that is missing is an error: the vanilla game would drop the blocks and items of mods from a world.
 
 ### Returns
 
 - `Ok(VersionData)` — everything parsed.
-- `Err(String)` — `failed to read client json: ...` (the version JSON is missing or unreadable), or `failed to parse client json: ...`, or `missing mainClass inside json` (no `mainClass` field in either the profile or the version JSON).
+- `Err(String)` — `failed to read client json: ...` (the version JSON is missing or unreadable), or `failed to parse client json: ...`, or `missing mainClass inside json` (no `mainClass` field in either the profile or the version JSON), or `Fabric <version> is not installed for <version_id>: no <path>` (the same for NeoForge).
 
 ```rust
 use rmlib::core::run::{prepare_paths, load_version_data};

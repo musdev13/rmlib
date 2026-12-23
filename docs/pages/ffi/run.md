@@ -251,7 +251,7 @@ rc = lib.rmlib_run_client(json.dumps(opts).encode())
 int32_t rmlib_run_client_to_log(const char *opts_json, const char *log_path);
 ```
 
-Like `rmlib_run_client`, but captures the game's stdout and stderr and writes them to `log_path` as `[stdout] ...` / `[stderr] ...` lines. It creates the parent directory when needed and blocks until the game exits. Returns `0` on success and `-1` on launch or log I/O errors; read the message with `rmlib_last_error`.
+Like `rmlib_run_client`, but captures the game's stdout and stderr and writes them to `log_path` as `[stdout] ...` / `[stderr] ...` lines. It expands `~`, creates the parent directory when needed and blocks until the game exits. The file is replaced once the game has started, so a failed launch keeps the previous log. Returns `0` on success and `-1` on launch or log I/O errors; read the message with `rmlib_last_error`.
 
 ## `rmlib_spawn_client`
 

@@ -57,7 +57,7 @@ Reads `javaVersion` from a version JSON. A JSON without it is an old version, an
 pub fn find_java(component: &str, runtime_path: &Path) -> Option<PathBuf>
 ```
 
-Returns the Java executable of an installed runtime: `<runtime_path>/<component>/bin/java` (`java.exe` on Windows), or the `jre.bundle` path of Mojang's macOS builds.
+Returns the Java executable of an installed runtime: `<runtime_path>/<component>/bin/java` (`java.exe` on Windows), or the path inside a macOS bundle: `jre.bundle/Contents/Home` of Mojang's builds and `Contents/Home` of Temurin.
 
 ### Behaviour
 
@@ -110,7 +110,8 @@ JDK/JREs. Each `JavaInstall` has a selector `name`, `kind` (`Managed` or `System
 `component_for_major(major)` returns the default Mojang component for Java 8, 16, 17,
 21 or 25. Java 27 is available through `JavaProvider::Adoptium` or
 `JavaProvider::OpenJdk` with a selector such as `openjdk-27`. `install_java_runtime(component, major, runtime_path, on_event)` installs the
-runtime and skips network work if its executable and local metadata are healthy.
+runtime and skips network work if its executable and local metadata are healthy. A
+`component` of another `major` is an error.
 `install_java_runtime_with_provider` accepts `JavaProvider::Mojang`, `Adoptium` or
 `OpenJdk`. The latter two download Eclipse Temurin, an OpenJDK distribution, through
 the Adoptium API on supported Windows, Linux and macOS architectures.
@@ -119,8 +120,10 @@ the Adoptium API on supported Windows, Linux and macOS architectures.
 installs the matching runtime.
 
 `verify_java(name, runtime_path, repair, major, on_event)` checks the runtime marker,
-executable and Java `release` metadata. With `repair = true`, it reinstalls a damaged
-rml-managed runtime. Supply `major` when the runtime metadata is missing and the
+executable and Java `release` metadata, and the SHA-1 of every file of a Mojang build.
+With `repair = true`, it downloads the damaged files of an rml-managed runtime again.
+Files are compared with `.manifest.json`; without it, like in Temurin builds and in
+runtimes installed by older versions of rmlib, only the first checks are done. Supply `major` when the runtime metadata is missing and the
 component name has no known default major. System Java can be checked but cannot be
 repaired through this API.
 
@@ -151,7 +154,7 @@ Downloads the runtime `req` into `<runtime_path>/<component>/` and returns its J
 |---|---|
 | `req` | The Java to install, usually from [`required_java`](#required_java). |
 | `runtime_path` | The directory with all runtimes. |
-| `soft` | If `true`, skip the install when the same build is already installed. If `false`, download it again. |
+| `soft` | If `true`, skip the install when the same build is already installed. If `false`, check its files and download only the missing and changed ones. Temurin builds are downloaded whole. |
 | `max_concurrent` | Max concurrent file downloads. Suggested `150`. |
 | `on_event` | Called with [`InstallEvent`](version-install.md#installevent)s: `Stage` with `InstallStage::Java`, then `Progress` per downloaded file. |
 
@@ -159,6 +162,7 @@ Downloads the runtime `req` into `<runtime_path>/<component>/` and returns its J
 
 - The source depends on the platform, see [Sources](#sources).
 - Every file is checked: SHA-1 for Mojang builds, SHA-256 of the archive for Temurin. Paths and link targets that would leave the runtime directory are rejected.
+- An installed Temurin build stays available until the archive of the new one is downloaded and checked.
 - On macOS and Linux, executables get their executable bit and the links of the runtime are created.
 - `on_event` is called from the task that awaits `install_java`, **never** concurrently.
 - Prints progress messages to stderr, like the rest of the install.
@@ -166,7 +170,7 @@ Downloads the runtime `req` into `<runtime_path>/<component>/` and returns its J
 ### Returns
 
 - `Ok(path)` — the Java executable of the installed runtime.
-- `Err(ErrorType::Java(msg))` — no build for this platform, a failed download, or a broken or unsafe runtime manifest or archive. Rerunning with `soft = true` keeps the files that were already downloaded.
+- `Err(ErrorType::Java(msg))` — no build for this platform, a failed download, or a broken or unsafe runtime manifest or archive. Rerunning keeps the files of a Mojang build that were already downloaded; a Temurin archive is downloaded again.
 - `Err(ErrorType::Http(_))` / `Err(ErrorType::Json(_))` — the runtime list could not be fetched or read.
 - `Err(ErrorType::Io(_))` — a directory or file of the runtime could not be written.
 
@@ -204,11 +208,12 @@ The x64 builds on ARM are what the official launcher does: old versions ship onl
 runtime_path/
 └── java-runtime-delta/
     ├── .version        # build name, written when the install is complete
+    ├── .manifest.json  # Mojang's file list, for `verify_java`
     ├── bin/java
     └── ...
 ```
 
-`.version` holds the build name (e.g. `21.0.7`). `install_java` removes it first and writes it last, so `find_java` never returns a half-installed runtime, and `soft` compares it with the latest build to skip the install.
+`.version` holds the build name (e.g. `21.0.7`). When there is something to download, `install_java` removes it first and writes it last, so `find_java` never returns a half-installed runtime, and `soft` compares it with the latest build to skip the install.
 
 ## Notes
 

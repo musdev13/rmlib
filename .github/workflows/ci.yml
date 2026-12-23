@@ -49,6 +49,32 @@ jobs:
           make test
           make test-ffi
 
+  tests-windows:
+    name: Rust tests (Windows)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout rmlib
+        uses: actions/checkout@v6
+        with:
+          path: rmlib
+
+      - name: Checkout musutils (dev)
+        uses: actions/checkout@v6
+        with:
+          repository: musdev13/musutils
+          ref: dev
+          path: musutils
+
+      - name: Setup Rust
+        uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          toolchain: stable
+
+      - name: Tests (all features)
+        working-directory: rmlib
+        run: cargo test --all-features
+
   docs:
     name: Docs build
     runs-on: ubuntu-latest

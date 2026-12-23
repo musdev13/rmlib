@@ -49,13 +49,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let versions = version::fetch_list().await?;
     println!("{} versions available", versions.len());
 
-    version::install::install(
-        Some("1.20.1".into()),
-        None,
-        None, None, None,
-        true, true, true, true,
-        150, 350,
-    ).await?;
+    version::install::install(&version::install::InstallOptions {
+        version_id: Some("1.20.1".into()),
+        ..Default::default()
+    })
+    .await?;
 
     Ok(())
 }
@@ -67,15 +65,13 @@ Launching the game:
 use rmlib::core::config;
 use rmlib::core::run::{LaunchOptions, run_client};
 
-let libs = config::get_libs_path();
 let opts = LaunchOptions {
     version_id: "1.20.1".to_string(),
     username: "Player".to_string(),
     ram_count: "4G".to_string(),
-    versions_path: config::get_versions_path(),
-    assets_path: config::get_assets_path(),
-    native_path: format!("{libs}/natives"),
-    libs_path: libs,
+    versions_path: config::get_versions_path()?,
+    assets_path: config::get_assets_path()?,
+    libs_path: config::get_libs_path()?,
     game_path: "~/.minecraft".to_string(),
     ..Default::default()
 };

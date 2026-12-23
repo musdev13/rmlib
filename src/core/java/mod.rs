@@ -8,23 +8,12 @@ mod runtime_dir;
 mod system_java;
 mod temurin;
 
-tokio::task_local! {
-    /// Set where stdout belongs to someone else: progress goes to stderr.
-    pub(crate) static REPORT_TO_STDERR: ();
-}
-
-fn report(line: String) {
-    if REPORT_TO_STDERR.try_with(|_| ()).is_ok() {
-        eprintln!("{line}");
-    } else {
-        println!("{line}");
-    }
-}
-
 pub use find_java::find_java;
 pub use install_java::install_java;
 pub use java_requirement::{JavaRequirement, required_java};
 pub use java_source::JavaProvider;
+#[cfg(feature = "ffi")]
+pub(crate) use manager::component_major;
 pub use manager::{
     JavaInstall, JavaInstallResult, JavaKind, JavaVerification, JavaVersionInstallResult,
     available_java, component_for_major, install_java_for_version, install_java_runtime,

@@ -133,7 +133,7 @@ Internally:
 ### Returns
 
 - `Ok(Vec<String>)` — `["java", …jvm args…, main_class, …game args…]`, with placeholders already substituted. With `java_path` set, the first element is that path.
-- `Err(String)` — one of the errors from `prepare_paths` (`client json not found at …`) or `load_version_data` (`failed to read client json: …`, `failed to parse client json: …`, `missing mainClass inside json`).
+- `Err(String)` — one of the errors from `prepare_paths` (`client json not found at …`) or `load_version_data` (`failed to read client json: …`, `failed to parse client json: …`, `missing mainClass inside json`, `Fabric … is not installed for …`).
 
 ### Example
 
@@ -236,7 +236,7 @@ Versions before 1.6 play sounds only from `<game_path>/resources`, so their asse
 | `opts` | The launch to start, see [`LaunchOptions`](#launchoptions). |
 | `capture_output` | If `true`, the game's stdout and stderr are read with [`GameHandle::next_line`](#gamehandlenext_line), stdin is closed, and on Windows no console window opens. If `false`, the game uses the stdin, stdout and stderr of the current process, as in `run_client`. |
 
-With `capture_output = true`, read the lines until `None` — unread lines accumulate in memory.
+With `capture_output = true`, read the lines until `None`. Up to 4096 lines wait in a queue; when it is full, the game stops at its next line of output until the lines are read.
 
 ### Returns
 
@@ -352,7 +352,7 @@ One line of the game's output. Derives `Debug`, `Clone`, `PartialEq`, `Eq`, `Ser
 
 ## Error handling
 
-`build_argv` / `build_command` return `Err(String)` when the version JSON is missing, unreadable or invalid, or when `mainClass` is absent. They never panic.
+`build_argv` / `build_command` return `Err(String)` when the version JSON is missing, unreadable or invalid, when `mainClass` is absent, or when the profile of the requested Fabric or NeoForge version is not installed. They never panic.
 
 `run_client` returns the same `Err(String)` from `build_argv`, plus spawn and wait errors, and `Ok(ExitStatus)` once the game exits.
 

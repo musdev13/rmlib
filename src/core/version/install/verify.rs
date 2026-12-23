@@ -16,7 +16,7 @@ pub struct InstallVerification {
     pub repaired: bool,
 }
 
-fn sha1_file(path: &Path) -> Result<String, ErrorType> {
+pub(crate) fn sha1_file(path: &Path) -> Result<String, ErrorType> {
     use std::io::Read;
     let mut file = std::fs::File::open(path).map_err(crate::core::version::with_path(path))?;
     let mut hasher = Sha1::new();

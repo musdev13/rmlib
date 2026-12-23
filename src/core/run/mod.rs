@@ -26,8 +26,6 @@ pub use build_classpath::{ClasspathData, build_classpath};
 pub use build_command::{build_argv, build_argv_with, build_command, build_command_with};
 pub use build_launch_context::build_launch_context;
 pub use check_rules::{check_rules, check_rules_with_features};
-#[cfg(feature = "instances")]
-pub(crate) use game_handle::spawn;
 pub use game_handle::{GameHandle, GameLine, GameStream, spawn_client, spawn_client_with};
 pub use get_library_group_artifact::get_library_group_artifact;
 pub use launch_extras::{LaunchExtras, QuickPlay, Resolution, ServerAddress};

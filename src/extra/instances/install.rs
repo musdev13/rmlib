@@ -260,7 +260,7 @@ impl Shared {
             version,
             java,
             MAVEN_URL,
-            InstallerOutput::Capture,
+            InstallerOutput::Silent,
         )
         .await?;
         Ok(())
@@ -291,9 +291,7 @@ impl Shared {
         let install = crate::core::java::install_java(&req, &self.runtime, true, 16, |event| {
             events(PlayEvent::Install(event))
         });
-        crate::core::java::REPORT_TO_STDERR
-            .scope((), install)
-            .await?;
+        install.await?;
         Ok(())
     }
 }

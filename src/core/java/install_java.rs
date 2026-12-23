@@ -354,6 +354,88 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn mojang_reinstall_downloads_only_changed_files() {
+        let java_sha1 = hex(&Sha1::new().chain_update(b"java").finalize());
+        let entry = json!({ "type": "file", "downloads": { "raw":
+            { "url": "{url}/java", "sha1": java_sha1, "size": 4 } } });
+        let url = mojang_server(json!({ "files": {
+            JAVA: entry, "lib/a.txt": entry, "lib/b.txt": entry
+        } }));
+        let runtime = temp_dir("mojang_reinstall");
+        let dir = runtime.join("java-runtime-delta");
+        let install = async || {
+            let downloaded = Mutex::new(0);
+            install_from(
+                JavaSource::Mojang(&["test-x64"]),
+                (&format!("{url}/all.json"), ""),
+                &requirement(21),
+                &runtime,
+                false,
+                4,
+                &|e| {
+                    if let InstallEvent::Progress { done, .. } = e {
+                        *downloaded.lock().unwrap() = done;
+                    }
+                },
+            )
+            .await
+            .unwrap();
+            downloaded.into_inner().unwrap()
+        };
+
+        assert_eq!(install().await, 3);
+        assert_eq!(mojang::check_files(&dir), (vec![], vec![]));
+        assert_eq!(install().await, 0);
+
+        std::fs::write(dir.join("lib/a.txt"), b"evil").unwrap();
+        std::fs::remove_file(dir.join("lib/b.txt")).unwrap();
+        assert_eq!(
+            mojang::check_files(&dir),
+            (vec![dir.join("lib/b.txt")], vec![dir.join("lib/a.txt")])
+        );
+        assert_eq!(install().await, 2);
+        assert_eq!(std::fs::read(dir.join("lib/a.txt")).unwrap(), b"java");
+        assert_eq!(mojang::check_files(&dir), (vec![], vec![]));
+        let _ = std::fs::remove_dir_all(&runtime);
+    }
+
+    #[tokio::test]
+    async fn mojang_reinstall_does_not_touch_an_unchanged_runtime() {
+        let java_sha1 = hex(&Sha1::new().chain_update(b"java").finalize());
+        let url = mojang_server(json!({ "files": {
+            JAVA: { "type": "file", "downloads": { "raw":
+                { "url": "{url}/missing", "sha1": java_sha1, "size": 4 } } }
+        } }));
+        let runtime = temp_dir("mojang_unchanged");
+        let dir = runtime.join("java-runtime-delta");
+        std::fs::create_dir_all(dir.join("bin")).unwrap();
+        std::fs::write(dir.join(JAVA), b"java").unwrap();
+        std::fs::write(dir.join(".version"), "21.0.1").unwrap();
+        let part = dir.join("bin/.java.part-1-0");
+        std::fs::write(&part, b"ja").unwrap();
+        let hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        let file = std::fs::File::options().write(true).open(&part).unwrap();
+        file.set_modified(hour_ago).unwrap();
+        drop(file);
+
+        let java = install_from(
+            JavaSource::Mojang(&["test-x64"]),
+            (&format!("{url}/all.json"), ""),
+            &requirement(21),
+            &runtime,
+            false,
+            4,
+            &|_| {},
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(java, dir.join(JAVA));
+        assert!(!part.exists());
+        let _ = std::fs::remove_dir_all(&runtime);
+    }
+
+    #[tokio::test]
     async fn mojang_install_rejects_links_outside_the_runtime() {
         let url = mojang_server(json!({ "files": {
             "bin/evil": { "type": "link", "target": "../../outside" }
@@ -406,16 +488,17 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn mojang_install_replaces_an_old_link_with_the_file() {
+        let java_sha1 = hex(&Sha1::new().chain_update(b"java").finalize());
         let url = mojang_server(json!({ "files": {
-            JAVA: { "type": "file", "executable": true,
-                "downloads": { "raw": { "url": "{url}/java", "size": 4 } } }
+            JAVA: { "type": "file", "executable": true, "downloads": { "raw":
+                { "url": "{url}/java", "sha1": java_sha1, "size": 4 } } }
         } }));
         let runtime = temp_dir("mojang_old_link");
         let java = runtime.join("java-runtime-delta").join(JAVA);
         let target = runtime.join("target");
         std::fs::create_dir_all(java.parent().unwrap()).unwrap();
-        // The size is right, but it is the size of the target
-        std::fs::write(&target, b"keep").unwrap();
+        // The content is right, but it is the content of the target
+        std::fs::write(&target, b"java").unwrap();
         std::os::unix::fs::symlink(&target, &java).unwrap();
 
         install_from(
@@ -432,7 +515,7 @@ mod tests {
 
         assert!(!java.is_symlink());
         assert_eq!(std::fs::read(&java).unwrap(), b"java");
-        assert_eq!(std::fs::read(&target).unwrap(), b"keep");
+        assert!(target.is_file());
         let _ = std::fs::remove_dir_all(&runtime);
     }
 
@@ -521,6 +604,41 @@ mod tests {
 
         assert!(err.to_string().contains("SHA-256 mismatch"), "got: {err}");
         assert!(!runtime.join("java-runtime-delta/bin").exists());
+        let _ = std::fs::remove_dir_all(&runtime);
+    }
+
+    #[tokio::test]
+    async fn a_failed_temurin_download_keeps_the_installed_java() {
+        let archive = tar_gz(&[("jdk/bin/java", b"new")]);
+        let url = temurin_server(archive, "00".repeat(32));
+        let runtime = temp_dir("temurin_keep");
+        let dir = runtime.join("java-runtime-delta");
+        let java = dir.join(JAVA);
+        std::fs::create_dir_all(java.parent().unwrap()).unwrap();
+        std::fs::write(&java, "old").unwrap();
+        std::fs::write(dir.join(".version"), "jdk-17.0.0+1").unwrap();
+
+        let err = install_from(
+            JavaSource::Temurin {
+                os: "linux",
+                arch: "aarch64",
+            },
+            ("", &format!("{url}/api")),
+            &requirement(17),
+            &runtime,
+            true,
+            4,
+            &|_| {},
+        )
+        .await
+        .unwrap_err();
+
+        assert!(err.to_string().contains("SHA-256 mismatch"), "got: {err}");
+        assert_eq!(
+            find_java("java-runtime-delta", &runtime),
+            Some(java.clone())
+        );
+        assert_eq!(std::fs::read(&java).unwrap(), b"old");
         let _ = std::fs::remove_dir_all(&runtime);
     }
 

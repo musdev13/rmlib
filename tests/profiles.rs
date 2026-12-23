@@ -214,6 +214,8 @@ fn rejects_path_traversal() {
         let err = profile_path_at(None, ProfileKind::Ely, bad).unwrap_err();
         assert!(matches!(err, ProfileError::Io(_)), "username {bad:?}");
     }
+    let colon = profile_path_at(None, ProfileKind::Ely, "a:b");
+    assert_eq!(colon.is_err(), cfg!(windows));
 }
 
 #[test]

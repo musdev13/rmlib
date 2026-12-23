@@ -9,7 +9,9 @@ use super::error::InstanceError;
 use super::install::{Events, Shared};
 use super::store::{Instance, Instances, Loader};
 use crate::core::config::Paths;
-use crate::core::run::{GameLine, GameStream, LaunchExtras, LaunchOptions, spawn, split_args};
+use crate::core::run::{
+    GameLine, GameStream, LaunchExtras, LaunchOptions, spawn_client_with, split_args,
+};
 use crate::core::version::install::InstallEvent;
 use crate::extra::profiles::{
     Account, AccountWarning, DEFAULT_USERNAME, ProfileKind, find_profile,
@@ -328,7 +330,7 @@ pub async fn launch(
 
     // Short values such as "null" are no secrets and would mangle the text
     let token = Some(prepared.options.token.as_str()).filter(|t| t.len() >= 16);
-    let game = spawn(&prepared.options, &prepared.extras, true, true)
+    let game = spawn_client_with(&prepared.options, &prepared.extras, true)
         .await
         .map_err(InstanceError::Launch)?;
     let mut exited = false;

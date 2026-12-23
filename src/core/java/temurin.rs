@@ -34,11 +34,11 @@ pub(crate) async fn install(
         .and_then(Value::as_str)
         .unwrap_or_default();
     if soft && is_installed(dir, name) {
-        super::report(format!(
+        eprintln!(
             "{}: Java {} is already installed",
             musutils::types::Status::Ok.as_colored_str(),
             name
-        ));
+        );
         return Ok(());
     }
     let package = release.pointer("/binary/package");
@@ -50,7 +50,6 @@ pub(crate) async fn install(
     };
     let (link, checksum) = (field("link")?, field("checksum")?);
 
-    forget_version(dir);
     let bytes = download_archive(link, dir).await?;
     on_event(InstallEvent::Progress {
         stage: InstallStage::Java,
@@ -65,6 +64,7 @@ pub(crate) async fn install(
     if !actual.eq_ignore_ascii_case(checksum) {
         return Err(ErrorType::Java(format!("SHA-256 mismatch for {link}")));
     }
+    forget_version(dir);
     // Unpacking takes a second or two, too long for a runtime thread
     let target = dir.to_path_buf();
     let zip_archive = link
