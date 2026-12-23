@@ -98,7 +98,15 @@ pub async fn spawn_client_with(
     #[cfg(not(feature = "ely"))]
     let keep_alive: Option<Box<dyn Send>> = None;
     prepare_resources(opts).await?;
-    spawn_argv_with_keepalive(&argv, &spawn_dir, capture_output, keep_alive)
+    let wrapped = extras.wrapper.as_ref().is_some_and(|w| !w.is_empty());
+    spawn_argv_with_keepalive(
+        &argv,
+        &spawn_dir,
+        &extras.env,
+        wrapped,
+        capture_output,
+        keep_alive,
+    )
 }
 
 #[cfg(test)]
@@ -107,12 +115,14 @@ pub(crate) fn spawn_argv(
     dir: &Path,
     capture_output: bool,
 ) -> Result<GameHandle, String> {
-    spawn_argv_with_keepalive(argv, dir, capture_output, None)
+    spawn_argv_with_keepalive(argv, dir, &[], false, capture_output, None)
 }
 
 fn spawn_argv_with_keepalive(
     argv: &[String],
     dir: &Path,
+    env: &[(String, String)],
+    wrapped: bool,
     capture_output: bool,
     keep_alive: Option<Box<dyn Send>>,
 ) -> Result<GameHandle, String> {
@@ -121,7 +131,10 @@ fn spawn_argv_with_keepalive(
         .ok_or_else(|| "empty command".to_string())?;
 
     let mut command = Command::new(program);
-    command.args(args).current_dir(dir);
+    command
+        .args(args)
+        .current_dir(dir)
+        .envs(env.iter().map(|(name, value)| (name, value)));
     if capture_output {
         command
             .stdin(Stdio::null())
@@ -131,9 +144,13 @@ fn spawn_argv_with_keepalive(
         #[cfg(windows)]
         command.creation_flags(CREATE_NO_WINDOW);
     }
-    let mut child = command
-        .spawn()
-        .map_err(|e| format!("failed to execute java process: {e}"))?;
+    let mut child = command.spawn().map_err(|e| {
+        if wrapped {
+            format!("failed to execute wrapper {program:?}: {e}")
+        } else {
+            format!("failed to execute java process: {e}")
+        }
+    })?;
 
     let (line_tx, line_rx) = mpsc::channel(4096);
     if let Some(out) = child.stdout.take() {
@@ -153,7 +170,15 @@ fn spawn_argv_with_keepalive(
         let result = tokio::select! {
             result = child.wait() => result,
             _ = kill_requested.notified() => {
+                // A wrapper that does not `exec` leaves the game as its child. They are
+                // looked up while the wrapper lives, and killed after it: else it
+                // could end with success first
+                let started = match child.id() {
+                    Some(pid) if wrapped => descendants(pid),
+                    _ => Vec::new(),
+                };
                 let _ = child.start_kill();
+                kill_all(&started).await;
                 child.wait().await
             }
         };
@@ -168,6 +193,58 @@ fn spawn_argv_with_keepalive(
         kill,
         status: status_rx,
     })
+}
+
+/// The processes started by `pid`, found through `/proc`.
+#[cfg(target_os = "linux")]
+fn descendants(pid: u32) -> Vec<u32> {
+    let mut parents = Vec::new();
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return Vec::new();
+    };
+    for entry in entries.flatten() {
+        let Some(child) = entry
+            .file_name()
+            .to_str()
+            .and_then(|n| n.parse::<u32>().ok())
+        else {
+            continue;
+        };
+        // `pid (name) state ppid ...`, and the name may hold spaces and brackets
+        let parent = std::fs::read_to_string(entry.path().join("stat"))
+            .ok()
+            .and_then(|stat| {
+                let rest = &stat[stat.rfind(')')? + 1..];
+                rest.split_whitespace().nth(1)?.parse::<u32>().ok()
+            });
+        if let Some(parent) = parent {
+            parents.push((child, parent));
+        }
+    }
+    let mut found = vec![pid];
+    let mut next = 0;
+    while next < found.len() {
+        let parent = found[next];
+        next += 1;
+        found.extend(parents.iter().filter(|p| p.1 == parent).map(|p| p.0));
+    }
+    found.split_off(1)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn descendants(_pid: u32) -> Vec<u32> {
+    Vec::new()
+}
+
+async fn kill_all(pids: &[u32]) {
+    if !pids.is_empty() {
+        let _ = Command::new("kill")
+            .arg("-KILL")
+            .args(pids.iter().map(u32::to_string))
+            .stderr(Stdio::null())
+            .status()
+            .await;
+    }
 }
 
 // Lines are split on '\n' and decoded lossily: the game may log in a non-UTF-8 code page
@@ -273,6 +350,36 @@ mod tests {
             .err()
             .unwrap();
         assert!(err.contains("failed to execute java process"), "got: {err}");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn variables_and_the_status_of_a_wrapped_game() {
+        let env = [("RMLIB_TEST".to_string(), "a b".to_string())];
+        // `sh -c 'exec "$0" "$@"'` is a wrapper that execs the rest
+        let mut argv = shell("exec \"$0\" \"$@\"");
+        argv.extend(shell("echo \"$RMLIB_TEST\"; exit 7"));
+        let game = spawn_argv_with_keepalive(&argv, &std::env::temp_dir(), &env, true, true, None)
+            .unwrap();
+        assert_eq!(game.next_line().await.unwrap().text, "a b");
+        assert_eq!(game.wait().await.unwrap().code(), Some(7));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn kill_reaches_the_game_behind_a_wrapper_that_stays() {
+        // The wrapper starts the game as a child and waits for it
+        let argv = shell("sleep 60; true");
+        let game =
+            spawn_argv_with_keepalive(&argv, &std::env::temp_dir(), &[], true, true, None).unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        game.kill();
+        // The output closes only when the child is gone too
+        let closed = tokio::time::timeout(std::time::Duration::from_secs(10), game.next_line())
+            .await
+            .expect("the child of the wrapper is still running");
+        assert_eq!(closed, None);
+        assert!(!game.wait().await.unwrap().success());
     }
 
     #[tokio::test]
