@@ -193,51 +193,49 @@ rmlib::core::config::init(false);
 ## `get_versions_path`
 
 ```rust
-pub fn get_versions_path() -> String
+pub fn get_versions_path() -> Result<String, ConfigError>
 ```
 
-Shorthand for `Paths::load().unwrap().versions`.
-
-**Panics** if the configuration cannot be loaded. Use `Paths::load()` if you need the error.
+Shorthand for `Paths::load()?.versions`.
 
 ```rust
-let versions = rmlib::core::config::get_versions_path();
+let versions = rmlib::core::config::get_versions_path()?;
 ```
 
 ## `get_libs_path`
 
 ```rust
-pub fn get_libs_path() -> String
+pub fn get_libs_path() -> Result<String, ConfigError>
 ```
 
-Shorthand for `Paths::load().unwrap().libs`. Panics on failure.
+Shorthand for `Paths::load()?.libs`.
 
 ```rust
-let libs = rmlib::core::config::get_libs_path();
+let libs = rmlib::core::config::get_libs_path()?;
 ```
 
 ## `get_assets_path`
 
 ```rust
-pub fn get_assets_path() -> String
+pub fn get_assets_path() -> Result<String, ConfigError>
 ```
 
-Shorthand for `Paths::load().unwrap().assets`. Panics on failure.
+Shorthand for `Paths::load()?.assets`.
 
 ```rust
-let assets = rmlib::core::config::get_assets_path();
+let assets = rmlib::core::config::get_assets_path()?;
 ```
 
 ## `get_auth_path`
 
 ```rust
-pub fn get_auth_path() -> String
+pub fn get_auth_path() -> Result<String, ConfigError>
 ```
 
-Shorthand for `Paths::load().unwrap().auth`. Panics on failure.
+Shorthand for `Paths::load()?.auth`.
 
 ```rust
-let auth = rmlib::core::config::get_auth_path();
+let auth = rmlib::core::config::get_auth_path()?;
 ```
 
 ## `get_runtime_path`
