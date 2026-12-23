@@ -7,6 +7,7 @@ use musutils::fs::config::{Config, ConfigError};
 
 const DEFAULT_AUTH_PATH: &str = "~/rml/auth";
 pub(crate) const DEFAULT_RUNTIME_PATH: &str = "~/rml/runtime";
+pub(crate) const DEFAULT_INSTANCES_PATH: &str = "~/rml/instances";
 
 pub static DEFAULT_PATHS_CONFIG: LazyLock<Value> = LazyLock::new(|| {
     json!({
@@ -14,7 +15,8 @@ pub static DEFAULT_PATHS_CONFIG: LazyLock<Value> = LazyLock::new(|| {
         "assets_path": "~/rml/assets",
         "libs_path": "~/rml/libs",
         "auth_path": DEFAULT_AUTH_PATH,
-        "runtime_path": DEFAULT_RUNTIME_PATH
+        "runtime_path": DEFAULT_RUNTIME_PATH,
+        "instances_path": DEFAULT_INSTANCES_PATH
     })
 });
 

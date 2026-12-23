@@ -7,7 +7,7 @@ The configuration file is a small JSON document stored under the platform config
 - Linux / macOS: `~/.config/rml/paths.json`
 - Windows: `%APPDATA%\rml\paths.json`
 
-It contains five string fields:
+It contains these string fields:
 
 ```json
 {
@@ -15,7 +15,8 @@ It contains five string fields:
   "assets_path": "~/rml/assets",
   "libs_path": "~/rml/libs",
   "auth_path": "~/rml/auth",
-  "runtime_path": "~/rml/runtime"
+  "runtime_path": "~/rml/runtime",
+  "instances_path": "~/rml/instances"
 }
 ```
 
@@ -46,7 +47,8 @@ The default configuration content, as a `serde_json::Value`:
   "assets_path": "~/rml/assets",
   "libs_path": "~/rml/libs",
   "auth_path": "~/rml/auth",
-  "runtime_path": "~/rml/runtime"
+  "runtime_path": "~/rml/runtime",
+  "instances_path": "~/rml/instances"
 }
 ```
 
@@ -57,6 +59,14 @@ use rmlib::core::config::DEFAULT_PATHS_CONFIG;
 
 let pretty = serde_json::to_string_pretty(&*DEFAULT_PATHS_CONFIG).unwrap();
 ```
+
+## `get_instances_path`
+
+```rust
+pub fn get_instances_path() -> Result<String, ConfigError>
+```
+
+`instances_path` from `paths.json`, or `~/rml/instances` when the file or the key is absent. The key is optional: `Paths` does not carry it and existing files stay valid.
 
 ## `Paths`
 

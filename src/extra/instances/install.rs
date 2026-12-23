@@ -1,0 +1,299 @@
+//! Finding out what an instance still needs, and installing only that.
+
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+
+use serde_json::Value;
+
+use super::error::InstanceError;
+use super::launch::PlayEvent;
+use crate::core::run::{dto::LaunchContext, resolve_environment, verify_libraries::artifacts};
+use crate::core::version::install::{InstallOptions, install_with};
+
+pub(super) type Events<'a> = &'a (dyn Fn(PlayEvent) + Send + Sync);
+
+/// The shared directories of one launch.
+pub(super) struct Shared {
+    pub versions: PathBuf,
+    pub assets: PathBuf,
+    pub libs: PathBuf,
+    pub runtime: PathBuf,
+    pub offline: bool,
+}
+
+fn read_json(path: &Path) -> Option<Value> {
+    serde_json::from_slice(&std::fs::read(path).ok()?).ok()
+}
+
+fn context() -> LaunchContext {
+    let env = resolve_environment();
+    LaunchContext {
+        my_os: env.my_os,
+        my_arch: env.my_arch,
+        placeholders: Default::default(),
+    }
+}
+
+/// Whether a library is absent, and whether there are natives to unpack.
+fn check_libraries(json: &Value, libs: &Path) -> Result<(bool, bool), InstanceError> {
+    let items = artifacts(json, &context()).map_err(InstanceError::io(libs))?;
+    let missing = items.iter().any(|a| !libs.join(&a.path).is_file());
+    Ok((missing, items.iter().any(|a| a.native)))
+}
+
+fn assets_missing(json: &Value, assets: &Path) -> bool {
+    let Some(index_id) = json["assetIndex"]["id"].as_str() else {
+        return false;
+    };
+    let index_path = assets.join("indexes").join(format!("{index_id}.json"));
+    let Some(index) = read_json(&index_path) else {
+        return true;
+    };
+    let Some(objects) = index["objects"].as_object() else {
+        return true;
+    };
+    let legacy = json["assets"]
+        .as_str()
+        .map(|a| a == "legacy" || a == "pre-1.6")
+        .unwrap_or(index_id == "legacy");
+    objects.iter().any(|(name, object)| {
+        let Some(hash) = object["hash"]
+            .as_str()
+            .filter(|h| h.is_ascii() && h.len() > 2)
+        else {
+            return true;
+        };
+        !assets.join("objects").join(&hash[..2]).join(hash).is_file()
+            || (legacy && !assets.join("virtual/legacy").join(name).is_file())
+    })
+}
+
+async fn run_install(opts: InstallOptions, events: Events<'_>) -> Result<(), InstanceError> {
+    Ok(install_with(&opts, |event| events(PlayEvent::Install(event))).await?)
+}
+
+impl Shared {
+    fn version_json(&self, id: &str) -> PathBuf {
+        self.versions.join(id).join(format!("{id}.json"))
+    }
+
+    fn options(&self) -> InstallOptions {
+        InstallOptions {
+            versions_path: Some(self.versions.clone()),
+            libs_path: Some(self.libs.clone()),
+            assets_path: Some(self.assets.clone()),
+            // Java has its own step: an instance may bring its own
+            ijava: false,
+            ..InstallOptions::default()
+        }
+    }
+
+    /// Installs what the version and the versions it inherits from lack.
+    /// Returns the version JSON with `javaVersion` taken along the chain.
+    pub(super) async fn minecraft(
+        &self,
+        version: &str,
+        events: Events<'_>,
+    ) -> Result<Value, InstanceError> {
+        let mut id = version.to_string();
+        let mut seen = HashSet::new();
+        let mut java = Value::Null;
+        loop {
+            if !crate::core::safe_name(&id) || !seen.insert(id.clone()) || seen.len() > 32 {
+                return Err(InstanceError::InvalidSettings(
+                    "invalid version inheritance".into(),
+                ));
+            }
+            let json = self.one_version(&id, events).await?;
+            if java.is_null() {
+                java = json["javaVersion"].clone();
+            }
+            match json["inheritsFrom"].as_str() {
+                Some(parent) => id = parent.to_string(),
+                None => break,
+            }
+        }
+        Ok(serde_json::json!({ "javaVersion": java }))
+    }
+
+    async fn one_version(&self, id: &str, events: Events<'_>) -> Result<Value, InstanceError> {
+        let path = self.version_json(id);
+        let announce = || {
+            events(PlayEvent::InstallingMinecraft {
+                version: id.to_string(),
+            })
+        };
+        let Some(json) = read_json(&path) else {
+            if self.offline {
+                return Err(InstanceError::NotInstalled(format!("Minecraft {id}")));
+            }
+            announce();
+            let opts = InstallOptions {
+                version_id: Some(id.to_string()),
+                ..self.options()
+            };
+            run_install(opts, events).await?;
+            return read_json(&path)
+                .ok_or_else(|| InstanceError::NotInstalled(format!("Minecraft {id}")));
+        };
+
+        let client = json["downloads"]["client"].is_object()
+            && !self.versions.join(id).join(format!("{id}.jar")).is_file();
+        let (libraries, natives) = check_libraries(&json, &self.libs)?;
+        let libraries = libraries || (natives && !self.libs.join("natives").join(id).is_dir());
+        let assets = assets_missing(&json, &self.assets);
+        if !(client || libraries || assets) {
+            return Ok(json);
+        }
+        if self.offline {
+            events(PlayEvent::MissingFiles(format!("Minecraft {id}")));
+            return Ok(json);
+        }
+        if json["id"].as_str() != Some(id) {
+            return Err(InstanceError::NotInstalled(format!(
+                "a part of the custom version {id}"
+            )));
+        }
+        announce();
+        // The local JSON: the version manifest is not needed
+        let opts = InstallOptions {
+            json_path: Some(path),
+            iclient: client,
+            ilibs: libraries,
+            iassets: assets,
+            ..self.options()
+        };
+        run_install(opts, events).await?;
+        Ok(json)
+    }
+
+    #[cfg(feature = "fabric")]
+    pub(super) async fn fabric(
+        &self,
+        minecraft: &str,
+        version: &str,
+        events: Events<'_>,
+    ) -> Result<(), InstanceError> {
+        use super::store::Loader;
+        use crate::core::version::ErrorType;
+
+        let path = self
+            .versions
+            .join("modloaders/fabric")
+            .join(minecraft)
+            .join(format!("{version}.json"));
+        let libs = self.libs.join("modloaders/fabric");
+        let announce = || {
+            events(PlayEvent::InstallingLoader {
+                loader: Loader::Fabric,
+                version: version.to_string(),
+            })
+        };
+        let what = || format!("Fabric Loader {version} for Minecraft {minecraft}");
+        if let Some(json) = read_json(&path) {
+            if !check_libraries(&json, &libs)?.0 {
+                return Ok(());
+            }
+            if self.offline {
+                events(PlayEvent::MissingFiles(what()));
+                return Ok(());
+            }
+            announce();
+            return crate::core::version::install::download_libraries(&json, &libs, "", 150, true)
+                .await
+                .map_err(|errors| {
+                    ErrorType::Incomplete {
+                        libraries: errors.len(),
+                        assets: 0,
+                    }
+                    .into()
+                });
+        }
+        if self.offline {
+            return Err(InstanceError::NotInstalled(what()));
+        }
+        announce();
+        Ok(
+            crate::extra::fabric::install_loader(&self.versions, &self.libs, minecraft, version)
+                .await?,
+        )
+    }
+
+    #[cfg(feature = "neoforge")]
+    pub(super) async fn neoforge(
+        &self,
+        minecraft: &str,
+        version: &str,
+        java: &Path,
+        events: Events<'_>,
+    ) -> Result<(), InstanceError> {
+        use super::store::Loader;
+        use crate::extra::neoforge::{InstallerOutput, MAVEN_URL, install_loader};
+
+        let path = self
+            .versions
+            .join("modloaders/neoforge")
+            .join(minecraft)
+            .join(version)
+            .join(format!("{version}.json"));
+        let libs = self.libs.join("modloaders/neoforge");
+        let what = || format!("NeoForge {version} for Minecraft {minecraft}");
+        if let Some(json) = read_json(&path) {
+            if !check_libraries(&json, &libs)?.0 {
+                return Ok(());
+            }
+            if self.offline {
+                events(PlayEvent::MissingFiles(what()));
+                return Ok(());
+            }
+        } else if self.offline {
+            return Err(InstanceError::NotInstalled(what()));
+        }
+        events(PlayEvent::InstallingLoader {
+            loader: Loader::NeoForge,
+            version: version.to_string(),
+        });
+        install_loader(
+            &self.versions,
+            &self.libs,
+            minecraft,
+            version,
+            java,
+            MAVEN_URL,
+            InstallerOutput::Capture,
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// The Java that runs a loader installer when the instance names none.
+    #[cfg(feature = "neoforge")]
+    pub(super) fn installed_java(&self, json: &Value) -> PathBuf {
+        let req = crate::core::java::required_java(json);
+        crate::core::java::find_java(&req.component, &self.runtime)
+            .or_else(|| crate::core::java::find_system_java(req.major))
+            .unwrap_or_else(|| "java".into())
+    }
+
+    /// Installs the Java the version asks for, unless one is already there.
+    pub(super) async fn java(&self, json: &Value, events: Events<'_>) -> Result<(), InstanceError> {
+        let req = crate::core::java::required_java(json);
+        if crate::core::java::find_java(&req.component, &self.runtime).is_some()
+            || crate::core::java::find_system_java(req.major).is_some()
+        {
+            return Ok(());
+        }
+        if self.offline {
+            events(PlayEvent::MissingFiles(format!("Java {}", req.major)));
+            return Ok(());
+        }
+        events(PlayEvent::InstallingJava { major: req.major });
+        let install = crate::core::java::install_java(&req, &self.runtime, true, 16, |event| {
+            events(PlayEvent::Install(event))
+        });
+        crate::core::java::REPORT_TO_STDERR
+            .scope((), install)
+            .await?;
+        Ok(())
+    }
+}

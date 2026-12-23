@@ -1,6 +1,5 @@
 use std::path::{Path, PathBuf};
 
-use musutils::http::async_downloader::{AsyncDownloader, HashAlgo};
 use musutils::http::get_json_str;
 use serde_json::Value;
 
@@ -8,6 +7,7 @@ use super::java_requirement::JavaRequirement;
 use super::runtime_dir::{
     VERSION_FILE, entry_path, forget_version, is_installed, link_stays_inside, write_version,
 };
+use crate::core::download::{Job, batch};
 use crate::core::version::install::{InstallEvent, InstallStage};
 use crate::core::version::{ErrorType, with_path};
 
@@ -35,11 +35,11 @@ pub(crate) async fn install(
         .and_then(Value::as_str)
         .unwrap_or_default();
     if soft && is_installed(dir, version) {
-        println!(
+        super::report(format!(
             "{}: Java {} is already installed",
             musutils::types::Status::Ok.as_colored_str(),
             version
-        );
+        ));
         return Ok(());
     }
     let manifest_url = entry
@@ -57,7 +57,7 @@ pub(crate) async fn install(
     let keep_existing = soft && !dir.join(VERSION_FILE).exists();
     forget_version(dir);
 
-    let mut downloader = AsyncDownloader::new(max_concurrent, HashAlgo::Sha1);
+    let mut jobs = Vec::new();
     let mut executables = Vec::new();
     let mut links = Vec::new();
     for (name, file) in files {
@@ -84,7 +84,11 @@ pub(crate) async fn install(
                 if keep_existing && whole {
                     continue;
                 }
-                downloader.push(url.to_string(), path, sha1, None, None);
+                jobs.push(Job {
+                    url: url.to_string(),
+                    path,
+                    sha1,
+                });
             }
             Some("link") => {
                 if let Some(target) = file.get("target").and_then(Value::as_str) {
@@ -108,7 +112,7 @@ pub(crate) async fn install(
             errors,
         })
     };
-    if let Err(errors) = downloader.join_with_progress(on_progress).await {
+    if let Err(errors) = batch(jobs, max_concurrent, on_progress).await {
         return Err(ErrorType::Java(format!(
             "{} runtime file(s) failed to download; rerun install to retry",
             errors.len()

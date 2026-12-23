@@ -28,10 +28,32 @@ fn rule_matches_os(filter: &Value, context: &LaunchContext) -> bool {
     true
 }
 
+/// A rule applies when every feature it names has the value it asks for.
+fn rule_matches_features(filter: &Value, enabled: &[&str]) -> bool {
+    filter.as_object().is_some_and(|features| {
+        features
+            .iter()
+            .all(|(name, wanted)| wanted.as_bool() == Some(enabled.contains(&name.as_str())))
+    })
+}
+
+/// [`check_rules_with_features`] with every launcher feature switched off.
 pub fn check_rules(rules: &[Value], context: &LaunchContext) -> bool {
+    check_rules_with_features(rules, context, &[])
+}
+
+/// Evaluates version JSON rules. `features` lists the enabled launcher features,
+/// such as `has_custom_resolution`; all others are off.
+pub fn check_rules_with_features(
+    rules: &[Value],
+    context: &LaunchContext,
+    features: &[&str],
+) -> bool {
     let mut allowed = false;
     for rule in rules {
-        if rule.get("features").is_some() {
+        if let Some(filter) = rule.get("features")
+            && !rule_matches_features(filter, features)
+        {
             continue;
         }
 

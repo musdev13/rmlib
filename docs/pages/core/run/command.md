@@ -360,3 +360,26 @@ One line of the game's output. Derives `Debug`, `Clone`, `PartialEq`, `Eq`, `Ser
 - [Classpath](classpath.md) — `build_classpath`
 - [Arguments](arguments.md) — `build_arguments`, `assemble_argv`
 - [Version installation](../version-install.md) — how to populate `versions/` before calling `run_client`
+
+## Launch extras
+
+`LaunchExtras` adds what `LaunchOptions` does not carry. Start from `LaunchExtras::default()` and set the fields you need:
+
+| Field | Effect |
+|---|---|
+| `quick_play` | `QuickPlay::Multiplayer(ServerAddress)` or `QuickPlay::Singleplayer(world)` |
+| `resolution` | Initial window size |
+| `demo` | Demo mode |
+| `quick_play_log` | `quickPlayPath` for versions that record quick play sessions |
+
+```rust
+use rmlib::core::run::{LaunchExtras, LaunchOptions, QuickPlay, build_argv_with};
+
+let mut extras = LaunchExtras::default();
+extras.quick_play = Some(QuickPlay::Multiplayer("example.org:25565".parse()?));
+let argv = build_argv_with(&LaunchOptions::default(), &extras, false)?;
+```
+
+`build_argv_with`, `build_command_with`, `spawn_client_with`, `run_client_with` and `run_client_to_log_with` take it; the functions without `_with` pass the default, which changes nothing.
+
+Version JSON rules with `features` are matched by `check_rules_with_features`. When a version has no rule for a request, the window size becomes `--width/--height`, a server `--server/--port` and the demo mode `--demo`. Opening a world has no such fallback and is an error before 1.20.

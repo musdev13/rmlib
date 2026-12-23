@@ -1,8 +1,25 @@
+use std::collections::VecDeque;
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, ExitStatus, Stdio};
 
 use crate::core::version::install::InstallOptions;
 use crate::core::version::{ErrorType, with_path};
+
+pub(crate) const MAVEN_URL: &str = "https://maven.neoforged.net/releases";
+/// How much of a captured installer log goes into the error.
+const TAIL_LINES: usize = 40;
+const TAIL_LINE_BYTES: usize = 500;
+
+/// Where the output of the NeoForge installer goes.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum InstallerOutput {
+    /// To the launcher's own stdout and stderr.
+    Inherit,
+    /// Nowhere; its end is part of the error if the installer fails.
+    #[cfg_attr(not(feature = "instances"), allow(dead_code))]
+    Capture,
+}
 
 pub async fn install(
     version_id: String,
@@ -14,8 +31,6 @@ pub async fn install(
     if !crate::core::safe_name(&version_id) || !crate::core::safe_name(&neoforge_version) {
         return Err(ErrorType::InvalidData("invalid version identifier".into()));
     }
-    let line = "";
-
     let soft = true;
     let iclient = true;
     let ilibs = true;
@@ -50,17 +65,39 @@ pub async fn install(
             assets_path_option,
         )?;
 
-    let parent = versions_path.join("modloaders/neoforge");
-    std::fs::create_dir_all(&parent).map_err(with_path(&parent))?;
-    let temp_dir = tempfile::tempdir_in(parent)?;
     let java = installed_java(&versions_path, &version_id).unwrap_or_else(|| "java".into());
-    run_installer(temp_dir.path(), &neoforge_version, &java, line).await?;
-    move_installed_files(
-        &temp_dir.path().join("fakemc"),
+    install_loader(
         &versions_path,
         &libs_path,
         &version_id,
         &neoforge_version,
+        &java,
+        MAVEN_URL,
+        InstallerOutput::Inherit,
+    )
+    .await
+}
+
+/// The loader part of [`install`]: downloads and runs the installer with `java`.
+pub(crate) async fn install_loader(
+    versions_path: &Path,
+    libs_path: &Path,
+    version_id: &str,
+    neoforge_version: &str,
+    java: &Path,
+    maven_url: &str,
+    output: InstallerOutput,
+) -> Result<(), ErrorType> {
+    let parent = versions_path.join("modloaders/neoforge");
+    std::fs::create_dir_all(&parent).map_err(with_path(&parent))?;
+    let temp_dir = tempfile::tempdir_in(parent)?;
+    run_installer(temp_dir.path(), neoforge_version, java, maven_url, output).await?;
+    move_installed_files(
+        &temp_dir.path().join("fakemc"),
+        versions_path,
+        libs_path,
+        version_id,
+        neoforge_version,
     )
 }
 
@@ -68,7 +105,8 @@ async fn run_installer(
     temp_dir: &Path,
     neoforge_version: &str,
     java: &Path,
-    _line: &str,
+    maven_url: &str,
+    output: InstallerOutput,
 ) -> Result<(), ErrorType> {
     let artifact = if neoforge_version.starts_with("1.20.1-47.1.") {
         "forge"
@@ -76,12 +114,12 @@ async fn run_installer(
         "neoforge"
     };
     let installer_url = format!(
-        "https://maven.neoforged.net/releases/net/neoforged/{artifact}/{neoforge_version}/{artifact}-{neoforge_version}-installer.jar"
+        "{maven_url}/net/neoforged/{artifact}/{neoforge_version}/{artifact}-{neoforge_version}-installer.jar"
     );
 
     let installer_filename = format!("neoforge-{}-installer.jar", neoforge_version);
     let installer_path = temp_dir.join(&installer_filename);
-    musutils::http::download_to(installer_url, &installer_path).await?;
+    crate::core::download::to_file(installer_url, installer_path, None).await?;
 
     let fakemc_dir = temp_dir.join("fakemc");
 
@@ -93,26 +131,65 @@ async fn run_installer(
 
     let temp_dir = temp_dir.to_owned();
     let java = java.to_owned();
-    let status = tokio::task::spawn_blocking(move || {
-        Command::new(java)
+    let (status, tail) = tokio::task::spawn_blocking(move || {
+        let mut command = Command::new(java);
+        command
             .current_dir(temp_dir)
             .arg("-jar")
             .arg(&installer_filename)
             .arg("--install-client")
-            .arg("./fakemc")
-            .status()
+            .arg("./fakemc");
+        match output {
+            InstallerOutput::Inherit => command.status().map(|status| (status, String::new())),
+            InstallerOutput::Capture => run_captured(command),
+        }
     })
     .await
     .map_err(|e| ErrorType::Installer(e.to_string()))?
     .map_err(|e| ErrorType::Installer(format!("failed to execute java process: {e}")))?;
 
     if !status.success() {
-        return Err(ErrorType::Installer(format!(
-            "NeoForge installer exited with status: {status}"
-        )));
+        let mut message = format!("NeoForge installer exited with status: {status}");
+        if !tail.is_empty() {
+            message.push_str("\nlast lines of its output:\n");
+            message.push_str(&tail);
+        }
+        return Err(ErrorType::Installer(message));
     }
 
     Ok(())
+}
+
+/// Runs the command with stdout and stderr in one pipe and keeps the last lines.
+fn run_captured(mut command: Command) -> std::io::Result<(ExitStatus, String)> {
+    let (reader, writer) = std::io::pipe()?;
+    command
+        .stdin(Stdio::null())
+        .stdout(writer.try_clone()?)
+        .stderr(writer);
+    let mut child = command.spawn()?;
+    // The command holds the write ends: reading would never end
+    drop(command);
+
+    let mut reader = BufReader::new(reader);
+    let mut tail = VecDeque::with_capacity(TAIL_LINES);
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        match reader.read_until(b'\n', &mut line) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {}
+        }
+        if tail.len() == TAIL_LINES {
+            tail.pop_front();
+        }
+        line.truncate(TAIL_LINE_BYTES);
+        tail.push_back(String::from_utf8_lossy(&line).trim_end().to_string());
+    }
+    // A failed read must not leave the installer blocked on a full pipe
+    drop(reader);
+    let status = child.wait()?;
+    Ok((status, Vec::from(tail).join("\n")))
 }
 
 fn installed_java(versions_path: &Path, version_id: &str) -> Option<PathBuf> {
@@ -171,7 +248,7 @@ mod tests {
     use std::fs;
     use std::path::PathBuf;
 
-    use super::move_installed_files;
+    use super::{InstallerOutput, install_loader, move_installed_files};
     use crate::core::version::ErrorType;
 
     fn temp_dir(name: &str) -> PathBuf {
@@ -238,5 +315,75 @@ mod tests {
         assert!(err.contains(&source.display().to_string()), "got: {err}");
         assert!(err.contains(&target.display().to_string()), "got: {err}");
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    const CHILD: &str = "RMLIB_INSTALLER_CHILD";
+
+    /// Runs in a process of its own, started by the test below.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn installer_child() {
+        use std::os::unix::fs::PermissionsExt;
+        let Ok(mode) = std::env::var(CHILD) else {
+            return;
+        };
+        let server = crate::core::download::test_server::Server::start(|_, stream| {
+            crate::core::download::test_server::ok(stream, b"installer")
+        });
+        let dir = tempfile::tempdir().unwrap();
+        // Writes what the real installer leaves behind, or fails after a lot of output
+        let script = r#"#!/bin/sh
+i=0; while [ $i -lt 200 ]; do echo "noise $i"; i=$((i+1)); done
+echo "to stderr" >&2
+[ -f FAIL ] && exit 3
+mkdir -p fakemc/libraries fakemc/versions/neoforge-1.0
+echo '{}' > fakemc/versions/neoforge-1.0/neoforge-1.0.json
+"#;
+        let script = if mode == "fail" {
+            script.replace("[ -f FAIL ]", "true")
+        } else {
+            script.to_string()
+        };
+        let java = dir.path().join("java");
+        fs::write(&java, script).unwrap();
+        fs::set_permissions(&java, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let result = install_loader(
+            &dir.path().join("versions"),
+            &dir.path().join("libs"),
+            "1.0",
+            "1.0",
+            &java,
+            &server.url(""),
+            InstallerOutput::Capture,
+        )
+        .await;
+        if mode == "fail" {
+            let error = result.unwrap_err().to_string();
+            assert!(error.contains("exit status: 3"), "{error}");
+            assert!(error.contains("noise 199\nto stderr"), "{error}");
+            assert!(!error.contains("noise 100\n"), "{error}");
+        } else {
+            result.unwrap();
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn captured_installer_output_stays_off_the_terminal() {
+        for mode in ["ok", "fail"] {
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "--nocapture", "--test-threads=1"])
+                .arg("extra::neoforge::install::tests::installer_child")
+                .env(CHILD, mode)
+                .output()
+                .unwrap();
+            let text = [out.stdout, out.stderr].concat();
+            let text = String::from_utf8_lossy(&text);
+            assert!(out.status.success(), "{text}");
+            assert!(text.contains("1 passed"), "{text}");
+            assert!(!text.contains("noise 0"), "{text}");
+        }
     }
 }

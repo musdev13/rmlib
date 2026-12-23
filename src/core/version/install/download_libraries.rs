@@ -1,8 +1,6 @@
+use crate::core::download::{Job, batch};
 use crate::core::run::{dto::LaunchContext, resolve_environment, verify_libraries::artifacts};
-use musutils::http::{
-    HttpError,
-    async_downloader::{AsyncDownloader, HashAlgo},
-};
+use musutils::http::HttpError;
 use std::path::Path;
 pub(super) fn context() -> LaunchContext {
     let env = resolve_environment();
@@ -30,7 +28,7 @@ pub(crate) async fn download_libraries_reporting(
     soft: bool,
     on_progress: &(dyn Fn(usize, usize, usize) + Send + Sync),
 ) -> Result<(), Vec<HttpError>> {
-    let mut downloader = AsyncDownloader::new(alibs, HashAlgo::Sha1);
+    let mut jobs = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for a in artifacts(json, &context()).map_err(|e| vec![HttpError::Io(e)])? {
         let path = libs.join(a.path);
@@ -40,7 +38,11 @@ pub(crate) async fn download_libraries_reporting(
         if soft && path.is_file() && super::cached(&path, a.sha1.as_deref()).await {
             continue;
         }
-        downloader.push(a.url, path, a.sha1, None, None);
+        jobs.push(Job {
+            url: a.url,
+            path,
+            sha1: a.sha1,
+        });
     }
-    downloader.join_with_progress(on_progress).await
+    batch(jobs, alibs, on_progress).await
 }

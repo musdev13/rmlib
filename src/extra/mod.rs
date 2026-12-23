@@ -2,6 +2,8 @@
 pub mod ely;
 #[cfg(feature = "fabric")]
 pub mod fabric;
+#[cfg(feature = "instances")]
+pub mod instances;
 #[cfg(feature = "modrinth")]
 pub mod modrinth;
 #[cfg(feature = "neoforge")]

@@ -16,8 +16,6 @@ pub async fn install(
     if !crate::core::safe_name(&version_id) || !crate::core::safe_name(&fabric_version) {
         return Err(ErrorType::InvalidData("invalid version identifier".into()));
     }
-    let line = "";
-
     let soft = true;
     let iclient = true;
     let ilibs = true;
@@ -61,10 +59,35 @@ pub async fn install(
             assets_path_option,
         )?;
 
+    match install_loader(&versions_path, &libs_path, &version_id, &fabric_version).await {
+        Ok(()) => {}
+        Err(ErrorType::Incomplete { libraries, .. }) => failed_libraries += libraries,
+        Err(e) => return Err(e),
+    }
+
+    if failed_libraries > 0 || failed_assets > 0 {
+        return Err(ErrorType::Incomplete {
+            libraries: failed_libraries,
+            assets: failed_assets,
+        });
+    }
+    match java_error {
+        Some(e) => Err(e),
+        None => Ok(()),
+    }
+}
+
+/// The loader part of [`install`]: the profile JSON and its libraries. Prints nothing.
+pub(crate) async fn install_loader(
+    versions_path: &std::path::Path,
+    libs_path: &std::path::Path,
+    version_id: &str,
+    fabric_version: &str,
+) -> Result<(), ErrorType> {
     let fabric_dir = versions_path
         .join("modloaders")
         .join("fabric")
-        .join(&version_id);
+        .join(version_id);
 
     musutils::fs::create_dir_all(&fabric_dir).map_err(with_path(&fabric_dir))?;
 
@@ -85,22 +108,12 @@ pub async fn install(
 
     let parsed_json: Value = serde_json::from_str(&json_str)?;
 
-    if let Err(errors) =
-        download_fabric_libraries(&parsed_json, &fabric_libs_dir, line, alibs, soft).await
-    {
-        failed_libraries += errors.len();
-    }
-
-    if failed_libraries > 0 || failed_assets > 0 {
-        return Err(ErrorType::Incomplete {
-            libraries: failed_libraries,
-            assets: failed_assets,
-        });
-    }
-    match java_error {
-        Some(e) => Err(e),
-        None => Ok(()),
-    }
+    download_fabric_libraries(&parsed_json, &fabric_libs_dir, "", 150, true)
+        .await
+        .map_err(|errors| ErrorType::Incomplete {
+            libraries: errors.len(),
+            assets: 0,
+        })
 }
 
 pub async fn download_fabric_libraries(

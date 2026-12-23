@@ -8,9 +8,12 @@ pub fn check_config() -> Result<(), ConfigError> {
     cfg.get_as::<String>("libs_path")?;
     cfg.get_as::<String>("assets_path")?;
     cfg.get_as::<String>("auth_path")?;
-    // Optional: configs made before runtime_path existed stay valid
-    match cfg.get_as::<String>("runtime_path") {
-        Ok(_) | Err(ConfigError::KeyNotFound(_)) => Ok(()),
-        Err(e) => Err(e),
+    // Optional: configs made before these keys existed stay valid
+    for key in ["runtime_path", "instances_path"] {
+        match cfg.get_as::<String>(key) {
+            Ok(_) | Err(ConfigError::KeyNotFound(_)) => {}
+            Err(e) => return Err(e),
+        }
     }
+    Ok(())
 }

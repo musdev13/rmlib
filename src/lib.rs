@@ -57,6 +57,9 @@ pub fn available_modules() -> Vec<ModuleInfo> {
     #[cfg(feature = "modrinth")]
     out.push(ModuleInfo { name: "modrinth" });
 
+    #[cfg(feature = "instances")]
+    out.push(ModuleInfo { name: "instances" });
+
     #[cfg(feature = "resman")]
     out.push(ModuleInfo { name: "resman" });
 

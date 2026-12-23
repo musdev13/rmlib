@@ -444,8 +444,13 @@ impl PackJob {
 }
 
 /// Runs at most [`MRPACK_CONCURRENCY`] downloads; the first failure stops the rest.
-async fn download_pack(jobs: Vec<PackJob>) -> Result<(), ModrinthError> {
+async fn download_pack(
+    jobs: Vec<PackJob>,
+    on_progress: &(dyn Fn(usize, usize) + Send + Sync),
+) -> Result<(), ModrinthError> {
     let policy = Policy::default();
+    let total = jobs.len();
+    let mut done = 0;
     let mut jobs = jobs.into_iter();
     let mut running = tokio::task::JoinSet::new();
     loop {
@@ -463,11 +468,37 @@ async fn download_pack(jobs: Vec<PackJob>) -> Result<(), ModrinthError> {
             running.shutdown().await;
             return Err(error);
         }
+        done += 1;
+        on_progress(done, total);
     }
 }
 
+/// What an `.mrpack` says about itself and the game it needs.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct MrpackInfo {
+    pub name: String,
+    pub version_id: String,
+    /// `minecraft` and the loader, e.g. `fabric-loader`, with their versions.
+    pub dependencies: std::collections::BTreeMap<String, String>,
+}
+
+/// Reads the manifest of an `.mrpack` without downloading or writing anything.
+pub fn read_mrpack_info(archive: &Path) -> Result<MrpackInfo, ModrinthError> {
+    use std::io::Read;
+
+    let invalid = |e: zip::result::ZipError| ModrinthError::InvalidArgument(e.to_string());
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(archive)?).map_err(invalid)?;
+    let mut text = String::new();
+    zip.by_name("modrinth.index.json")
+        .map_err(|e| ModrinthError::InvalidArgument(format!("missing modrinth.index.json: {e}")))?
+        .read_to_string(&mut text)?;
+    Ok(serde_json::from_str(&text)?)
+}
+
 /// Install a Modrinth `.mrpack` archive into a Minecraft game directory.
-/// Downloads client-side files and copies the archive's `overrides` tree.
+/// Downloads client-side files and copies the archive's `overrides` tree,
+/// then `client-overrides` on top of it.
 ///
 /// Every path in the archive is validated before anything is downloaded.
 /// Files are downloaded concurrently; the returned paths follow the manifest
@@ -475,6 +506,15 @@ async fn download_pack(jobs: Vec<PackJob>) -> Result<(), ModrinthError> {
 pub async fn install_mrpack(
     archive: &Path,
     game_dir: &Path,
+) -> Result<Vec<PathBuf>, ModrinthError> {
+    install_mrpack_with(archive, game_dir, |_, _| {}).await
+}
+
+/// Like [`install_mrpack`]; `on_progress(done, total)` follows the downloads.
+pub async fn install_mrpack_with(
+    archive: &Path,
+    game_dir: &Path,
+    on_progress: impl Fn(usize, usize) + Send + Sync,
 ) -> Result<Vec<PathBuf>, ModrinthError> {
     use serde::Deserialize;
     use std::io::Read;
@@ -565,23 +605,31 @@ pub async fn install_mrpack(
     }
 
     let prefix = safe_path(manifest.overrides.as_deref().unwrap_or("overrides"))?;
+    let client_prefix = PathBuf::from("client-overrides");
+    // Order matters: a client override replaces a common one
+    let mut prefixes = vec![&prefix];
+    if prefix != client_prefix {
+        prefixes.push(&client_prefix);
+    }
     let mut overrides = Vec::new();
-    for i in 0..zip.len() {
-        let entry = zip.by_index(i).map_err(zip_error)?;
-        let Some(enclosed) = entry.enclosed_name() else {
-            continue;
-        };
-        let Some(relative) = enclosed.strip_prefix(&prefix).ok() else {
-            continue;
-        };
-        if relative.as_os_str().is_empty() {
-            continue;
+    for prefix in prefixes {
+        for i in 0..zip.len() {
+            let entry = zip.by_index(i).map_err(zip_error)?;
+            let Some(enclosed) = entry.enclosed_name() else {
+                continue;
+            };
+            let Some(relative) = enclosed.strip_prefix(prefix).ok() else {
+                continue;
+            };
+            if relative.as_os_str().is_empty() {
+                continue;
+            }
+            let target = game_dir.join(safe_path(&relative.to_string_lossy())?);
+            overrides.push((i, target));
         }
-        let target = game_dir.join(safe_path(&relative.to_string_lossy())?);
-        overrides.push((i, target));
     }
 
-    download_pack(jobs).await?;
+    download_pack(jobs, &on_progress).await?;
 
     for (i, target) in overrides {
         let mut entry = zip.by_index(i).map_err(zip_error)?;
@@ -595,7 +643,9 @@ pub async fn install_mrpack(
             temp.as_file().sync_all()?;
             temp.persist(&target).map_err(|e| e.error)?;
         }
-        installed.push(target);
+        if !installed.contains(&target) {
+            installed.push(target);
+        }
     }
     Ok(installed)
 }

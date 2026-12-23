@@ -10,11 +10,12 @@ core
 ├── fabric    (implies core)
 ├── neoforge  (implies core)
 └── profiles  (implies core)
+    └── instances
 
 ffi           (independent of area features)
 ```
 
-`default = ["core", "ely", "fabric", "neoforge", "profiles", "modrinth", "resman", "resman-mods", "resman-resourcepacks", "resman-shaders"]`.
+`default = ["core", "ely", "fabric", "neoforge", "profiles", "modrinth", "instances", "resman", "resman-mods", "resman-resourcepacks", "resman-shaders"]`.
 
 ## `core`
 
@@ -51,6 +52,10 @@ Saved account profiles for Ely.by and Microsoft accounts. Implies `core`.
 - `rmlib::extra::profiles::{save_profile, load_profile, delete_profile, list_profiles}` — store/read profiles under `auth_path/profiles/{ely,ms}/<username>.json`.
 - `rmlib::extra::profiles::InstanceConfig` — a sparse launch-settings file (`rml.json`), saved and loaded with `save_instance` / `load_instance`, merged with `merge_missing_from`.
 - Every function has an `_at` variant taking an explicit auth directory, mirroring `core::auth`.
+
+### `instances`
+
+Named instances: a game directory per name with its own `rml.json`, installed and started on demand. Implies `profiles`. The loader parts need `fabric` / `neoforge`, modpack import needs `modrinth`. See [instances](../extra/instances.md).
 
 ### `modrinth`
 
@@ -94,7 +99,7 @@ The crate always sets `crate-type = ["rlib", "cdylib"]`, so `librmlib.so` / `.dy
 ## Cross-feature interaction
 
 - The launch flags `ely: bool` and `betafix: bool` in `core::run` are **runtime flags**, not a compile-time dependency on `extra::ely`. You can build with only `core` and still pass `ely: true` — the launcher will inject `-javaagent:authlib-injector.jar=ely.by` if the JAR exists.
-- `available_modules()` reports the enabled areas (`core`, `ely`, `fabric`, `neoforge`, `profiles`, `modrinth`, `resman`, `resman-mods`, `resman-resourcepacks`, `resman-shaders`) — see [Core API](../lib.md).
+- `available_modules()` reports the enabled areas (`core`, `ely`, `fabric`, `neoforge`, `profiles`, `modrinth`, `instances`, `resman`, `resman-mods`, `resman-resourcepacks`, `resman-shaders`) — see [Core API](../lib.md).
 - `ffi` exports for an area are gated with that area's feature. Building `--features "core ffi"` produces a `.so` without `rmlib_fabric_*` / `rmlib_neoforge_*` / `rmlib_ely_*`.
 
 ## Inter-feature conflicts
@@ -109,9 +114,9 @@ There are none: area features are additive, and `ffi` can be combined with any s
 | Launcher with mod loaders | `core`, `fabric`, `neoforge` |
 | Launcher with Ely.by auth | `core`, `ely` |
 | Launcher with saved account profiles | `core`, `profiles` |
-| Full featured launcher | `core`, `ely`, `fabric`, `neoforge`, `profiles`, `modrinth`, `resman`, `resman-mods`, `resman-resourcepacks`, `resman-shaders` (default) |
+| Full featured launcher | `core`, `ely`, `fabric`, `neoforge`, `profiles`, `modrinth`, `instances`, `resman`, `resman-mods`, `resman-resourcepacks`, `resman-shaders` (default) |
 | Shared library for other languages (vanilla only) | `core`, `ffi` |
-| Shared library for other languages (full) | `core`, `ely`, `fabric`, `neoforge`, `profiles`, `modrinth`, `resman`, `resman-mods`, `resman-resourcepacks`, `resman-shaders`, `ffi` |
+| Shared library for other languages (full) | `core`, `ely`, `fabric`, `neoforge`, `profiles`, `modrinth`, `instances`, `resman`, `resman-mods`, `resman-resourcepacks`, `resman-shaders`, `ffi` |
 
 ## See also
 

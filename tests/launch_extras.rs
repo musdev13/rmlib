@@ -1,0 +1,177 @@
+mod common;
+
+use common::TempDir;
+use rmlib::core::run::{
+    LaunchExtras, LaunchOptions, QuickPlay, Resolution, build_argv, build_argv_with, check_rules,
+    check_rules_with_features, dto::LaunchContext,
+};
+
+const MODERN: &str = r#"{"mainClass":"Main","libraries":[],"arguments":{"jvm":[],"game":[
+    "--username","${auth_player_name}",
+    {"rules":[{"action":"allow","features":{"is_demo_user":true}}],"value":"--demo"},
+    {"rules":[{"action":"allow","features":{"has_custom_resolution":true}}],
+     "value":["--width","${resolution_width}","--height","${resolution_height}"]},
+    {"rules":[{"action":"allow","features":{"has_quick_plays_support":true}}],
+     "value":["--quickPlayPath","${quickPlayPath}"]},
+    {"rules":[{"action":"allow","features":{"is_quick_play_singleplayer":true}}],
+     "value":["--quickPlaySingleplayer","${quickPlaySingleplayer}"]},
+    {"rules":[{"action":"allow","features":{"is_quick_play_multiplayer":true}}],
+     "value":["--quickPlayMultiplayer","${quickPlayMultiplayer}"]},
+    {"rules":[{"action":"allow","features":{"is_quick_play_realms":true}}],
+     "value":["--quickPlayRealms","${quickPlayRealms}"]}
+]}}"#;
+
+const OLD: &str =
+    r#"{"mainClass":"Main","libraries":[],"minecraftArguments":"--username ${auth_player_name}"}"#;
+
+fn options(tmp: &TempDir, json: &str) -> LaunchOptions {
+    tmp.write("versions/v/v.json", json.as_bytes());
+    let path = |p: &str| tmp.join(p).to_string_lossy().into_owned();
+    LaunchOptions {
+        version_id: "v".into(),
+        username: "Alex".into(),
+        versions_path: path("versions"),
+        assets_path: path("assets"),
+        libs_path: path("libs"),
+        game_path: path("game"),
+        custom_game_args: vec!["--mine".into()],
+        ..Default::default()
+    }
+}
+
+/// The game arguments: everything after the main class.
+fn game(options: &LaunchOptions, extras: &LaunchExtras) -> Vec<String> {
+    let argv = build_argv_with(options, extras, false).unwrap();
+    let main = argv.iter().position(|a| a == "Main").unwrap();
+    argv[main + 1..].to_vec()
+}
+
+#[test]
+fn without_extras_the_command_is_unchanged() {
+    let tmp = TempDir::new("extras_none");
+    for json in [MODERN, OLD] {
+        let options = options(&tmp, json);
+        let native = tmp.join("libs").join("natives").join("v");
+        let expected = [
+            "java".to_string(),
+            "-Xmx2G".into(),
+            format!("-Djava.library.path={}", native.display()),
+            "-cp".into(),
+            String::new(),
+            "Main".into(),
+            "--username".into(),
+            "Alex".into(),
+            "--mine".into(),
+        ];
+        assert_eq!(build_argv(&options, false).unwrap(), expected);
+        let extras = LaunchExtras::default();
+        assert_eq!(build_argv_with(&options, &extras, false).unwrap(), expected);
+    }
+}
+
+#[test]
+fn modern_versions_use_their_own_arguments() {
+    let tmp = TempDir::new("extras_modern");
+    let options = options(&tmp, MODERN);
+    let mut extras = LaunchExtras::default();
+    extras.resolution = Some(Resolution {
+        width: 800,
+        height: 600,
+    });
+    extras.quick_play = Some(QuickPlay::Multiplayer("example.org:2".parse().unwrap()));
+    assert_eq!(
+        game(&options, &extras),
+        [
+            "--username",
+            "Alex",
+            "--width",
+            "800",
+            "--height",
+            "600",
+            "--quickPlayMultiplayer",
+            "example.org:2",
+            "--mine"
+        ]
+    );
+
+    let mut extras = LaunchExtras::default();
+    extras.quick_play = Some(QuickPlay::Singleplayer("My World".into()));
+    extras.demo = true;
+    extras.quick_play_log = Some("log.json".into());
+    assert_eq!(
+        game(&options, &extras),
+        [
+            "--username",
+            "Alex",
+            "--demo",
+            "--quickPlayPath",
+            "log.json",
+            "--quickPlaySingleplayer",
+            "My World",
+            "--mine"
+        ]
+    );
+}
+
+#[test]
+fn old_versions_fall_back_or_explain() {
+    let tmp = TempDir::new("extras_old");
+    let options = options(&tmp, OLD);
+    let mut extras = LaunchExtras::default();
+    extras.resolution = Some(Resolution {
+        width: 800,
+        height: 600,
+    });
+    extras.quick_play = Some(QuickPlay::Multiplayer("example.org".parse().unwrap()));
+    assert_eq!(
+        game(&options, &extras),
+        [
+            "--username",
+            "Alex",
+            "--width",
+            "800",
+            "--height",
+            "600",
+            "--server",
+            "example.org",
+            "--port",
+            "25565",
+            "--mine"
+        ]
+    );
+    extras.quick_play = Some(QuickPlay::Singleplayer("World".into()));
+    let error = build_argv_with(&options, &extras, false).unwrap_err();
+    assert!(error.contains("1.20"), "{error}");
+}
+
+#[test]
+fn feature_rules_match_every_named_feature() {
+    let context = LaunchContext {
+        my_os: "linux".into(),
+        my_arch: "64".into(),
+        placeholders: Default::default(),
+    };
+    let rules = serde_json::json!([
+        {"action": "allow", "features": {"is_demo_user": true, "has_custom_resolution": true}}
+    ]);
+    let rules = rules.as_array().unwrap();
+    assert!(!check_rules(rules, &context));
+    assert!(!check_rules_with_features(
+        rules,
+        &context,
+        &["is_demo_user"]
+    ));
+    assert!(check_rules_with_features(
+        rules,
+        &context,
+        &["is_demo_user", "has_custom_resolution"]
+    ));
+    let other_os = serde_json::json!([
+        {"action": "allow", "os": {"name": "windows"}, "features": {"is_demo_user": true}}
+    ]);
+    assert!(!check_rules_with_features(
+        other_os.as_array().unwrap(),
+        &context,
+        &["is_demo_user"]
+    ));
+}

@@ -2,6 +2,7 @@ use musutils;
 use std::fs;
 use std::path::Path;
 
+use crate::core::download::{Job, batch};
 use musutils::http::HttpError;
 
 pub async fn process_assets(
@@ -50,18 +51,12 @@ pub(crate) async fn process_assets_reporting(
             .and_then(|i| i.get("url"))
             .and_then(|u| u.as_str())
     {
-        let mut index_downloader = musutils::http::async_downloader::AsyncDownloader::new(
-            1,
-            musutils::http::async_downloader::HashAlgo::Sha1,
-        );
-        index_downloader.push(
-            index_url.to_string(),
-            index_file_path.clone(),
-            index_sha1.map(str::to_string),
-            None,
-            None,
-        );
-        index_downloader.join().await?;
+        let job = Job {
+            url: index_url.to_string(),
+            path: index_file_path.clone(),
+            sha1: index_sha1.map(str::to_string),
+        };
+        batch(vec![job], 1, |_, _, _| {}).await?;
     }
     if !super::cached(&index_file_path, index_sha1).await {
         return Err(io(std::io::Error::other(
@@ -74,10 +69,7 @@ pub(crate) async fn process_assets_reporting(
     let objects = index["objects"]
         .as_object()
         .ok_or_else(|| io(std::io::Error::other("missing asset objects")))?;
-    let mut assets_downloader = musutils::http::async_downloader::AsyncDownloader::new(
-        aassets,
-        musutils::http::async_downloader::HashAlgo::Sha1,
-    );
+    let mut jobs = Vec::new();
     let mut legacy_copies = Vec::new();
 
     let is_legacy = version_json
@@ -118,16 +110,14 @@ pub(crate) async fn process_assets_reporting(
             continue;
         }
 
-        assets_downloader.push(
-            final_url,
-            object_file_path,
-            Some(hash.to_string()),
-            None,
-            None,
-        );
+        jobs.push(Job {
+            url: final_url,
+            path: object_file_path,
+            sha1: Some(hash.to_string()),
+        });
     }
 
-    assets_downloader.join_with_progress(on_progress).await?;
+    batch(jobs, aassets, on_progress).await?;
     for (src, dst) in legacy_copies {
         if let Some(parent) = dst.parent() {
             fs::create_dir_all(parent).map_err(io)?;

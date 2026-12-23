@@ -20,6 +20,12 @@ Instance files live wherever the caller puts them; by default `<game_path>/rml.j
 - `Some(dir)` — use `dir` as the auth directory instead of the configured `auth_path`.
 - `None` — resolve `auth_path` from `paths.json`.
 
+## Choosing launch credentials
+
+`find_profile(auth_dir, kind, username, refresh, on_warning)` loads a saved profile and, with `refresh`, renews a Microsoft token that is about to expire. An unreadable file or a failed refresh is reported as an `AccountWarning`; after a failed refresh the saved token is used.
+
+`Account::resolve(username, uuid, token, xuid, profile)` picks each value: explicit, then profile, then the offline default.
+
 ## Enable
 
 ```toml

@@ -20,9 +20,10 @@ Thanks for your interest in the project!
 - `extra/neoforge` (feature `neoforge`) — NeoForge: version listing and installation.
 - `extra/profiles` (feature `profiles`) — saved account profiles for Ely.by and Microsoft accounts.
 - `extra/modrinth` (feature `modrinth`) — Modrinth API client: search, metadata, installation.
+- `extra/instances` (feature `instances`, implies `profiles`) — named instances: management, install-on-demand, launch.
 - `extra/resman` (features `resman`, `resman-mods`, `resman-resourcepacks`, `resman-shaders`) — local content manager for installed mods, resource packs and shader packs.
 
-`default = ["core", "ely", "fabric", "neoforge", "profiles", "modrinth", "resman", "resman-mods", "resman-resourcepacks", "resman-shaders"]` — all currently available features are on by default. Each `extra` area feature implies `core` (`ely = ["core"]`, `fabric = ["core"]`, `neoforge = ["core"]`, `profiles = ["core"]`).
+`default = ["core", "ely", "fabric", "neoforge", "profiles", "modrinth", "instances", "resman", "resman-mods", "resman-resourcepacks", "resman-shaders"]` — all currently available features are on by default. Each `extra` area feature implies `core` (`ely = ["core"]`, `fabric = ["core"]`, `neoforge = ["core"]`, `profiles = ["core"]`).
 
 ```
 src/
@@ -141,6 +142,7 @@ Makefile                # make test / lint / check / docs-check / build-ffi / di
     | `extra::neoforge` | `docs/pages/extra/neoforge.md` |
     | `extra::profiles` | `docs/pages/extra/profiles.md` |
     | `extra::modrinth` | `docs/pages/extra/modrinth.md` |
+    | `extra::instances` | `docs/pages/extra/instances.md` |
     | `extra::resman` | `docs/pages/extra/resman.md` |
     | `extra::resman::mods` | `docs/pages/extra/resman-mods.md` |
     | `extra::resman::resourcepacks` | `docs/pages/extra/resman-resourcepacks.md` |
@@ -254,10 +256,11 @@ Questions and suggestions — in Issues.
 - `extra/fabric` (фича `fabric`) — Fabric Loader: список версий и установка.
 - `extra/neoforge` (фича `neoforge`) — NeoForge: список версий и установка.
 - `extra/profiles` (фича `profiles`) — сохранённые профили аккаунтов Ely.by и Microsoft.
+- `extra/instances` (фича `instances`, подразумевает `profiles`) — именованные сборки: управление, доустановка, запуск.
 - `extra/modrinth` (фича `modrinth`) — клиент Modrinth API: поиск, метаданные, установка.
 - `extra/resman` (фичи `resman`, `resman-mods`, `resman-resourcepacks`, `resman-shaders`) — локальный менеджер модов, ресурспаков и шейдеров.
 
-`default = ["core", "ely", "fabric", "neoforge", "profiles", "modrinth", "resman", "resman-mods", "resman-resourcepacks", "resman-shaders"]` — все текущие фичи включены по умолчанию. Каждая фича-область в `extra` подразумевает `core` (`ely = ["core"]`, `fabric = ["core"]`, `neoforge = ["core"]`, `profiles = ["core"]`).
+`default = ["core", "ely", "fabric", "neoforge", "profiles", "modrinth", "instances", "resman", "resman-mods", "resman-resourcepacks", "resman-shaders"]` — все текущие фичи включены по умолчанию. Каждая фича-область в `extra` подразумевает `core` (`ely = ["core"]`, `fabric = ["core"]`, `neoforge = ["core"]`, `profiles = ["core"]`).
 
 ```
 src/
@@ -375,6 +378,7 @@ Makefile                # make test / lint / check / docs-check / build-ffi / di
     | `extra::neoforge` | `docs/pages/extra/neoforge.md` |
     | `extra::profiles` | `docs/pages/extra/profiles.md` |
     | `extra::modrinth` | `docs/pages/extra/modrinth.md` |
+    | `extra::instances` | `docs/pages/extra/instances.md` |
     | `extra::resman` | `docs/pages/extra/resman.md` |
     | `extra::resman::mods` | `docs/pages/extra/resman-mods.md` |
     | `extra::resman::resourcepacks` | `docs/pages/extra/resman-resourcepacks.md` |

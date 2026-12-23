@@ -1,0 +1,62 @@
+# extra::instances
+
+Feature `instances` (on by default; implies `profiles`).
+
+An instance is a directory `<instances_path>/<name>` that is the game directory and holds `rml.json`, the [`InstanceConfig`](profiles.md) format. Versions, assets, libraries and Java are shared between instances.
+
+```rust
+use rmlib::extra::instances::{Instances, LaunchOutput, PlayOptions, launch};
+use rmlib::extra::profiles::InstanceConfig;
+
+let instances = Instances::load()?;
+let config = InstanceConfig {
+    version_id: Some("1.21.1".into()),
+    fabric: Some("latest".into()),
+    ..Default::default()
+};
+instances.create("fun", &config)?;
+
+let prepared = instances
+    .prepare("fun", &PlayOptions::default(), |event| eprintln!("{event:?}"))
+    .await?;
+let status = launch(&prepared, None, |output| {
+    if let LaunchOutput::Line(line) = output {
+        println!("{}", line.text);
+    }
+})
+.await?;
+```
+
+## Managing
+
+| Method | Notes |
+|---|---|
+| `Instances::load()` / `Instances::at(root)` | Configured directory, or an explicit one |
+| `names()`, `get(name)`, `dir(name)` | Only directories with an `rml.json` are listed |
+| `create(name, config)` | Built aside and renamed: all or nothing |
+| `save(&instance)` | Keys of `rml.json` that rmlib does not know are kept |
+| `clone_instance(src, dst)` | All or nothing. Links are copied as links; links into the source are redirected into the copy |
+| `delete(name)` | Refuses a directory without `rml.json`; never follows links |
+| `import_mrpack(archive, name, on_progress)` | Features `modrinth` and, per pack, `fabric` / `neoforge` |
+
+`validate_name` rejects separators, `..`, a leading dot, dash or space, a trailing dot or space, control characters, characters and names reserved by Windows, and names over 64 characters. Names differing only in case collide. `sanitize_name` turns any text into a valid name.
+
+## `rml.json`
+
+The `InstanceConfig` fields are all optional in the file; `game_path` is ignored, because the instance is the game directory. An imported modpack is recorded under `"pack": {"name": …, "version": …}`.
+
+A `fabric` or `neoforge` value of `"latest"` is resolved on the first launch and replaced with the chosen release.
+
+## Launching
+
+`prepare` does, in this order:
+
+1. Loads the account. With `profile: true` a missing profile is `InstanceError::ProfileMissing`; it never falls back to offline play.
+2. Installs what is absent: the version (and the versions it inherits from), the loader, and Java unless `java` is set or a fitting one is found. Presence is checked, not hashes — use `verify_installation` for that. With everything installed and a fresh token no network is used.
+3. Returns `PreparedLaunch` with `LaunchOptions` and `LaunchExtras`.
+
+`PlayOptions::offline` skips the token refresh and every installation. A missing version or loader is then `InstanceError::NotInstalled`; other missing files are reported with `PlayEvent::MissingFiles`.
+
+`launch` runs the game and writes its output to `<instance>/logs/rml-latest.log` (and to an extra file if given), with the access token masked. The same lines are passed to the callback unchanged.
+
+Errors are the `InstanceError` enum. `prepare` and `launch` write nothing to stdout: progress arrives as events, Java installer messages go to stderr, and the NeoForge installer output is captured, with its last lines in the error if it fails. When passing the result to `build_command_with`, set `logs` to `true` to keep it that way.

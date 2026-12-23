@@ -7,8 +7,8 @@ use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 use tokio::process::Command;
 use tokio::sync::{Mutex, Notify, mpsc, watch};
 
-use crate::core::run::LaunchOptions;
-use crate::core::run::build_command::build_argv;
+use crate::core::run::build_command::build_argv_with;
+use crate::core::run::{LaunchExtras, LaunchOptions};
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -71,7 +71,26 @@ pub async fn spawn_client(
     opts: &LaunchOptions,
     capture_output: bool,
 ) -> Result<GameHandle, String> {
-    let argv = build_argv(opts, false)?;
+    spawn_client_with(opts, &LaunchExtras::default(), capture_output).await
+}
+
+/// [`spawn_client`] with [`LaunchExtras`].
+pub async fn spawn_client_with(
+    opts: &LaunchOptions,
+    extras: &LaunchExtras,
+    capture_output: bool,
+) -> Result<GameHandle, String> {
+    spawn(opts, extras, capture_output, false).await
+}
+
+/// `quiet` keeps the messages of the command builder off stdout.
+pub(crate) async fn spawn(
+    opts: &LaunchOptions,
+    extras: &LaunchExtras,
+    capture_output: bool,
+    quiet: bool,
+) -> Result<GameHandle, String> {
+    let argv = build_argv_with(opts, extras, quiet)?;
     let spawn_dir = musutils::fs::expand(opts.spawn_dir());
     #[cfg(feature = "ely")]
     let keep_alive: Option<Box<dyn Send>> = if opts.ely && opts.betafix {
