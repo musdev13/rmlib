@@ -12,6 +12,8 @@ mod mrpack;
 mod name;
 pub(crate) mod snapshot;
 mod store;
+#[cfg(all(feature = "modrinth", feature = "resman-mods"))]
+mod upgrade;
 
 pub use error::InstanceError;
 pub use launch::{LaunchOutput, PlayEvent, PlayOptions, PreparedLaunch, launch};
@@ -23,3 +25,8 @@ pub use snapshot::{
     SnapshotInfo, SnapshotKind, Snapshots,
 };
 pub use store::{Instance, Instances, Loader, PackInfo};
+#[cfg(all(feature = "modrinth", feature = "resman-mods"))]
+pub use upgrade::{
+    ModUpgrade, NewMod, Problem, SkippedMod, UpgradeError, UpgradeEvent, UpgradeOptions,
+    UpgradePlan, UpgradeReport,
+};
