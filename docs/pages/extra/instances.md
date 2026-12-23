@@ -47,6 +47,8 @@ The `InstanceConfig` fields are all optional in the file; `game_path` is ignored
 
 A `fabric` or `neoforge` value of `"latest"` is resolved on the first launch and replaced with the chosen release.
 
+Export, Prism import, wrappers, shortcuts, playtime and cleaning are in [sharing and upkeep](instances-tools.md).
+
 ## Launching
 
 `prepare` does, in this order:

@@ -53,6 +53,7 @@ nav:
       - Profiles: pages/extra/profiles.md
       - Instances: pages/extra/instances.md
       - Snapshots and upgrades: pages/extra/instances-snapshots.md
+      - Instance sharing and upkeep: pages/extra/instances-tools.md
       - instances::worlds: pages/extra/instances-worlds.md
       - instances::crash: pages/extra/instances-crash.md
       - Modrinth: pages/extra/modrinth.md

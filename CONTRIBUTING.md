@@ -144,6 +144,7 @@ Makefile                # make test / lint / check / docs-check / build-ffi / di
     | `extra::modrinth` | `docs/pages/extra/modrinth.md` |
     | `extra::instances` | `docs/pages/extra/instances.md` |
     | `extra::instances` snapshots, upgrades | `docs/pages/extra/instances-snapshots.md` |
+    | `extra::instances` export, import, shortcuts, playtime, clean | `docs/pages/extra/instances-tools.md` |
     | `extra::resman` | `docs/pages/extra/resman.md` |
     | `extra::resman::mods` | `docs/pages/extra/resman-mods.md` |
     | `extra::resman::resourcepacks` | `docs/pages/extra/resman-resourcepacks.md` |
@@ -381,6 +382,7 @@ Makefile                # make test / lint / check / docs-check / build-ffi / di
     | `extra::modrinth` | `docs/pages/extra/modrinth.md` |
     | `extra::instances` | `docs/pages/extra/instances.md` |
     | `extra::instances` snapshots, upgrades | `docs/pages/extra/instances-snapshots.md` |
+    | `extra::instances` export, import, shortcuts, playtime, clean | `docs/pages/extra/instances-tools.md` |
     | `extra::resman` | `docs/pages/extra/resman.md` |
     | `extra::resman::mods` | `docs/pages/extra/resman-mods.md` |
     | `extra::resman::resourcepacks` | `docs/pages/extra/resman-resourcepacks.md` |

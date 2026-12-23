@@ -373,6 +373,8 @@ One line of the game's output. Derives `Debug`, `Clone`, `PartialEq`, `Eq`, `Ser
 | `resolution` | Initial window size |
 | `demo` | Demo mode |
 | `quick_play_log` | `quickPlayPath` for versions that record quick play sessions |
+| `wrapper` | `Option<Vec<String>>`: a command put before Java, such as `gamemoderun`; `None` or empty for none |
+| `env` | Variables added to the environment of the game |
 
 ```rust
 use rmlib::core::run::{LaunchExtras, LaunchOptions, QuickPlay, build_argv_with};
@@ -385,3 +387,5 @@ let argv = build_argv_with(&LaunchOptions::default(), &extras, false)?;
 `build_argv_with`, `build_command_with`, `spawn_client_with`, `run_client_with` and `run_client_to_log_with` take it; the functions without `_with` pass the default, which changes nothing.
 
 Version JSON rules with `features` are matched by `check_rules_with_features`. When a version has no rule for a request, the window size becomes `--width/--height`, a server `--server/--port` and the demo mode `--demo`. Opening a world has no such fallback and is an error before 1.20.
+
+A `wrapper` whose program is not found is an error of every `_with` function, also of `build_argv_with`. `build_command_with` writes the variables before the command, for a POSIX shell. `GameHandle::kill` on Linux also ends the processes a wrapper started. `is_env_name` tells which variable names are accepted: letters, digits and `_`.
