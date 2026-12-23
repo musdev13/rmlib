@@ -34,7 +34,7 @@ pub(crate) async fn install(
         .and_then(Value::as_str)
         .unwrap_or_default();
     if soft && is_installed(dir, name) {
-        println!(
+        eprintln!(
             "{}: Java {} is already installed",
             musutils::types::Status::Ok.as_colored_str(),
             name

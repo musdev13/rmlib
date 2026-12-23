@@ -478,6 +478,34 @@ async fn install_with_progress_counts_failed_downloads() {
 }
 
 #[tokio::test]
+async fn install_with_reports_the_java_stage_once() {
+    let dir = TempDir::new("install_events_java");
+    let version_json = serde_json::json!({
+        "id": "1.20.1",
+        "mainClass": "Main",
+        "javaVersion": { "component": "../java", "majorVersion": 21 }
+    });
+    let opts = InstallOptions {
+        ilibs: false,
+        ijava: true,
+        runtime_path: Some(dir.join("runtime")),
+        ..local_install(&dir, &version_json)
+    };
+    let events = std::sync::Mutex::new(Vec::new());
+
+    let err = install_with(&opts, |e| events.lock().unwrap().push(e))
+        .await
+        .unwrap_err();
+
+    assert!(matches!(err, ErrorType::Java(_)), "got: {err}");
+    let java = InstallEvent::Stage {
+        stage: InstallStage::Java,
+    };
+    let events = events.into_inner().unwrap();
+    assert_eq!(events.iter().filter(|e| **e == java).count(), 1);
+}
+
+#[tokio::test]
 async fn install_with_error_stops_after_resolve() {
     let dir = TempDir::new("install_events_no_source");
     let opts = InstallOptions {
