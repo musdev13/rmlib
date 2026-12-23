@@ -44,7 +44,7 @@ fn parse_fallback(json: Option<String>) -> Result<rp::FallbackPolicy, String> {
 pub unsafe extern "C" fn rmlib_resman_resourcepacks_scan(game_path: *const c_char) -> *mut c_char {
     catch_cstr(|| {
         let gp = unsafe { cstr_to_string(game_path) }?;
-        let list = rp::scan(std::path::Path::new(&gp)).map_err(|e| e.to_string())?;
+        let list = rp::scan(&musutils::fs::expand(&gp)).map_err(|e| e.to_string())?;
         json_out(&list)
     })
 }
@@ -53,7 +53,7 @@ pub unsafe extern "C" fn rmlib_resman_resourcepacks_scan(game_path: *const c_cha
 pub unsafe extern "C" fn rmlib_resman_resourcepacks_scan_dir(dir: *const c_char) -> *mut c_char {
     catch_cstr(|| {
         let d = unsafe { cstr_to_string(dir) }?;
-        let list = rp::scan_dir(std::path::Path::new(&d)).map_err(|e| e.to_string())?;
+        let list = rp::scan_dir(&musutils::fs::expand(&d)).map_err(|e| e.to_string())?;
         json_out(&list)
     })
 }
@@ -68,7 +68,7 @@ pub unsafe extern "C" fn rmlib_resman_resourcepacks_scan_priority(
         let gp = unsafe { cstr_to_string(game_path) }?;
         let pr = parse_priority(unsafe { opt_cstr_to_string(priority) }?)?;
         let fb = parse_fallback(unsafe { opt_cstr_to_string(fallback_json) }?)?;
-        let list = block_on(rp::scan_priority(std::path::Path::new(&gp), &pr, &fb))
+        let list = block_on(rp::scan_priority(&musutils::fs::expand(&gp), &pr, &fb))
             .map_err(|e| e.to_string())?;
         json_out(&list)
     })
@@ -84,7 +84,7 @@ pub unsafe extern "C" fn rmlib_resman_resourcepacks_scan_priority_dir(
         let d = unsafe { cstr_to_string(dir) }?;
         let pr = parse_priority(unsafe { opt_cstr_to_string(priority) }?)?;
         let fb = parse_fallback(unsafe { opt_cstr_to_string(fallback_json) }?)?;
-        let list = block_on(rp::scan_priority_dir(std::path::Path::new(&d), &pr, &fb))
+        let list = block_on(rp::scan_priority_dir(&musutils::fs::expand(&d), &pr, &fb))
             .map_err(|e| e.to_string())?;
         json_out(&list)
     })
@@ -94,7 +94,7 @@ pub unsafe extern "C" fn rmlib_resman_resourcepacks_scan_priority_dir(
 pub unsafe extern "C" fn rmlib_resman_resourcepacks_info(path: *const c_char) -> *mut c_char {
     catch_cstr(|| {
         let p = unsafe { cstr_to_string(path) }?;
-        let info = rp::info_from_file(std::path::Path::new(&p)).map_err(|e| e.to_string())?;
+        let info = rp::info_from_file(&musutils::fs::expand(&p)).map_err(|e| e.to_string())?;
         json_out(&info)
     })
 }
@@ -109,7 +109,7 @@ pub unsafe extern "C" fn rmlib_resman_resourcepacks_info_priority(
         let p = unsafe { cstr_to_string(path) }?;
         let pr = parse_priority(unsafe { opt_cstr_to_string(priority) }?)?;
         let fb = parse_fallback(unsafe { opt_cstr_to_string(fallback_json) }?)?;
-        match block_on(rp::info_priority(std::path::Path::new(&p), &pr, &fb))
+        match block_on(rp::info_priority(&musutils::fs::expand(&p), &pr, &fb))
             .map_err(|e| e.to_string())?
         {
             Some(info) => json_out(&info),
@@ -128,7 +128,7 @@ pub unsafe extern "C" fn rmlib_resman_resourcepacks_fields(
         let f = unsafe { cstr_to_string(fields) }?;
         let list = rp::parse_fields(&f).map_err(|e| e.to_string())?;
         let map =
-            rp::info_file_fields(std::path::Path::new(&p), &list).map_err(|e| e.to_string())?;
+            rp::info_file_fields(&musutils::fs::expand(&p), &list).map_err(|e| e.to_string())?;
         json_out(&map)
     })
 }
@@ -147,7 +147,7 @@ pub unsafe extern "C" fn rmlib_resman_resourcepacks_info_as(
             Some(s) if !s.is_empty() => Some(rp::parse_fields(&s).map_err(|e| e.to_string())?),
             _ => None,
         };
-        let out = rp::info_file_as(std::path::Path::new(&p), fields_parsed.as_deref(), fmt)
+        let out = rp::info_file_as(&musutils::fs::expand(&p), fields_parsed.as_deref(), fmt)
             .map_err(|e| e.to_string())?;
         Ok(string_to_c(out))
     })
@@ -167,7 +167,7 @@ pub unsafe extern "C" fn rmlib_resman_resourcepacks_scan_as(
             Some(s) if !s.is_empty() => Some(rp::parse_fields(&s).map_err(|e| e.to_string())?),
             _ => None,
         };
-        let out = rp::scan_as(std::path::Path::new(&d), fields_parsed.as_deref(), fmt)
+        let out = rp::scan_as(&musutils::fs::expand(&d), fields_parsed.as_deref(), fmt)
             .map_err(|e| e.to_string())?;
         Ok(string_to_c(out))
     })

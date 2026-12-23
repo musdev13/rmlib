@@ -64,7 +64,7 @@ Everything `core::config` + `core::run` need to assemble a launch. Taken by [`bu
 | `native_path` | Natives directory. |
 | `game_path` | Game directory. |
 | `spawn_path` | The working directory for the spawned `java` process. `None` uses `game_path`. `~` and `..` are handled by `musutils::fs::expand`. |
-| `java_path` | Path to a Java executable (e.g. `/usr/lib/jvm/temurin-21/bin/java`), used as `argv[0]`. `None` (or an empty string) uses the Java installed in `runtime_path`, then a fitting Java on the system (see [`find_system_java`](../java.md#find_system_java)), else `java` from `PATH`. |
+| `java_path` | Path to a Java executable (e.g. `/usr/lib/jvm/temurin-21/bin/java`), used as `argv[0]`. `~` is expanded. `None` (or an empty string) uses the Java installed in `runtime_path`, then a fitting Java on the system (see [`find_system_java`](../java.md#find_system_java)), else `java` from `PATH`. |
 | `runtime_path` | Java runtimes directory (see [`core::java`](../java.md)). If set and `java_path` is not, the Java of the version installed there is used, else a fitting Java on the system. `None` looks for neither and uses `java` from `PATH`. |
 | `custom_jvm_args` | Extra JVM args appended at the end. |
 | `custom_game_args` | Extra game args appended at the end. |

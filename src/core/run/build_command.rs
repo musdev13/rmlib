@@ -92,6 +92,14 @@ fn build(opts: &LaunchOptions, extras: &LaunchExtras, logs: bool) -> Result<Buil
         .java_path
         .clone()
         .filter(|p| !p.is_empty())
+        .map(|p| {
+            // A bare `java` is looked up in PATH
+            if std::path::Path::new(&p).starts_with("~") {
+                musutils::fs::expand(p).to_string_lossy().into_owned()
+            } else {
+                p
+            }
+        })
         .or_else(|| {
             let dir = opts.runtime_path.as_deref()?;
             let req = crate::core::java::required_java(&version_data.version_json);

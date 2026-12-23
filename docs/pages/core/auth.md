@@ -8,7 +8,7 @@ Credentials are stored in `auth_path/ms.json` (see [`core::config`](config.md)).
 
 Every function that reads or writes `ms.json` has an `_at` variant taking `Option<&Path>`:
 
-- `Some(dir)` — use `dir` as the auth directory instead of the configured `auth_path`.
+- `Some(dir)` — use `dir` as the auth directory instead of the configured `auth_path`; `~` is expanded.
 - `None` — resolve `auth_path` from `paths.json` (the default behaviour).
 
 The non-`_at` functions are thin wrappers over `_at(None)`.

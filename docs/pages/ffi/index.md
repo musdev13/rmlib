@@ -63,6 +63,8 @@ Every `*const c_char` input must be:
 
 Functions reject `NULL` with an error where a value is required, and return an error for invalid UTF-8. They never dereference a `NULL` pointer as if it were valid.
 
+In path arguments `~` is expanded, and a relative path counts from the current directory. Results contain the absolute path.
+
 ### JSON for complex arguments
 
 Functions that would otherwise take more than three arguments (`rmlib_version_install`, `rmlib_fabric_install`, `rmlib_neoforge_install`, `rmlib_run_client`, `rmlib_spawn_client`, `rmlib_build_argv`, `rmlib_build_command`, `rmlib_ely_install_patch`) take a single **JSON string**. See [Installation](install.md) and [Run](run.md) for the schema.
@@ -124,6 +126,7 @@ opts = {
     "versions_path": "~/.rml/versions",
     "assets_path": "~/.rml/assets",
     "libs_path": "~/.rml/libs",
+    "game_path": "~/.minecraft",
 }
 opts_json = json.dumps(opts).encode()
 

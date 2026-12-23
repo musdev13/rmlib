@@ -28,6 +28,7 @@ fn options(dir: &TempDir, java_path: &str) -> CString {
         "versions_path": dir.join("versions"),
         "assets_path": dir.join("assets"),
         "libs_path": dir.join("libs"),
+        "game_path": dir.path(),
         "spawn_path": dir.path(),
         "java_path": java_path,
         "capture_output": true,
