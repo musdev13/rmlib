@@ -75,3 +75,5 @@ if plan.problems.is_empty() {
 A version published before the installed one is never chosen. Dependencies are followed for the changed, enabled mods. A dependency installed from somewhere else than Modrinth is not recognized and shows up in `added`.
 
 `apply_upgrade` refuses a plan with problems (`UpgradeError::Blocked`) unless told to ignore them. It downloads and verifies every file into `<instance>/.rml`, checks that nothing changed since the plan, takes an automatic snapshot and swaps the files. A failure restores the snapshot. An existing `mods/rml-mods.lock.json` is updated for the files it lists and for added mods. A `mods` directory that is a symbolic link is refused.
+
+`plan_mod_install(name, project_id, channel)` plans a new mod with the required dependencies that are not installed yet, for the same `apply_upgrade`. The requested mod is the first entry of `added` and has an empty `needed_by`; an already installed project gives an empty plan naming the file in `skipped`.
