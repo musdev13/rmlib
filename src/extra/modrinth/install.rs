@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use super::client::client;
+use super::download::{self, Hashes, Policy};
 use super::dto::{
     InstallParams, InstallResult, InstallSource, InstalledFile, ProjectType, SkipReason,
     SkippedDependency, Version, VersionFile, VersionFilters,
@@ -246,43 +246,19 @@ async fn download_file(
     let (final_path, actual_filename) =
         resolve_conflict(&candidate, params.overwrite, file.hashes.sha1.as_deref())?;
 
-    let mut response = client().get(&file.url).send().await?;
-    let status = response.status();
-    if !status.is_success() {
-        return Err(ModrinthError::Status {
-            code: status.as_u16(),
-            body: format!("download failed for {}", file.url),
-        });
-    }
-    use sha1::Digest as _;
-    use sha2::Digest as _;
-    use tokio::io::AsyncWriteExt;
-    let temp = tempfile::NamedTempFile::new_in(target_dir)?;
-    let mut output = tokio::fs::File::from_std(temp.reopen()?);
-    let mut sha1 = sha1::Sha1::new();
-    let mut sha512 = sha2::Sha512::new();
-    let mut bytes = 0;
-    while let Some(chunk) = response.chunk().await? {
-        output.write_all(&chunk).await?;
-        sha1.update(&chunk);
-        sha512.update(&chunk);
-        bytes += chunk.len() as u64;
-    }
-    output.flush().await?;
-    drop(output);
-    for (expected, actual) in [
-        (&file.hashes.sha1, hash::hex(&sha1.finalize())),
-        (&file.hashes.sha512, hash::hex(&sha512.finalize())),
-    ] {
-        if let Some(expected) = expected
-            && !actual.eq_ignore_ascii_case(expected)
-        {
-            return Err(ModrinthError::HashMismatch {
-                expected: expected.clone(),
-                actual,
-            });
-        }
-    }
+    let hashes = Hashes {
+        sha1: file.hashes.sha1.clone(),
+        sha256: None,
+        sha512: file.hashes.sha512.clone(),
+    };
+    let (temp, bytes) = download::fetch(
+        &Policy::default(),
+        std::slice::from_ref(&file.url),
+        target_dir,
+        true,
+        &hashes,
+    )
+    .await?;
     if params.overwrite {
         temp.persist(&final_path)
     } else {
@@ -449,8 +425,53 @@ fn is_compatible_install(t: ProjectType) -> bool {
     )
 }
 
+const MRPACK_CONCURRENCY: usize = 8;
+
+struct PackJob {
+    target: PathBuf,
+    urls: Vec<String>,
+    hashes: Hashes,
+}
+
+impl PackJob {
+    async fn run(self, policy: Policy) -> Result<(), ModrinthError> {
+        let parent = self.target.parent().unwrap_or_else(|| Path::new("."));
+        std::fs::create_dir_all(parent)?;
+        let (temp, _) = download::fetch(&policy, &self.urls, parent, false, &self.hashes).await?;
+        temp.persist(&self.target).map_err(|e| e.error)?;
+        Ok(())
+    }
+}
+
+/// Runs at most [`MRPACK_CONCURRENCY`] downloads; the first failure stops the rest.
+async fn download_pack(jobs: Vec<PackJob>) -> Result<(), ModrinthError> {
+    let policy = Policy::default();
+    let mut jobs = jobs.into_iter();
+    let mut running = tokio::task::JoinSet::new();
+    loop {
+        while running.len() < MRPACK_CONCURRENCY
+            && let Some(job) = jobs.next()
+        {
+            running.spawn(job.run(policy.clone()));
+        }
+        let Some(finished) = running.join_next().await else {
+            return Ok(());
+        };
+        let result = finished.unwrap_or_else(|e| Err(std::io::Error::other(e).into()));
+        if let Err(error) = result {
+            // Waits for the aborted tasks, so their temporary files are gone on return
+            running.shutdown().await;
+            return Err(error);
+        }
+    }
+}
+
 /// Install a Modrinth `.mrpack` archive into a Minecraft game directory.
 /// Downloads client-side files and copies the archive's `overrides` tree.
+///
+/// Every path in the archive is validated before anything is downloaded.
+/// Files are downloaded concurrently; the returned paths follow the manifest
+/// order, then the archive order of the overrides.
 pub async fn install_mrpack(
     archive: &Path,
     game_dir: &Path,
@@ -486,66 +507,67 @@ pub async fn install_mrpack(
         }
         Ok(p.to_path_buf())
     }
+    fn zip_error(error: zip::result::ZipError) -> ModrinthError {
+        ModrinthError::InvalidArgument(error.to_string())
+    }
 
     let file = std::fs::File::open(archive)?;
-    let mut zip =
-        zip::ZipArchive::new(file).map_err(|e| ModrinthError::InvalidArgument(e.to_string()))?;
+    let mut zip = zip::ZipArchive::new(file).map_err(zip_error)?;
     let mut manifest_text = String::new();
     zip.by_name("modrinth.index.json")
         .map_err(|e| ModrinthError::InvalidArgument(format!("missing modrinth.index.json: {e}")))?
         .read_to_string(&mut manifest_text)?;
     let manifest: Manifest = serde_json::from_str(&manifest_text)?;
+
     let mut installed = Vec::new();
+    let mut jobs: Vec<PackJob> = Vec::new();
+    let mut seen = HashSet::new();
     for entry in manifest.files {
         if entry.env.as_ref().and_then(|e| e.client.as_deref()) == Some("unsupported") {
             continue;
         }
         let relative = safe_path(&entry.path)?;
-        let target = game_dir.join(relative);
-        if let Some(parent) = target.parent() {
-            std::fs::create_dir_all(parent)?;
+        // Windows and macOS ignore case; components also drop `//` and `/./`
+        let key = relative
+            .components()
+            .collect::<PathBuf>()
+            .to_string_lossy()
+            .to_ascii_lowercase();
+        if !seen.insert(key) {
+            return Err(ModrinthError::InvalidArgument(format!(
+                "duplicate mrpack path: {}",
+                entry.path
+            )));
         }
-        let url = entry.downloads.first().ok_or_else(|| {
-            ModrinthError::InvalidResponse(format!("no download URL for {}", entry.path))
-        })?;
-        let bytes = super::client::client()
-            .get(url)
-            .send()
-            .await?
-            .error_for_status()?
-            .bytes()
-            .await?;
+        let target = game_dir.join(relative);
+        if entry.downloads.is_empty() {
+            return Err(ModrinthError::InvalidResponse(format!(
+                "no download URL for {}",
+                entry.path
+            )));
+        }
         if !entry.hashes.contains_key("sha1") {
             return Err(ModrinthError::InvalidResponse(format!(
                 "missing SHA-1 for mrpack file {}",
                 entry.path
             )));
         }
-        use sha2::Digest as _;
-        for (algorithm, expected) in &entry.hashes {
-            let actual = match algorithm.as_str() {
-                "sha1" => super::hash::sha1_bytes(&bytes),
-                "sha256" => format!("{:x}", sha2::Sha256::digest(&bytes)),
-                "sha512" => format!("{:x}", sha2::Sha512::digest(&bytes)),
-                _ => continue,
-            };
-            if !actual.eq_ignore_ascii_case(expected) {
-                return Err(ModrinthError::HashMismatch {
-                    expected: expected.clone(),
-                    actual,
-                });
-            }
-        }
-        musutils::fs::write_atomic(&target, &bytes)?;
+        jobs.push(PackJob {
+            target: target.clone(),
+            urls: entry.downloads,
+            hashes: Hashes {
+                sha1: entry.hashes.get("sha1").cloned(),
+                sha256: entry.hashes.get("sha256").cloned(),
+                sha512: entry.hashes.get("sha512").cloned(),
+            },
+        });
         installed.push(target);
     }
-    let overrides = manifest.overrides.unwrap_or_else(|| "overrides".into());
-    let prefix = safe_path(&overrides)?;
-    let mut copied = Vec::new();
+
+    let prefix = safe_path(manifest.overrides.as_deref().unwrap_or("overrides"))?;
+    let mut overrides = Vec::new();
     for i in 0..zip.len() {
-        let mut entry = zip
-            .by_index(i)
-            .map_err(|e| ModrinthError::InvalidArgument(e.to_string()))?;
+        let entry = zip.by_index(i).map_err(zip_error)?;
         let Some(enclosed) = entry.enclosed_name() else {
             continue;
         };
@@ -556,19 +578,25 @@ pub async fn install_mrpack(
             continue;
         }
         let target = game_dir.join(safe_path(&relative.to_string_lossy())?);
+        overrides.push((i, target));
+    }
+
+    download_pack(jobs).await?;
+
+    for (i, target) in overrides {
+        let mut entry = zip.by_index(i).map_err(zip_error)?;
         if entry.is_dir() {
             std::fs::create_dir_all(&target)?;
         } else {
-            if let Some(parent) = target.parent() {
-                std::fs::create_dir_all(parent)?;
-            }
-            let mut bytes = Vec::new();
-            entry.read_to_end(&mut bytes)?;
-            musutils::fs::write_atomic(&target, bytes)?;
+            let parent = target.parent().unwrap_or_else(|| Path::new("."));
+            std::fs::create_dir_all(parent)?;
+            let mut temp = download::temp_file(parent, false)?;
+            std::io::copy(&mut entry, temp.as_file_mut())?;
+            temp.as_file().sync_all()?;
+            temp.persist(&target).map_err(|e| e.error)?;
         }
-        copied.push(target);
+        installed.push(target);
     }
-    installed.extend(copied);
     Ok(installed)
 }
 

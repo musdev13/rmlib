@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use musutils::fs::config::{Config, ConfigError};
 
 const DEFAULT_AUTH_PATH: &str = "~/rml/auth";
-const DEFAULT_RUNTIME_PATH: &str = "~/rml/runtime";
+pub(crate) const DEFAULT_RUNTIME_PATH: &str = "~/rml/runtime";
 
 pub static DEFAULT_PATHS_CONFIG: LazyLock<Value> = LazyLock::new(|| {
     json!({

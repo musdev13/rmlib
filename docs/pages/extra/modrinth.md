@@ -216,6 +216,18 @@ If the target file exists:
 
 Downloads are verified against SHA-1 and SHA-512 from the API, then written atomically — a failed download never leaves a partial file.
 
+### Timeouts and retries
+
+API requests are limited to 30 seconds. File downloads (including `.mrpack` files) have no total time limit: connecting is limited to 10 seconds and a silent transfer to 30 seconds. Network errors, hash mismatches, `408`, `429` and `5xx` responses are retried up to 3 times with growing pauses (`Retry-After` is honoured, up to 30 seconds). Other `4xx` responses are not retried, and a URL that returns wrong content is retried only once. For `.mrpack` entries every URL in `downloads` is tried.
+
+### `download_to_sha512`
+
+```rust
+pub async fn download_to_sha512(url: &str, path: &Path, expected: &str) -> Result<(), ModrinthError>
+```
+
+Downloads one file with the rules above. `path` is replaced only by a complete file whose SHA-512 matches.
+
 ```rust
 use rmlib::extra::modrinth::{install, InstallParams};
 use rmlib::extra::modrinth::dto::VersionType;
@@ -321,4 +333,4 @@ HTTP 4xx/5xx are converted from Modrinth's JSON error body into `Api { code, des
 - [FFI — Modrinth](../ffi/modrinth.md)
 ## Modrinth modpacks
 
-`install_mrpack(archive, game_dir)` reads a `.mrpack` manifest, downloads supported client files, verifies declared SHA-1 hashes, and copies the configured overrides directory. Paths are validated against traversal before writing. The matching CLI command is `rml modrinth install-mrpack`.
+`install_mrpack(archive, game_dir)` reads a `.mrpack` manifest, downloads supported client files, verifies the declared SHA-1, SHA-256 and SHA-512 hashes, and copies the configured overrides directory. All paths are validated against traversal before anything is downloaded, and a pack listing the same path twice (ignoring ASCII case) is rejected. Up to 8 files are downloaded at a time and streamed to disk; the returned paths follow the manifest order, then the overrides. A failure stops the remaining downloads; files already completed stay. The matching CLI command is `rml modrinth install-mrpack`.

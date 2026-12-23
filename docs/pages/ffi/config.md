@@ -124,7 +124,7 @@ Same return / error semantics as `rmlib_get_versions_path`. On a config created 
 char *rmlib_get_runtime_path(void);
 ```
 
-Returns `core::config::get_runtime_path()` — the `runtime_path` string from `paths.json`, where Java runtimes are installed.
+Returns `core::config::try_get_runtime_path()` — the `runtime_path` string from `paths.json`, where Java runtimes are installed.
 
 Same return / error semantics as `rmlib_get_versions_path`. On a config created before `runtime_path` existed, `Paths::load` soft-migrates the value to `"~/rml/runtime"`.
 

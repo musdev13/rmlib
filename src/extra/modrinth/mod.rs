@@ -1,4 +1,5 @@
 pub mod client;
+mod download;
 pub mod dto;
 pub mod error;
 pub mod facets;
@@ -10,6 +11,7 @@ pub mod tag;
 pub mod user;
 pub mod version;
 
+pub use download::download_to_sha512;
 pub use dto::*;
 pub use error::ModrinthError;
 pub use facets::{

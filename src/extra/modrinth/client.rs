@@ -7,18 +7,36 @@ use super::error::ModrinthError;
 
 pub const API_BASE: &str = "https://api.modrinth.com/v2";
 
+const USER_AGENT: &str = concat!(
+    "musdev13/rmlib/",
+    env!("CARGO_PKG_VERSION"),
+    " (https://github.com/musdev13/rmlib)"
+);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a download may stay silent; its total duration is not limited.
+const READ_TIMEOUT: Duration = Duration::from_secs(30);
+
 static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+static DOWNLOAD_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 
 pub(crate) fn client() -> &'static reqwest::Client {
     CLIENT.get_or_init(|| {
         reqwest::Client::builder()
-            .user_agent(concat!(
-                "musdev13/rmlib/",
-                env!("CARGO_PKG_VERSION"),
-                " (https://github.com/musdev13/rmlib)"
-            ))
+            .user_agent(USER_AGENT)
             .timeout(Duration::from_secs(30))
-            .connect_timeout(Duration::from_secs(10))
+            .connect_timeout(CONNECT_TIMEOUT)
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new())
+    })
+}
+
+/// Client for file downloads. API calls use [`client`].
+pub(crate) fn download_client() -> &'static reqwest::Client {
+    DOWNLOAD_CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .user_agent(USER_AGENT)
+            .connect_timeout(CONNECT_TIMEOUT)
+            .read_timeout(READ_TIMEOUT)
             .build()
             .unwrap_or_else(|_| reqwest::Client::new())
     })

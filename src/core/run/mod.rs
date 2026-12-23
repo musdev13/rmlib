@@ -13,6 +13,7 @@ mod prepare_paths;
 mod replace_placeholders;
 mod resolve_environment;
 mod run_client;
+mod split_args;
 pub(crate) mod verify_libraries;
 
 pub mod dto;
@@ -32,4 +33,5 @@ pub use prepare_paths::{LaunchPaths, prepare_paths};
 pub use replace_placeholders::replace_placeholders;
 pub use resolve_environment::{LaunchEnvironment, resolve_environment};
 pub use run_client::{run_client, run_client_to_log};
+pub use split_args::split_args;
 pub use verify_libraries::verify_libraries;

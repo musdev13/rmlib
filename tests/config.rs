@@ -9,7 +9,7 @@ use common::{HomeGuard, TempDir};
 use musutils::fs::config::ConfigError;
 use rmlib::core::config::{
     DEFAULT_PATHS_CONFIG, Paths, check_config, get_assets_path, get_auth_path, get_libs_path,
-    get_versions_path, init,
+    get_runtime_path, get_versions_path, init, try_get_runtime_path,
 };
 
 fn default_str(field: &str) -> String {
@@ -488,4 +488,38 @@ fn check_config_err_on_wrong_type() {
         matches!(err, ConfigError::TypeMismatch { .. }),
         "got: {err:?}"
     );
+}
+
+#[test]
+fn runtime_path_getters_do_not_panic_on_broken_config() {
+    let home = TempDir::new("cfg_runtime_broken");
+    let _guard = HomeGuard::new(home.path());
+    assert_eq!(try_get_runtime_path().unwrap(), default_str("runtime_path"));
+
+    let f = cfg_file(&home);
+    fs::create_dir_all(f.parent().unwrap()).unwrap();
+    fs::write(&f, b"not json").unwrap();
+
+    assert!(matches!(
+        try_get_runtime_path().unwrap_err(),
+        ConfigError::Parse(_)
+    ));
+    assert_eq!(get_runtime_path(), default_str("runtime_path"));
+}
+
+#[test]
+fn runtime_path_getters_return_the_configured_value() {
+    let home = TempDir::new("cfg_runtime_custom");
+    let _guard = HomeGuard::new(home.path());
+
+    let f = cfg_file(&home);
+    fs::create_dir_all(f.parent().unwrap()).unwrap();
+    fs::write(
+        &f,
+        br#"{"versions_path":"/v","libs_path":"/l","assets_path":"/a","runtime_path":"/r"}"#,
+    )
+    .unwrap();
+
+    assert_eq!(get_runtime_path(), "/r");
+    assert_eq!(try_get_runtime_path().unwrap(), "/r");
 }

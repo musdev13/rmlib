@@ -29,7 +29,7 @@ rmlib = { git = "https://github.com/musdev13/rmlib", default-features = false, f
 ```
 
 ```rust
-use rmlib::core::config::{init, Paths, check_config, get_versions_path, get_libs_path, get_assets_path, get_auth_path, get_runtime_path};
+use rmlib::core::config::{init, Paths, check_config, get_versions_path, get_libs_path, get_assets_path, get_auth_path, get_runtime_path, try_get_runtime_path};
 ```
 
 ## `DEFAULT_PATHS_CONFIG`
@@ -246,11 +246,15 @@ let auth = rmlib::core::config::get_auth_path();
 pub fn get_runtime_path() -> String
 ```
 
-Shorthand for `Paths::load().unwrap().runtime`. Panics on failure.
+Returns the `runtime_path` string from `paths.json`, where Java runtimes are installed. If the config cannot be read, returns the default `~/rml/runtime`. It does not panic.
+
+## `try_get_runtime_path`
 
 ```rust
-let runtime = rmlib::core::config::get_runtime_path();
+pub fn try_get_runtime_path() -> Result<String, ConfigError>
 ```
+
+Same value, but reports a broken config, like the other `get_*_path` functions.
 
 ## `check_config`
 
