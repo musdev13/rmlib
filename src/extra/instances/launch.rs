@@ -290,6 +290,8 @@ pub enum LaunchOutput<'a> {
         path: &'a Path,
         error: &'a std::io::Error,
     },
+    /// A world was backed up before the game started.
+    WorldBackedUp(&'a super::worlds::BackupInfo),
 }
 
 fn open_log(path: &Path) -> std::io::Result<std::fs::File> {
@@ -301,7 +303,16 @@ fn open_log(path: &Path) -> std::io::Result<std::fs::File> {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
         _ => {}
     }
-    std::fs::File::create_new(path)
+    let file = std::fs::File::create_new(path)?;
+    // Windows gives a file recreated at once the creation time of the old one,
+    // and `crash` takes it for the start of the run
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::FileTimesExt;
+        let now = std::fs::FileTimes::new().set_created(std::time::SystemTime::now());
+        let _ = file.set_times(now);
+    }
+    Ok(file)
 }
 
 fn create_log(path: &Path) -> Result<(PathBuf, std::fs::File), InstanceError> {
@@ -321,6 +332,9 @@ pub async fn launch(
 ) -> Result<ExitStatus, InstanceError> {
     // Short values such as "null" are no secrets and would mangle the text
     let token = Some(prepared.options.token.as_str()).filter(|t| t.len() >= 16);
+    super::worlds::before_launch(Path::new(&prepared.options.game_path), |backup| {
+        on_output(LaunchOutput::WorldBackedUp(backup))
+    })?;
     let game = spawn_client_with(&prepared.options, &prepared.extras, true)
         .await
         .map_err(InstanceError::Launch)?;
@@ -374,5 +388,18 @@ pub async fn launch(
             _ = tokio::time::sleep(DRAIN_TIMEOUT), if exited => break,
         }
     }
-    game.wait().await.map_err(InstanceError::Launch)
+    let status = game.wait().await.map_err(InstanceError::Launch)?;
+    // Only for a failed run: `crash` tells a killed game from the log
+    if !status.success() {
+        let entry = format!("[rml] game process exited with status: {status}\n");
+        for (path, file) in &mut logs {
+            if let Err(error) = file.write_all(entry.as_bytes()) {
+                on_output(LaunchOutput::LogFailed {
+                    path,
+                    error: &error,
+                });
+            }
+        }
+    }
+    Ok(status)
 }

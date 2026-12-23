@@ -1,0 +1,6 @@
+---- Minecraft Crash Report ----
+Description: Rendering entity
+
+java.lang.NoSuchMethodError: 'void net.minecraft.class_1.method_2()'
+	at knot//net.minecraft.class_897.handler$zza000$entityculling$skipRender(class_897.java:512)
+	at knot//net.minecraft.class_898.method_3954(class_898.java:140)

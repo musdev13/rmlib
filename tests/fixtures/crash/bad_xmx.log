@@ -1,0 +1,4 @@
+[stderr] Invalid maximum heap size: -Xmx4GG
+[stderr] Error: Could not create the Java Virtual Machine.
+[stderr] Error: A fatal exception has occurred. Program will exit.
+[rml] game process exited with status: exit status: 1

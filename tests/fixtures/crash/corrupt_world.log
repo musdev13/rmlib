@@ -1,0 +1,2 @@
+[stdout] [Server thread/ERROR]: Exception reading level.dat
+[stdout] java.util.zip.ZipException: Not in GZIP format

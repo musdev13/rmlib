@@ -1,0 +1,2 @@
+[18:20:41] [main/ERROR] [net.neoforged.fml.loading.ModSorter/LOADING]: Missing or unsupported mandatory dependencies:
+	Mod ID: 'geckolib', Requested by: 'irons_spellbooks', Expected range: '[4.5,)', Actual version: '[MISSING]'

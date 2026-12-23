@@ -4,6 +4,7 @@
 //! Nothing here prints: callers follow progress through callbacks. The loader
 //! installers and the Java installer of `core` do report to the terminal.
 
+pub mod crash;
 mod error;
 mod install;
 mod launch;
@@ -14,6 +15,7 @@ pub(crate) mod snapshot;
 mod store;
 #[cfg(all(feature = "modrinth", feature = "resman-mods"))]
 mod upgrade;
+pub mod worlds;
 
 pub use error::InstanceError;
 pub use launch::{LaunchOutput, PlayEvent, PlayOptions, PreparedLaunch, launch};

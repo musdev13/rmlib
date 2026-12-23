@@ -35,6 +35,9 @@ cbc = { version = "0.2", features = ["alloc"], optional = true }
 pbkdf2 = { version = "0.13", optional = true }
 secret-service = { version = "6", default-features = false, features = ["rt-tokio", "crypto-rust"], optional = true }
 
+[target.'cfg(unix)'.dependencies]
+libc = { version = "0.2", optional = true }
+
 [target.'cfg(windows)'.dependencies]
 aes-gcm = { version = "0.11", optional = true }
 base64 = { version = "0.23", optional = true }
@@ -67,7 +70,7 @@ fabric = ["core"]
 neoforge = ["core"]
 profiles = ["core"]
 modrinth = ["core"]
-instances = ["profiles"]
+instances = ["profiles", "dep:libc"]
 resman = ["core"]
 resman-mods = ["resman"]
 resman-resourcepacks = ["resman"]

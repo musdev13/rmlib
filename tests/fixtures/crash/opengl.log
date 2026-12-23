@@ -1,0 +1,3 @@
+[stdout] [Render thread/ERROR]: ########## GL ERROR ##########
+[stdout] [Render thread/ERROR]: GLFW error 65542: WGL: The driver does not appear to support OpenGL
+[stdout] java.lang.IllegalStateException: Failed to create window

@@ -1,0 +1,40 @@
+# extra::instances::worlds
+
+Feature `instances`. Zip backups of the worlds in a game directory, and restoring them. Nothing is printed.
+
+```rust
+use rmlib::extra::instances::Instances;
+use rmlib::extra::instances::worlds::{BackupOptions, RestoreOptions, Worlds};
+
+let instance = Instances::load()?.get("fun")?;
+let worlds = Worlds::of(&instance);
+let backup = worlds.backup("New World", &BackupOptions::default())?;
+worlds.rotate("New World", 5, None)?;
+
+let mut options = RestoreOptions::default();
+options.backup = Some(backup.id);
+options.replace = true;
+worlds.restore("New World", &options)?;
+```
+
+Archives are `<game dir>/rml-backups/worlds/<world>/<id>.zip`, with the world under `world/` and a manifest `rml-backup.json`. The id is `YYYYMMDD-HHMMSS` in UTC, with a suffix if taken.
+
+| Item | Notes |
+|---|---|
+| `Worlds::at(game_dir)`, `Worlds::of(&instance)` | |
+| `names()`, `list()` | Folders in `saves` with a `level.dat`; `list` adds `WorldInfo`: size, time, lock, backup count |
+| `backups(world)`, `backed_up_names()`, `backup_dir(world)` | Newest first. Only archives whose manifest names this world |
+| `backup(world, &BackupOptions)` | Streamed to a temporary file, verified, then renamed without overwriting. `session.lock` is left out; links and special files are listed in `BackupInfo::skipped` |
+| `backup_if_changed(world, &options)` | `None` if the newest readable backup holds the same names, sizes and modification times |
+| `rotate(world, keep, reason)` | Deletes all but the `keep` (at least 1) newest, optionally only those of one `BackupReason` |
+| `find_backup(world, id)`, `restore(world, &RestoreOptions)` | See below |
+
+`BackupReason` is `Manual`, `Launch` (before a launch) or `Restore` (made by a restore). `BackupOptions::force` allows a world that is open or changing.
+
+**In use.** `session.lock` is tested for the lock Java takes (`fcntl` on Unix, `LockFileEx` on Windows). Game versions that do not lock it cannot be detected.
+
+**Restore.** `restore` verifies and unpacks the archive into a temporary folder in `saves`, refusing unsafe paths, links, sizes that differ from the declared ones, more than 1,000,000 entries or 256 GiB. An existing world needs `replace` (else `WorldError::Exists`), is backed up, and is swapped with two renames; if the second fails it is moved back. A world folder that is a link is `WorldError::Symlink`. `as_name` restores under another name.
+
+**Setting.** `Instances::world_backup_keep(name)` and `set_world_backup_keep(name, keep)` store `world_backup_keep` in `rml.json`; [`launch`](instances.md#launching) follows it.
+
+Errors are the `WorldError` enum.

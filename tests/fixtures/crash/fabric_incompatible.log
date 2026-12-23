@@ -1,0 +1,5 @@
+[stdout] [18:11:02] [main/INFO]: Loading Minecraft 1.21.1 with Fabric Loader 0.15.0
+[stdout] [18:11:03] [main/ERROR]: Incompatible mods found!
+[stdout] 	 - Mod 'Iris' (iris) 1.8.0 is incompatible with any version before 0.6.0 of mod 'Sodium' (sodium), but a matching version is present: 0.5.11!
+[stdout] 	 - Mod 'Old Thing' (oldthing) 1.0 requires any 1.20.x version of 'Minecraft' (minecraft), but only the wrong version is present: 1.21.1!
+[stdout] 	 - Mod 'Newer' (newer) 2.0 requires version 0.16.0 or later of 'Fabric Loader' (fabricloader), but only the wrong version is present: 0.15.0!

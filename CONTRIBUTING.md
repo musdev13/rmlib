@@ -20,7 +20,7 @@ Thanks for your interest in the project!
 - `extra/neoforge` (feature `neoforge`) — NeoForge: version listing and installation.
 - `extra/profiles` (feature `profiles`) — saved account profiles for Ely.by and Microsoft accounts.
 - `extra/modrinth` (feature `modrinth`) — Modrinth API client: search, metadata, installation.
-- `extra/instances` (feature `instances`, implies `profiles`) — named instances: management, install-on-demand, launch.
+- `extra/instances` (feature `instances`, implies `profiles`) — named instances: management, install-on-demand, launch, world backups (`worlds/`), crash analysis (`crash/`).
 - `extra/resman` (features `resman`, `resman-mods`, `resman-resourcepacks`, `resman-shaders`) — local content manager for installed mods, resource packs and shader packs.
 
 `default = ["core", "ely", "fabric", "neoforge", "profiles", "modrinth", "instances", "resman", "resman-mods", "resman-resourcepacks", "resman-shaders"]` — all currently available features are on by default. Each `extra` area feature implies `core` (`ely = ["core"]`, `fabric = ["core"]`, `neoforge = ["core"]`, `profiles = ["core"]`).

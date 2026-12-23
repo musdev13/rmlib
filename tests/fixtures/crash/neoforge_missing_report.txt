@@ -1,0 +1,8 @@
+---- Minecraft Crash Report ----
+Description: Mod loading failures have occurred; consult the issue messages for more details
+
+-- Mod loading issue for: irons_spellbooks --
+Details:
+	Mod file: /home/steve/rml/instances/fun/mods/irons_spellbooks-3.4.jar
+	Failure message: Mod irons_spellbooks requires curios 9.0.0 or above
+		Currently, curios is not installed

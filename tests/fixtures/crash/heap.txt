@@ -1,0 +1,9 @@
+---- Minecraft Crash Report ----
+// Shall we play a game?
+
+Time: 2026-12-20 18:02:11
+Description: Ticking entity
+
+java.lang.OutOfMemoryError: Java heap space
+	at it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap.rehash(Long2ObjectOpenHashMap.java:1302)
+	at net.minecraft.world.level.entity.EntitySectionStorage.getOrCreateSection(EntitySectionStorage.java:99)

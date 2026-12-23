@@ -1,0 +1,3 @@
+[stdout] [main/ERROR]: Failed to read mod file /home/steve/.minecraft/mods/appleskin-fabric-3.0.jar
+[stdout] java.util.zip.ZipException: zip END header not found
+[stdout] 	at java.base/java.util.zip.ZipFile$Source.findEND(ZipFile.java:1637)

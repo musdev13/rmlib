@@ -1572,6 +1572,7 @@ dependencies = [
  "cbc",
  "clap",
  "flate2",
+ "libc",
  "musutils",
  "pbkdf2",
  "reqwest",

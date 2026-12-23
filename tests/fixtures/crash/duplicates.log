@@ -1,0 +1,2 @@
+[18:25:00] [main/ERROR] [net.neoforged.fml.loading.UniqueModListBuilder/]: Found duplicate mods:
+	Mod ID: 'jei' from mod files: jei-1.21.1-neoforge-19.21.0.247.jar, jei-1.21.1-neoforge-19.19.0.200.jar
