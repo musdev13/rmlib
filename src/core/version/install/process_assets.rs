@@ -107,7 +107,9 @@ pub(crate) async fn process_assets_reporting(
 
         if is_legacy {
             let legacy_target = virtual_legacy_dir.join(resource_name);
-            legacy_copies.push((object_file_path.clone(), legacy_target));
+            if !super::cached(&legacy_target, Some(hash)).await {
+                legacy_copies.push((object_file_path.clone(), legacy_target));
+            }
         }
 
         if !seen.insert(hash) {

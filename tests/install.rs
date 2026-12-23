@@ -580,3 +580,30 @@ fn extracts_only_selected_natives() {
     extract_version_natives(&json, root, "v2").unwrap();
     assert!(!root.join("natives/v2/libx.so.1").exists());
 }
+
+#[tokio::test]
+async fn legacy_assets_are_copied_only_when_changed() {
+    use rmlib::core::version::install::process_assets;
+    let tmp = TempDir::new("legacy_copies");
+    let root = tmp.path();
+    let hash = "a9993e364706816aba3e25717850c26c9cd0d89d";
+    write_file(&root.join(format!("objects/a9/{hash}")), b"abc");
+    let index = serde_json::json!({"objects":{"a.png":{"hash":hash},"b.png":{"hash":hash}}});
+    write_file(
+        &root.join("indexes/legacy.json"),
+        index.to_string().as_bytes(),
+    );
+    let version = serde_json::json!({"assets":"legacy"});
+    let [kept, changed] = ["a.png", "b.png"].map(|name| root.join("virtual/legacy").join(name));
+    process_assets(&version, root, 1, true).await.unwrap();
+    let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+    let file = fs::File::options().write(true).open(&kept).unwrap();
+    file.set_modified(old).unwrap();
+    drop(file);
+    fs::write(&changed, "xyz").unwrap();
+
+    process_assets(&version, root, 1, true).await.unwrap();
+
+    assert_eq!(fs::metadata(&kept).unwrap().modified().unwrap(), old);
+    assert_eq!(fs::read(&changed).unwrap(), b"abc");
+}

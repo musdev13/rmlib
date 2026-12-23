@@ -418,7 +418,7 @@ Steps:
 
 Returns:
 
-- `Ok(())` — everything downloaded (and legacy copies succeeded).
+- `Ok(())` — everything downloaded (and legacy copies succeeded). Copies with the right SHA-1 are not written again.
 - `Err(Vec<HttpError>)` — one entry per failed object download (and, if the index cannot be downloaded, one entry for the index).
 
 ```rust
