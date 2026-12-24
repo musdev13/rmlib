@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use super::files::{entries, name};
+use super::proof;
 use crate::core::types::build_maven_path;
 use crate::core::version::install::sha1_file;
 use crate::extra::instances::Instances;
@@ -104,7 +105,9 @@ impl Version {
     pub(super) fn official(&self) -> bool {
         let client = &self.json["downloads"]["client"];
         let Some(dir) = &self.own else { return false };
-        if self.json["id"] != self.id.as_str()
+        // A name of our own choosing may hold what we changed
+        if !proof::version_id(&self.id)
+            || self.json["id"] != self.id.as_str()
             || !self.json["inheritsFrom"].is_null()
             || !self.json["jar"].is_null()
             || !client["url"].is_string()

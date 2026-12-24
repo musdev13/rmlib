@@ -251,7 +251,12 @@ impl Planner {
             return;
         }
         for (path, kind) in entries(&root) {
-            if kind.is_dir() && !needed.contains(name(&path)) && proof::natives(&path) {
+            // Only for a game version: a folder of the user's own keeps its files
+            if kind.is_dir()
+                && !needed.contains(name(&path))
+                && proof::version_id(name(&path))
+                && proof::natives(&path)
+            {
                 self.file(Natives, path);
             }
         }
@@ -298,11 +303,17 @@ impl Planner {
                 objects.insert(hash.to_ascii_lowercase());
             }
         }
+        let dropped: HashSet<&str> = context
+            .removed_versions
+            .iter()
+            .filter_map(|v| v.json["assetIndex"]["id"].as_str())
+            .collect();
         for (path, kind) in entries(&indexes) {
             if kind.is_file()
                 && let Some(id) = name(&path).strip_suffix(".json")
                 && !id.starts_with('.')
                 && !needed.contains_key(id)
+                && (proof::index_id(id) || dropped.contains(id))
                 && proof::asset_index(&path)
             {
                 self.file(Assets, path);
@@ -324,6 +335,7 @@ impl Planner {
                     && hash.bytes().all(|b| b.is_ascii_hexdigit())
                     && hash.starts_with(name(&prefix))
                     && !objects.contains(&hash.to_ascii_lowercase())
+                    && proof::object(&path, hash)
                 {
                     self.file(Assets, path);
                 }
@@ -448,6 +460,10 @@ pub(super) fn plan(instances: &Instances, dirs: &CleanDirs, options: &CleanOptio
         }
     }
 
+    // A directory that is left alone keeps its versions, and with them what they need
+    let mut options = options.clone();
+    options.versions &= usable[0] && !planner.refused(Versions);
+    let options = &options;
     let kept = kept_versions(&installed, &refs, options);
     let kept_ids: HashSet<*const Version> = kept.iter().map(|v| *v as *const Version).collect();
     let removed_versions = installed
@@ -458,7 +474,7 @@ pub(super) fn plan(instances: &Instances, dirs: &CleanDirs, options: &CleanOptio
     let (kept_profiles, removed_profiles) = installed
         .profiles
         .iter()
-        .partition(|p| keeps_profile(p, &installed, &refs, options));
+        .partition(|p| !usable[0] || keeps_profile(p, &installed, &refs, options));
     let context = Context {
         dirs: dirs.clone(),
         installed: &installed,

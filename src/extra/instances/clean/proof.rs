@@ -7,6 +7,7 @@ use serde_json::Value;
 
 use super::files::{Area, entries, name};
 use super::references::Profile;
+use crate::core::version::install::sha1_file;
 
 /// Files that only the root directory of a launcher holds.
 const LAUNCHER_FILES: [&str; 5] = [
@@ -80,6 +81,69 @@ pub(super) fn natives(dir: &Path) -> bool {
         })
 }
 
+fn digits(text: &str, most: usize) -> bool {
+    (1..=most).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// Two or three numbers: `1.21`, `26.1.1`.
+fn numbers(text: &str) -> bool {
+    (2..=3).contains(&text.split('.').count()) && text.split('.').all(|n| digits(n, 2))
+}
+
+/// `1.x` and, from 2026, the year.
+fn release(text: &str) -> bool {
+    numbers(text)
+        && text
+            .split('.')
+            .next()
+            .is_some_and(|first| first == "1" || first.parse::<u8>().is_ok_and(|year| year >= 26))
+}
+
+/// Whether Mojang names versions like this: releases, their pre-releases and
+/// release candidates, weekly snapshots, old alphas and betas. Jokes, custom and
+/// loader versions do not count.
+pub(super) fn version_id(id: &str) -> bool {
+    let preview = [
+        "-pre",
+        "-rc",
+        "-pre-",
+        "-rc-",
+        "-snapshot-",
+        " Pre-Release ",
+    ]
+    .iter()
+    .any(|marker| {
+        id.split_once(marker)
+            .is_some_and(|(base, number)| release(base) && digits(number, 2))
+    });
+    let weekly = matches!(
+        id.as_bytes(),
+        [a, b, b'w', c, d, e]
+            if [a, b, c, d].iter().all(|n| n.is_ascii_digit()) && e.is_ascii_lowercase()
+    );
+    let old = id.strip_prefix(['a', 'b']).is_some_and(|rest| {
+        let (rest, build) = rest.split_once('_').unwrap_or((rest, "0"));
+        let suffix = |text: &str| {
+            text.trim_end_matches(|c: char| c.is_ascii_lowercase())
+                .len()
+        };
+        let build = &build[..suffix(build)];
+        let rest = &rest[..suffix(rest)];
+        rest.starts_with("1.") && numbers(rest) && digits(build, 2)
+    });
+    release(id) || preview || weekly || old
+}
+
+/// An asset index named as Mojang names them.
+pub(super) fn index_id(id: &str) -> bool {
+    id == "legacy" || id == "pre-1.6" || digits(id, 3) || version_id(id)
+}
+
+/// Objects are named by their content: any other file there is not one.
+pub(super) fn object(path: &Path, hash: &str) -> bool {
+    sha1_file(path).is_ok_and(|actual| actual.eq_ignore_ascii_case(hash))
+}
+
 fn hex(text: &str, length: usize) -> bool {
     text.len() == length && text.bytes().all(|b| b.is_ascii_hexdigit())
 }
@@ -99,7 +163,21 @@ pub(super) fn asset_index(path: &Path) -> bool {
 }
 
 pub(super) fn profile(profile: &Profile) -> bool {
-    profile.json["inheritsFrom"] == profile.minecraft.as_str()
+    let (minecraft, release) = (&profile.minecraft, &profile.release);
+    let id = profile.json["id"].as_str().unwrap_or_default();
+    // The name the loader itself gives the profile
+    let named = match profile.loader {
+        "fabric" => id == format!("fabric-loader-{release}-{minecraft}"),
+        _ => {
+            id == format!("neoforge-{release}")
+                || release
+                    .strip_prefix(&format!("{minecraft}-"))
+                    .is_some_and(|forge| id == format!("{minecraft}-forge-{forge}"))
+        }
+    };
+    named
+        && version_id(minecraft)
+        && profile.json["inheritsFrom"] == minecraft.as_str()
         && profile.json["mainClass"].is_string()
         && profile.json["libraries"].is_array()
 }
@@ -116,12 +194,16 @@ fn component(name: &str) -> bool {
 
 /// A runtime that was installed completely.
 pub(super) fn runtime(dir: &Path) -> bool {
-    component(name(dir))
+    let component = name(dir);
+    // A runtime of Mojang always has the list of its files
+    let listed = !(component == "jre-legacy" || component.starts_with("java-runtime-"))
+        || dir.join(".manifest.json").is_file();
+    self::component(component)
+        && listed
         && dir
             .join(crate::core::java::runtime_version_file())
             .is_file()
         && [
-            ".manifest.json",
             "bin/java",
             "bin/java.exe",
             "Contents/Home/bin/java",

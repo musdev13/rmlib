@@ -11,9 +11,9 @@ use rmlib::extra::instances::{
 };
 use rmlib::extra::profiles::InstanceConfig;
 
-const USED: &str = "aa00000000000000000000000000000000000001";
-const OTHER: &str = "bb00000000000000000000000000000000000002";
-const ORPHAN: &str = "cc00000000000000000000000000000000000003";
+const USED: &str = "86f7e437faa5a7fce15d1ddcb9eaeaea377667b8";
+const OTHER: &str = "e9d71f5ee7c92d6dc9e92ffdad17b8bd49418f98";
+const ORPHAN: &str = "11f6ad8ec52a2984abaafd7c3b516503785c2072";
 
 struct Tree {
     tmp: TempDir,
@@ -45,38 +45,36 @@ impl Tree {
             tmp,
             dirs,
         };
-        tree.version("used", "one", USED, "java-runtime-used");
-        tree.version("other", "two", OTHER, "java-runtime-other");
+        tree.version("1.20.1", "one", USED, "java-runtime-used");
+        tree.version("1.7.10", "two", OTHER, "java-runtime-other");
         for name in ["one", "two", "orphan"] {
             tree.write(&jar(name), name);
         }
-        for id in ["used", "other", "gone"] {
+        for id in ["1.20.1", "1.7.10", "1.12.2"] {
             tree.write(&format!("libs/natives/{id}/a.so"), "so");
         }
         tree.write("libs/authlib-injector.jar", "ely");
-        tree.write(
-            "assets/objects/cc/cc00000000000000000000000000000000000003",
-            "x",
-        );
-        tree.write("assets/objects/cc/notes.txt", "mine");
+        tree.write(&format!("assets/objects/11/{ORPHAN}"), "x");
+        tree.write("assets/objects/11/notes.txt", "mine");
         for java in [
             "java-runtime-used",
             "java-runtime-other",
             "java-runtime-orphan",
         ] {
+            tree.write(&format!("runtime/{java}/.manifest.json"), "{}");
             tree.write(&format!("runtime/{java}/.version"), "1");
             tree.write(&format!("runtime/{java}/bin/java"), "java");
         }
         // Not installed by the launcher
         tree.write("runtime/my-jdk/bin/java", "java");
         tree.write(
-            "versions/modloaders/fabric/used/1.json",
-            r#"{"inheritsFrom":"used","mainClass":"Main","libraries":[{"name":"g:loader:1"}]}"#,
+            "versions/modloaders/fabric/1.20.1/1.json",
+            r#"{"id":"fabric-loader-1-1.20.1","inheritsFrom":"1.20.1","mainClass":"Main","libraries":[{"name":"g:loader:1"}]}"#,
         );
         tree.write("libs/modloaders/fabric/g/loader/1/loader-1.jar", "l");
         tree.write("libs/modloaders/fabric/g/old/1/old-1.jar", "o");
         let config = InstanceConfig {
-            version_id: Some("used".into()),
+            version_id: Some("1.20.1".into()),
             fabric: Some("1".into()),
             ..Default::default()
         };
@@ -103,7 +101,11 @@ impl Tree {
         self.write(&format!("versions/{id}/{id}.jar"), "client");
         let index = serde_json::json!({"objects": {"a": {"hash": object, "size": 1}}});
         self.write(&format!("assets/indexes/{id}.json"), &index.to_string());
-        self.write(&format!("assets/objects/{}/{object}", &object[..2]), "a");
+        let content = if object == USED { "a" } else { "b" };
+        self.write(
+            &format!("assets/objects/{}/{object}", &object[..2]),
+            content,
+        );
     }
 
     fn has(&self, path: &str) -> bool {
@@ -144,10 +146,10 @@ fn only_what_nothing_needs_is_removed() {
     assert_eq!(
         planned,
         [
-            format!("assets/objects/cc/{ORPHAN}"),
+            format!("assets/objects/11/{ORPHAN}"),
             jar("orphan"),
             "libs/modloaders/fabric/g/old/1/old-1.jar".into(),
-            "libs/natives/gone".into(),
+            "libs/natives/1.12.2".into(),
             "runtime/java-runtime-orphan".into(),
         ]
     );
@@ -157,26 +159,26 @@ fn only_what_nothing_needs_is_removed() {
     let report = clean(&tree.instances, &tree.dirs, &options(true)).unwrap();
     assert!(report.failed.is_empty(), "{:?}", report.failed);
     for gone in [
-        "versions/other",
+        "versions/1.7.10",
         "libs/g/two",
         "libs/g/orphan",
-        "libs/natives/other",
+        "libs/natives/1.7.10",
         "runtime/java-runtime-other",
-        "assets/indexes/other.json",
-        "assets/objects/bb/bb00000000000000000000000000000000000002",
+        "assets/indexes/1.7.10.json",
+        &format!("assets/objects/e9/{OTHER}"),
     ] {
         assert!(!tree.has(gone), "{gone}");
     }
     for kept in [
-        "versions/used/used.json",
-        "versions/used/used.jar",
-        "versions/modloaders/fabric/used/1.json",
+        "versions/1.20.1/1.20.1.json",
+        "versions/1.20.1/1.20.1.jar",
+        "versions/modloaders/fabric/1.20.1/1.json",
         "libs/modloaders/fabric/g/loader/1/loader-1.jar",
         "libs/authlib-injector.jar",
-        "libs/natives/used/a.so",
-        "assets/indexes/used.json",
-        "assets/objects/aa/aa00000000000000000000000000000000000001",
-        "assets/objects/cc/notes.txt",
+        "libs/natives/1.20.1/a.so",
+        "assets/indexes/1.20.1.json",
+        &format!("assets/objects/86/{USED}"),
+        "assets/objects/11/notes.txt",
         "runtime/java-runtime-used/bin/java",
         "runtime/my-jdk/bin/java",
         "instances/fun/saves/world/level.dat",
@@ -205,7 +207,7 @@ fn what_cannot_be_read_is_not_guessed() {
     assert_eq!(tree.planned(true), Vec::<String>::new());
     fs::remove_dir_all(tree.tmp.join("instances/broken")).unwrap();
 
-    fs::remove_file(tree.tmp.join("assets/indexes/used.json")).unwrap();
+    fs::remove_file(tree.tmp.join("assets/indexes/1.20.1.json")).unwrap();
     assert_eq!(tree.refused(), [Assets]);
 
     // A wrong versions directory makes nothing look unused
@@ -390,5 +392,80 @@ fn directories_of_other_launchers_are_refused() {
             );
         }
         assert!(libs.join("g/x/1/x-1.jar").is_file(), "{}", libs.display());
+    }
+}
+
+#[test]
+fn plausible_names_are_not_proof() {
+    let tree = Tree::new("clean_names");
+    let _home = HomeGuard::new(&tree.tmp.join("home"));
+    let index = r#"{"objects":{}}"#;
+    let kept = [
+        "libs/natives/mine-natives/n2.dll",
+        "libs/natives/1.20-mine/n.so",
+        "libs/natives/2.0/n.so",
+        "assets/objects/dd/dd00000000000000000000000000000000000009",
+        "assets/indexes/mine.json",
+        // Named like a Mojang runtime, without its list of files
+        "runtime/java-runtime-mine/.version",
+        "runtime/java-runtime-mine/bin/java",
+        "versions/modloaders/fabric/1.8.9/mine.json",
+        "versions/my-pack/my-pack.json",
+        "versions/my-pack/my-pack.jar",
+    ];
+    for path in kept {
+        tree.write(path, index);
+    }
+    let profile = r#"{"id":"fabric-loader-1-1.8.9","inheritsFrom":"1.8.9",
+        "mainClass":"Main","libraries":[]}"#;
+    tree.write("versions/modloaders/fabric/1.8.9/mine.json", profile);
+    let pack = serde_json::json!({
+        "id": "my-pack", "libraries": [],
+        "downloads": {"client": {"url": "http://127.0.0.1:9/c.jar",
+            "sha1": "d2a04d71301a8915217dd5faf81d12cffd6cd958"}},
+    });
+    tree.write("versions/my-pack/my-pack.json", &pack.to_string());
+    tree.write("versions/my-pack/my-pack.jar", "client");
+    let versions = [
+        "1.21",
+        "24w14a",
+        "1.21-rc1",
+        "b1.7.3",
+        "a1.2.3_04",
+        "26.1-snapshot-2",
+    ];
+    for id in versions {
+        tree.write(&format!("libs/natives/{id}/a.so"), "so");
+    }
+    let report = clean(&tree.instances, &tree.dirs, &options(true)).unwrap();
+    assert!(report.failed.is_empty(), "{:?}", report.failed);
+    for path in kept {
+        assert!(tree.has(path), "{path}");
+    }
+    for id in versions {
+        assert!(!tree.has(&format!("libs/natives/{id}")), "{id}");
+    }
+}
+
+#[test]
+fn versions_that_are_left_alone_keep_what_they_need() {
+    let tree = Tree::new("clean_kept");
+    let _home = HomeGuard::new(&tree.tmp.join("home"));
+    tree.write("versions/launcher_profiles.json", "{}");
+    let report = clean(&tree.instances, &tree.dirs, &options(true)).unwrap();
+    assert!(
+        report
+            .refused
+            .iter()
+            .any(|r| r.0 == CleanCategory::Versions)
+    );
+    for path in [
+        &jar("two"),
+        "libs/natives/1.7.10/a.so",
+        "assets/indexes/1.7.10.json",
+        "runtime/java-runtime-other/bin/java",
+        &format!("assets/objects/e9/{OTHER}"),
+    ] {
+        assert!(tree.has(path), "{path}");
     }
 }
