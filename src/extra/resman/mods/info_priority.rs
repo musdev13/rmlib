@@ -150,6 +150,7 @@ async fn try_modrinth(path: &Path) -> Option<ModInfo> {
         .and_then(|v| v.loaders.first())
         .and_then(|l| match l.as_str() {
             "fabric" => Some(super::dto::ModLoader::Fabric),
+            "quilt" => Some(super::dto::ModLoader::Quilt),
             "neoforge" | "forge" => Some(super::dto::ModLoader::NeoForge),
             _ => None,
         });

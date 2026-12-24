@@ -74,6 +74,14 @@ impl Catalog {
                 };
                 let answer = if update {
                     let id = version["id"].as_str()?;
+                    // Asked for Quilt alone: `<id>@quilt` or nothing
+                    if body["loaders"] == json!(["quilt"]) {
+                        if let Some(id) = self.latest.get(&format!("{id}@quilt")) {
+                            let version = self.by_id(id)?.clone();
+                            found.insert(wanted.as_str()?.to_string(), version);
+                        }
+                        continue;
+                    }
                     self.latest
                         .get(id)
                         .map_or(Some(version), |id| self.by_id(id))?
@@ -90,6 +98,10 @@ impl Catalog {
             by_hashes(true)?
         } else if let Some(id) = path.strip_prefix("/version/") {
             self.by_id(id)?.clone()
+        } else if let Some(project) = path.strip_prefix("/project/").filter(|p| !p.contains('/')) {
+            let known = |v: &&Value| v["project_id"] == project;
+            self.versions.iter().find(known)?;
+            json!({"id": project, "slug": project, "project_type": "mod"})
         } else {
             let project = path.strip_prefix("/project/")?.strip_suffix("/version")?;
             let all = self.versions.iter().filter(|v| v["project_id"] == project);
@@ -797,4 +809,142 @@ fn settings_outside_the_instance_are_not_changed() {
     assert!(matches!(error, UpgradeError::LinkedModsDir(_)), "{error}");
     assert_eq!(fs::read_to_string(&shared).unwrap(), OPTIONS);
     assert!(f.dir().join("resourcepacks/p-1.zip").is_file());
+}
+
+#[cfg(feature = "quilt")]
+const FABRIC_API: &str = "P7dR8mSH";
+#[cfg(feature = "quilt")]
+const QUILTED_FABRIC_API: &str = "qvIfYCYJ";
+
+/// The fixture as a Quilt instance, with `c` that needs Fabric API.
+#[cfg(feature = "quilt")]
+fn quilt(name: &str) -> Fixture {
+    let f = fixture(name);
+    let mut instance = f.instances.get("fun").unwrap();
+    instance.config.fabric = None;
+    instance.config.quilt = Some("0.29.2".into());
+    f.instances.save(&instance).unwrap();
+    let mut catalog = f.catalog.lock().unwrap();
+    catalog.version("fa1", FABRIC_API, 1, "fabric-api.jar", json!([]));
+    catalog.version("q1", QUILTED_FABRIC_API, 1, "qfapi.jar", json!([]));
+    catalog.set("q1", "loaders", json!(["quilt"]));
+    let needs = |project: &str| json!([{"project_id": project, "dependency_type": "required"}]);
+    catalog.version("c1", "C", 1, "c.jar", needs(FABRIC_API));
+    catalog.version("d1", "D", 1, "d.jar", needs(QUILTED_FABRIC_API));
+    drop(catalog);
+    f
+}
+
+#[cfg(feature = "quilt")]
+#[test]
+fn quilt_takes_fabric_mods_and_prefers_its_own_builds() {
+    let f = quilt("up_quilt");
+    {
+        let mut catalog = f.catalog.lock().unwrap();
+        // The newest release of `a` has a build for each loader, that of `b` only one
+        catalog.set("a2", "version_number", json!("2.0+fabric"));
+        catalog.version("a2q", "A", 2, "a-2-quilt.jar", json!([]));
+        catalog.set("a2q", "loaders", json!(["quilt"]));
+        catalog.set("a2q", "version_number", json!("2.0+quilt"));
+        catalog.latest.insert("a1@quilt".into(), "a2q".into());
+        catalog.version("b0q", "B", 1, "b-0-quilt.jar", json!([]));
+        catalog.set("b0q", "loaders", json!(["quilt"]));
+        catalog.latest.insert("b1@quilt".into(), "b0q".into());
+    }
+    let plan = f.plan();
+    assert_eq!(plan.loader, "quilt, fabric");
+    assert_eq!(
+        names(&plan),
+        [
+            ("a-1.jar", "a-2-quilt.jar"),
+            ("b-1.jar.disabled", "b-2.jar.disabled")
+        ]
+    );
+    // The same through the list of versions
+    fs::remove_file(f.mods.join("a-1.jar")).unwrap();
+    let install = f
+        .instances
+        .plan_mod_install("fun", "A", VersionType::Release);
+    assert_eq!(block_on(install).unwrap().added[0].file, "a-2-quilt.jar");
+}
+
+#[cfg(feature = "quilt")]
+#[test]
+fn quilt_never_gets_both_fabric_apis() {
+    let f = quilt("up_qfapi");
+    let install = |projects: &[&str]| {
+        let projects: Vec<String> = projects.iter().map(|p| p.to_string()).collect();
+        let plan = f
+            .instances
+            .plan_mods_install("fun", &projects, VersionType::Release);
+        let plan = block_on(plan).unwrap();
+        let added: Vec<String> = plan.added.iter().map(|m| m.file.clone()).collect();
+        (added, plan)
+    };
+    // Without the one of Quilt, that of Fabric is what the mod asks for
+    assert_eq!(install(&["C"]).0, ["c.jar", "fabric-api.jar"]);
+    // The dependency that brings the one of Quilt may come later
+    let (added, plan) = install(&["C", "D"]);
+    assert_eq!(added, ["c.jar", "d.jar", "qfapi.jar"]);
+    assert!(plan.problems.is_empty(), "{:?}", plan.problems);
+
+    write_file(&f.mods.join("qfapi.jar"), b"qfapi.jar");
+    assert_eq!(install(&["C"]).0, ["c.jar"]);
+    let (added, plan) = install(&[FABRIC_API]);
+    assert!(added.is_empty());
+    assert_eq!(plan.skipped[0].file, "qfapi.jar");
+
+    // The other way round it is a conflict to solve by hand
+    fs::remove_file(f.mods.join("qfapi.jar")).unwrap();
+    write_file(&f.mods.join("fabric-api.jar"), b"fabric-api.jar");
+    let (_, plan) = install(&["D"]);
+    assert!(
+        matches!(&plan.problems[..], [Problem::Incompatible { file, other }]
+            if file == "qfapi.jar" && other == "fabric-api.jar"),
+        "{:?}",
+        plan.problems
+    );
+}
+
+#[test]
+fn a_fabric_instance_is_not_offered_quilt_builds() {
+    let f = fixture("up_not_quilt");
+    f.catalog
+        .lock()
+        .unwrap()
+        .set("a2", "loaders", json!(["quilt"]));
+    assert!(!names(&f.plan()).iter().any(|(old, _)| *old == "a-1.jar"));
+}
+
+#[cfg(feature = "quilt")]
+#[test]
+fn installing_for_quilt_falls_back_to_fabric() {
+    use rmlib::extra::modrinth::dto::InstallParams;
+    use rmlib::extra::modrinth::{fallback_loaders, install::install_project};
+
+    let f = quilt("up_quilt_cli");
+    let game = f.tmp.join("game");
+    let install = |project: &str, fallback: bool| {
+        let params = InstallParams {
+            game_path: Some(game.clone()),
+            minecraft_version: Some("1.21.1".into()),
+            loader: Some("quilt".into()),
+            fallback_loaders: fallback_loaders("quilt")
+                .iter()
+                .filter(|_| fallback)
+                .map(|l| l.to_string())
+                .collect(),
+            install_required_dependencies: true,
+            ..Default::default()
+        };
+        block_on(install_project(project, &params)).map(|done| {
+            let files = done.installed.into_iter().map(|file| file.filename);
+            files.collect::<Vec<_>>()
+        })
+    };
+    assert!(install("C", false).is_err());
+    assert_eq!(install("C", true).unwrap(), ["c.jar", "fabric-api.jar"]);
+    fs::remove_dir_all(&game).unwrap();
+    assert_eq!(install("D", true).unwrap(), ["d.jar", "qfapi.jar"]);
+    assert_eq!(install("C", true).unwrap(), ["c.jar"]);
 }

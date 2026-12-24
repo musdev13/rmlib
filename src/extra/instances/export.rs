@@ -176,6 +176,7 @@ fn dependencies(instance: &Instance) -> Result<BTreeMap<&'static str, String>, E
     let mut out = BTreeMap::from([("minecraft", minecraft.clone())]);
     for (key, loader) in [
         ("fabric-loader", &config.fabric),
+        ("quilt-loader", &config.quilt),
         ("neoforge", &config.neoforge),
     ] {
         let Some(loader) = loader else { continue };

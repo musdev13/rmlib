@@ -21,6 +21,7 @@ use rmlib::core::run::{build_argv, build_command, run_client, spawn_client, Laun
 pub struct LaunchOptions {
     pub version_id: String,
     pub fabric_version: Option<String>,
+    pub quilt_version: Option<String>,
     pub neoforge_version: Option<String>,
     pub ram_count: String,
     pub username: String,
@@ -49,6 +50,7 @@ Everything `core::config` + `core::run` need to assemble a launch. Taken by [`bu
 |---|---|
 | `version_id` | Version to launch (e.g. `"1.20.1"`). |
 | `fabric_version` | Fabric Loader version, if any. |
+| `quilt_version` | Quilt Loader version, if any. Not used when `fabric_version` is set. |
 | `neoforge_version` | NeoForge version, if any. |
 | `ram_count` | Heap size (e.g. `"4G"`). |
 | `username` | Player name. |
@@ -122,7 +124,7 @@ Returns the full `java` argument vector for the launch — the same vector `run_
 Internally:
 
 1. `prepare_paths(version_id, versions_path, assets_path, libs_path, native_path, game_path)`.
-2. `load_version_data(version_id, fabric_version, neoforge_version, &paths, logs)`.
+2. `load_version_data(version_id, fabric_version, neoforge_version, &paths, logs)`, or `load_quilt_version_data(version_id, quilt_version, &paths, logs)` for Quilt.
 3. `resolve_environment()`.
 4. `build_classpath(...)`.
 5. `build_launch_context(...)`.
@@ -352,7 +354,7 @@ One line of the game's output. Derives `Debug`, `Clone`, `PartialEq`, `Eq`, `Ser
 
 ## Error handling
 
-`build_argv` / `build_command` return `Err(String)` when the version JSON is missing, unreadable or invalid, when `mainClass` is absent, or when the profile of the requested Fabric or NeoForge version is not installed. They never panic.
+`build_argv` / `build_command` return `Err(String)` when the version JSON is missing, unreadable or invalid, when `mainClass` is absent, or when the profile of the requested Fabric, Quilt or NeoForge version is not installed. They never panic.
 
 `run_client` returns the same `Err(String)` from `build_argv`, plus spawn and wait errors, and `Ok(ExitStatus)` once the game exits.
 

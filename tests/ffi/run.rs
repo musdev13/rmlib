@@ -134,3 +134,15 @@ fn ffi_build_argv_expands_tilde_in_java_path() {
         assert_eq!(std::path::Path::new(&argv[0]), expected);
     }
 }
+
+#[test]
+fn ffi_build_argv_uses_the_quilt_profile() {
+    let dir = TempDir::new("ffi_build_argv_quilt");
+    let opts = options(&dir, serde_json::json!({ "quilt_version": "0.26.4" }));
+    dir.write(
+        "versions/modloaders/quilt/1.20.1/0.26.4.json",
+        br#"{"mainClass":"org.quiltmc.loader.impl.launch.knot.KnotClient","libraries":[]}"#,
+    );
+    let s = unsafe { take_string(rmlib_build_argv(opts.as_ptr())) }.unwrap();
+    assert!(s.contains("org.quiltmc.loader.impl.launch.knot.KnotClient"));
+}

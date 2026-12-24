@@ -2,7 +2,7 @@
 
 Crate metadata and the set of enabled modules.
 
-All functions on this page are available whenever the `ffi` feature is enabled, regardless of which area features (`core`, `ely`, `fabric`, `neoforge`) are also on.
+All functions on this page are available whenever the `ffi` feature is enabled, regardless of which area features (`core`, `ely`, `fabric`, `quilt`, `neoforge`) are also on.
 
 ```c
 #include "rmlib.h"
@@ -88,11 +88,12 @@ Returns a JSON array of the top-level modules compiled into this shared library 
   { "name": "core" },
   { "name": "ely" },
   { "name": "fabric" },
+  { "name": "quilt" },
   { "name": "neoforge" }
 ]
 ```
 
-The array contains one object per enabled feature, in this order: `core`, `ely`, `fabric`, `neoforge`. An entry is present only when the corresponding feature is on. `ffi` itself is **not** listed — it is a build concern, not a launcher module.
+The array contains one object per enabled feature, in this order: `core`, `ely`, `fabric`, `quilt`, `neoforge`. An entry is present only when the corresponding feature is on. `ffi` itself is **not** listed — it is a build concern, not a launcher module.
 
 **Returns:** NUL-terminated UTF-8 JSON string. Free with `rmlib_string_free`.
 

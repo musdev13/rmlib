@@ -3,7 +3,8 @@ use crate::core::run::build_arguments::build_arguments_with;
 use crate::core::run::run_client::resolve_java_executable;
 use crate::core::run::{LaunchExtras, LaunchOptions};
 use crate::core::run::{
-    build_classpath, build_launch_context, load_version_data, prepare_paths, resolve_environment,
+    build_classpath, build_launch_context, load_quilt_version_data, load_version_data,
+    prepare_paths, resolve_environment,
 };
 
 pub struct BuiltCommand {
@@ -20,16 +21,16 @@ fn build(opts: &LaunchOptions, extras: &LaunchExtras, logs: bool) -> Result<Buil
         &opts.game_path,
     )?;
 
-    let fabric_version = opts.fabric_version.as_deref();
-    let neoforge_version = opts.neoforge_version.as_deref();
-
-    let version_data = load_version_data(
-        &opts.version_id,
-        fabric_version,
-        neoforge_version,
-        &paths,
-        logs,
-    )?;
+    let version_data = match (&opts.fabric_version, &opts.quilt_version) {
+        (None, Some(quilt)) => load_quilt_version_data(&opts.version_id, quilt, &paths, logs)?,
+        (fabric, _) => load_version_data(
+            &opts.version_id,
+            fabric.as_deref(),
+            opts.neoforge_version.as_deref(),
+            &paths,
+            logs,
+        )?,
+    };
 
     if !paths.client_jar.is_file()
         && let Some(id) = version_data.version_json["jar"].as_str()
@@ -76,7 +77,7 @@ fn build(opts: &LaunchOptions, extras: &LaunchExtras, logs: bool) -> Result<Buil
         &opts.ram_count,
         opts.ely,
         opts.betafix,
-        neoforge_version,
+        opts.neoforge_version.as_deref(),
         &paths,
         &version_data,
         &context,

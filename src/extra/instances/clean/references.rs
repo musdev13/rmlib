@@ -46,7 +46,11 @@ impl InstanceRefs {
         let Some(version) = config.version_id else {
             return;
         };
-        for (loader, release) in [("fabric", config.fabric), ("neoforge", config.neoforge)] {
+        for (loader, release) in [
+            ("fabric", config.fabric),
+            ("quilt", config.quilt),
+            ("neoforge", config.neoforge),
+        ] {
             if let Some(release) = release {
                 let release = (release != "latest").then_some(release);
                 self.loaders.insert((loader, version.clone(), release));
@@ -239,7 +243,7 @@ impl Installed {
             (shared && !linked).then(|| path.to_path_buf())
         };
         let mut found: BTreeMap<PathBuf, (&'static str, String, String)> = BTreeMap::new();
-        for loader in ["fabric", "neoforge"] {
+        for loader in ["fabric", "quilt", "neoforge"] {
             for (game, _) in list(&loaders.join(loader), &mut broken) {
                 let minecraft = name(&game).to_string();
                 // Left by the NeoForge installer
@@ -247,7 +251,7 @@ impl Installed {
                     continue;
                 }
                 for (path, _) in list(&game, &mut broken) {
-                    let (file, release) = if loader == "fabric" {
+                    let (file, release) = if loader != "neoforge" {
                         let Some(release) = name(&path).strip_suffix(".json") else {
                             continue;
                         };

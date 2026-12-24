@@ -9,6 +9,13 @@ use super::icon::save_icon;
 use crate::extra::resman::archive::read_entry;
 
 const BUILTIN_FABRIC_DEPS: [&str; 4] = ["minecraft", "fabricloader", "fabric-loader", "java"];
+const BUILTIN_QUILT_DEPS: [&str; 5] = [
+    "minecraft",
+    "quilt_loader",
+    "fabricloader",
+    "fabric-loader",
+    "java",
+];
 const BUILTIN_NEOFORGE_DEPS: [&str; 7] = [
     "neoforge",
     "forge",
@@ -64,6 +71,7 @@ pub(crate) fn analyze_jar(path: &Path) -> Result<ModInfo, ModError> {
     };
 
     let fabric_valid = has_fabric && !fabric_is_decoy;
+    let has_quilt = has("quilt.mod.json");
 
     if let Some(sentinel) = neoforge_sentinel {
         let bytes = read_entry(&mut zip, sentinel)
@@ -71,7 +79,7 @@ pub(crate) fn analyze_jar(path: &Path) -> Result<ModInfo, ModError> {
         let text = String::from_utf8_lossy(&bytes);
         let toml: toml::Value = toml::from_str(&text)?;
         fill_neoforge(&mut info, &toml, &mut zip, path)?;
-        if fabric_valid {
+        if fabric_valid || has_quilt {
             info.loader = Some(ModLoader::Universal);
         }
         return Ok(info);
@@ -85,6 +93,14 @@ pub(crate) fn analyze_jar(path: &Path) -> Result<ModInfo, ModError> {
         return Ok(info);
     }
 
+    if has_quilt {
+        let bytes = read_entry(&mut zip, "quilt.mod.json")
+            .ok_or_else(|| ModError::NotFound("quilt.mod.json".to_string()))?;
+        let qmj: Value = serde_json::from_slice(&bytes)?;
+        fill_quilt(&mut info, &qmj, &mut zip)?;
+        return Ok(info);
+    }
+
     if has_fabric && fabric_is_decoy {
         return Err(ModError::InvalidArgument(
             "fabric.mod.json is a decoy (wrong-loader stub)".to_string(),
@@ -92,7 +108,7 @@ pub(crate) fn analyze_jar(path: &Path) -> Result<ModInfo, ModError> {
     }
 
     Err(ModError::InvalidArgument(
-        "no fabric.mod.json or NeoForge mods.toml in JAR".to_string(),
+        "no fabric.mod.json, quilt.mod.json or NeoForge mods.toml in JAR".to_string(),
     ))
 }
 
@@ -228,23 +244,112 @@ fn fill_fabric<R: Read + std::io::Seek>(
         }
     }
 
-    if let Some(icon) = fmj.get("icon") {
-        let icon_path = match icon {
-            Value::String(s) => Some(s.clone()),
-            Value::Object(map) => map
-                .values()
-                .next()
-                .and_then(|v| v.as_str())
-                .map(String::from),
-            _ => None,
-        };
-        if let Some(p) = icon_path
-            && let Some(bytes) = read_entry(zip, &p)
-        {
-            let key = info.id.clone().unwrap_or_else(|| info.filename.clone());
-            info.icon = Some(save_icon(&key, &bytes)?);
-        }
+    fill_icon(info, fmj.get("icon"), zip)?;
+
+    if info.minecraft.is_none() {
+        info.minecraft = infer_mc(info.version.as_ref(), &info.filename);
     }
+    Ok(())
+}
+
+/// The icon is a path, or paths by size.
+fn fill_icon<R: Read + std::io::Seek>(
+    info: &mut ModInfo,
+    icon: Option<&Value>,
+    zip: &mut zip::ZipArchive<R>,
+) -> Result<(), ModError> {
+    let icon_path = match icon {
+        Some(Value::String(s)) => Some(s.as_str()),
+        Some(Value::Object(map)) => map.values().next().and_then(|v| v.as_str()),
+        _ => None,
+    };
+    if let Some(p) = icon_path
+        && let Some(bytes) = read_entry(zip, p)
+    {
+        let key = info.id.clone().unwrap_or_else(|| info.filename.clone());
+        info.icon = Some(save_icon(&key, &bytes)?);
+    }
+    Ok(())
+}
+
+/// Version ranges: one, a list, or `{"any": […]}` and `{"all": […]}` of them.
+fn quilt_ranges(versions: &Value) -> Vec<String> {
+    match versions {
+        Value::String(s) => vec![s.clone()],
+        Value::Array(list) => list.iter().flat_map(quilt_ranges).collect(),
+        Value::Object(map) => ["any", "all"]
+            .iter()
+            .filter_map(|key| map.get(*key))
+            .flat_map(quilt_ranges)
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn fill_quilt<R: Read + std::io::Seek>(
+    info: &mut ModInfo,
+    qmj: &Value,
+    zip: &mut zip::ZipArchive<R>,
+) -> Result<(), ModError> {
+    let loader = &qmj["quilt_loader"];
+    if !loader.is_object() {
+        return Err(ModError::InvalidArgument(
+            "quilt.mod.json has no quilt_loader".to_string(),
+        ));
+    }
+    let metadata = &loader["metadata"];
+    let text = |value: &Value| value.as_str().map(str::to_string);
+    info.loader = Some(ModLoader::Quilt);
+    info.id = text(&loader["id"]);
+    info.name = text(&metadata["name"]);
+    info.version = text(&loader["version"]);
+    info.description = text(&metadata["description"]);
+    // One licence or a list of them, each an identifier or an object
+    let license = match &metadata["license"] {
+        Value::Array(list) => list.first().unwrap_or(&Value::Null),
+        license => license,
+    };
+    info.license = text(license)
+        .or_else(|| text(&license["id"]))
+        .or_else(|| text(&license["name"]));
+    // Names with the role, or roles, of each
+    info.authors = metadata["contributors"]
+        .as_object()
+        .map(|people| people.keys().cloned().collect());
+
+    // A list inside the list means one of its mods
+    let depends = match &loader["depends"] {
+        Value::Array(list) => list.iter().collect(),
+        Value::Null => Vec::new(),
+        one => vec![one],
+    };
+    for dep in depends.into_iter().flat_map(|dep| match dep {
+        Value::Array(list) => list.iter().collect(),
+        dep => vec![dep],
+    }) {
+        let Some(id) = dep.as_str().or_else(|| dep["id"].as_str()) else {
+            continue;
+        };
+        // It may have the Maven group before it
+        let id = id.rsplit(':').next().unwrap_or(id);
+        let ranges = quilt_ranges(&dep["versions"]);
+        if id == "minecraft" && !ranges.is_empty() {
+            info.minecraft = Some(ranges);
+            continue;
+        }
+        if BUILTIN_QUILT_DEPS.contains(&id) {
+            continue;
+        }
+        let optional = dep["optional"].as_bool() == Some(true);
+        info.dependencies.push(ModDependency {
+            id: id.to_string(),
+            kind: if optional { "optional" } else { "required" }.to_string(),
+            version_range: (!ranges.is_empty()).then(|| ranges.join(", ")),
+            fabric_api: id.starts_with("fabric-") || id == "quilted_fabric_api",
+        });
+    }
+
+    fill_icon(info, metadata.get("icon"), zip)?;
 
     if info.minecraft.is_none() {
         info.minecraft = infer_mc(info.version.as_ref(), &info.filename);

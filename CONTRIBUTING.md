@@ -17,13 +17,14 @@ Thanks for your interest in the project!
 
 - `extra/ely` (feature `ely`) — Ely.by auth, authlib-injector patch, beta skin proxy, skin catalogue (`skins/`).
 - `extra/fabric` (feature `fabric`) — Fabric Loader: version listing and installation.
+- `extra/quilt` (feature `quilt`) — Quilt Loader: version listing and installation.
 - `extra/neoforge` (feature `neoforge`) — NeoForge: version listing and installation.
 - `extra/profiles` (feature `profiles`) — saved account profiles for Ely.by and Microsoft accounts.
 - `extra/modrinth` (feature `modrinth`) — Modrinth API client: search, metadata, installation.
 - `extra/instances` (feature `instances`, implies `profiles`) — named instances: management, install-on-demand, launch, crash analysis (`crash/`).
 - `extra/resman` (features `resman`, `resman-mods`, `resman-resourcepacks`, `resman-shaders`, `resman-worlds`) — local content manager for installed mods, resource packs, shader packs and worlds.
 
-`default = ["core", "ely", "fabric", "neoforge", "profiles", "modrinth", "instances", "resman", "resman-mods", "resman-resourcepacks", "resman-shaders", "resman-worlds"]` — all currently available features are on by default. Each `extra` area feature implies `core` (`ely = ["core"]`, `fabric = ["core"]`, `neoforge = ["core"]`, `profiles = ["core"]`).
+`default = ["core", "ely", "fabric", "quilt", "neoforge", "profiles", "modrinth", "instances", "resman", "resman-mods", "resman-resourcepacks", "resman-shaders", "resman-worlds"]` — all currently available features are on by default. Each `extra` area feature implies `core` (`ely = ["core"]`, `fabric = ["core"]`, `quilt = ["core"]`, `neoforge = ["core"]`, `profiles = ["core"]`).
 
 ```
 src/
@@ -35,10 +36,11 @@ src/
 │   ├── types/
 │   ├── version/
 │   └── test.rs
-├── extra/              # feature = "ely" | "fabric" | "neoforge" | "profiles" | "modrinth" | "resman*"
+├── extra/              # feature = "ely" | "fabric" | "quilt" | "neoforge" | "profiles" | "modrinth" | "resman*"
 │   ├── mod.rs
 │   ├── ely/
 │   ├── fabric/
+│   ├── quilt/
 │   ├── neoforge/
 │   ├── profiles/
 │   ├── modrinth/
@@ -87,7 +89,7 @@ Makefile                # make quick / test / lint / check / docs-check / build-
    - Base launcher functionality → `src/core/` (in the appropriate submodule: `config/`, `run/`, `types/`, `version/`).
    - Additional/optional functionality → `src/extra/<area>/` (e.g. `extra/ely/`, `extra/fabric/`, `extra/neoforge/`, and future areas like `extra/mods/`, `extra/servers/`).
 
-3. **Every `extra` area is its own Cargo feature.** Create `<area> = ["core"]` in `Cargo.toml`, gate the submodule with `#[cfg(feature = "<area>")] pub mod <area>;` in `src/extra/mod.rs`, and gate the whole `pub mod extra;` with `#[cfg(any(feature = "ely", feature = "fabric", feature = "neoforge", ...))]` in `src/lib.rs`. The `extra` crate module must not be enabled if no area feature is on.
+3. **Every `extra` area is its own Cargo feature.** Create `<area> = ["core"]` in `Cargo.toml`, gate the submodule with `#[cfg(feature = "<area>")] pub mod <area>;` in `src/extra/mod.rs`, and gate the whole `pub mod extra;` with `#[cfg(any(feature = "ely", feature = "fabric", feature = "quilt", feature = "neoforge", ...))]` in `src/lib.rs`. The `extra` crate module must not be enabled if no area feature is on.
 
 4. **Do not make `core` depend on `extra`.** `core` must compile and work with `--no-default-features --features core`. If a piece of `core` needs optional add-on functionality, either move that piece to `extra/<area>/`, or gate it with `#[cfg(feature = "<area>")]` and document the contract.
 
@@ -255,13 +257,14 @@ Questions and suggestions — in Issues.
 
 - `extra/ely` (фича `ely`) — авторизация Ely.by, патч authlib-injector, beta-прокси для скинов, каталог скинов (`skins/`).
 - `extra/fabric` (фича `fabric`) — Fabric Loader: список версий и установка.
+- `extra/quilt` (фича `quilt`) — Quilt Loader: список версий и установка.
 - `extra/neoforge` (фича `neoforge`) — NeoForge: список версий и установка.
 - `extra/profiles` (фича `profiles`) — сохранённые профили аккаунтов Ely.by и Microsoft.
 - `extra/instances` (фича `instances`, подразумевает `profiles`) — именованные сборки: управление, доустановка, запуск.
 - `extra/modrinth` (фича `modrinth`) — клиент Modrinth API: поиск, метаданные, установка.
 - `extra/resman` (фичи `resman`, `resman-mods`, `resman-resourcepacks`, `resman-shaders`, `resman-worlds`) — локальный менеджер модов, ресурспаков, шейдеров и миров.
 
-`default = ["core", "ely", "fabric", "neoforge", "profiles", "modrinth", "instances", "resman", "resman-mods", "resman-resourcepacks", "resman-shaders", "resman-worlds"]` — все текущие фичи включены по умолчанию. Каждая фича-область в `extra` подразумевает `core` (`ely = ["core"]`, `fabric = ["core"]`, `neoforge = ["core"]`, `profiles = ["core"]`).
+`default = ["core", "ely", "fabric", "quilt", "neoforge", "profiles", "modrinth", "instances", "resman", "resman-mods", "resman-resourcepacks", "resman-shaders", "resman-worlds"]` — все текущие фичи включены по умолчанию. Каждая фича-область в `extra` подразумевает `core` (`ely = ["core"]`, `fabric = ["core"]`, `quilt = ["core"]`, `neoforge = ["core"]`, `profiles = ["core"]`).
 
 ```
 src/
@@ -273,10 +276,11 @@ src/
 │   ├── types/
 │   ├── version/
 │   └── test.rs
-├── extra/              # feature = "ely" | "fabric" | "neoforge" | "profiles" | "modrinth" | "resman*"
+├── extra/              # feature = "ely" | "fabric" | "quilt" | "neoforge" | "profiles" | "modrinth" | "resman*"
 │   ├── mod.rs
 │   ├── ely/
 │   ├── fabric/
+│   ├── quilt/
 │   ├── neoforge/
 │   ├── profiles/
 │   ├── modrinth/
@@ -325,7 +329,7 @@ Makefile                # make quick / test / lint / check / docs-check / build-
    - Базовая функциональность → `src/core/` (в соответствующий подмодуль: `config/`, `run/`, `types/`, `version/`).
    - Дополнительная/опциональная функциональность → `src/extra/<area>/` (например, `extra/ely/`, `extra/fabric/`, `extra/neoforge/` и будущие области вроде `extra/mods/`, `extra/servers/`).
 
-3. **Каждая область в `extra` — отдельная Cargo-фича.** Создайте `<area> = ["core"]` в `Cargo.toml`, оберните подмодуль `#[cfg(feature = "<area>")] pub mod <area>;` в `src/extra/mod.rs`, а весь `pub mod extra;` оберните `#[cfg(any(feature = "ely", feature = "fabric", feature = "neoforge", ...))]` в `src/lib.rs`. Модуль `extra` не должен существовать, если не включена ни одна фича-область.
+3. **Каждая область в `extra` — отдельная Cargo-фича.** Создайте `<area> = ["core"]` в `Cargo.toml`, оберните подмодуль `#[cfg(feature = "<area>")] pub mod <area>;` в `src/extra/mod.rs`, а весь `pub mod extra;` оберните `#[cfg(any(feature = "ely", feature = "fabric", feature = "quilt", feature = "neoforge", ...))]` в `src/lib.rs`. Модуль `extra` не должен существовать, если не включена ни одна фича-область.
 
 4. **`core` не должен зависеть от `extra`.** `core` обязан собираться и работать с `--no-default-features --features core`. Если какой-то части `core` нужна опциональная функциональность из `extra`, — либо перенесите эту часть в `extra/<area>/`, либо оберните `#[cfg(feature = "<area>")]` и задокументируйте контракт.
 

@@ -38,11 +38,11 @@ pub struct ModuleInfo {
 
 Describes one top-level module compiled into the current build. Derives `Debug`, `Clone`, `Copy`, `PartialEq`, `Eq`.
 
-- `name` — module name (`"core"`, `"ely"`, `"fabric"`, `"neoforge"`).
+- `name` — module name (`"core"`, `"ely"`, `"fabric"`, `"quilt"`, `"neoforge"`).
 
 ## `available_modules() -> Vec<ModuleInfo>`
 
-Returns every top-level module compiled into the current build. One entry per enabled feature, in this order: `core`, `ely`, `fabric`, `neoforge`.
+Returns every top-level module compiled into the current build. One entry per enabled feature, in this order: `core`, `ely`, `fabric`, `quilt`, `neoforge`.
 
 ```rust
 // With default features:
@@ -64,6 +64,7 @@ With `--no-default-features --features core`, only `core` is present.
 | `core` | `{ name: "core" }` |
 | `ely` | `{ name: "ely" }` |
 | `fabric` | `{ name: "fabric" }` |
+| `quilt` | `{ name: "quilt" }` |
 | `neoforge` | `{ name: "neoforge" }` |
 
 `ffi` is intentionally **not** listed — it is a build concern (shared library), not a launcher module.
@@ -79,6 +80,7 @@ With `--no-default-features --features core`, only `core` is present.
 | `rmlib::core::run` | `core` | Launch preparation and execution |
 | `rmlib::extra::ely` | `ely` | Ely.by auth, patch, skin proxy |
 | `rmlib::extra::fabric` | `fabric` | Fabric listing and installation |
+| `rmlib::extra::quilt` | `quilt` | Quilt listing and installation |
 | `rmlib::extra::neoforge` | `neoforge` | NeoForge listing and installation |
 | `rmlib::extra::instances` | `instances` | Named instances, one-call install and launch |
 | `rmlib::ffi` | `ffi` | C ABI exports |
@@ -94,6 +96,7 @@ Detailed API reference:
 - **[Run](core/run/paths.md)** — path preparation, classpath, arguments, command, DTO
 - **[Ely.by](extra/ely.md)** — `login`, `install_patch`, `start_beta_proxy`
 - **[Fabric](extra/fabric.md)** — `fetch_list`, `install`
+- **[Quilt](extra/quilt.md)** — `fetch_list`, `latest`, `install`
 - **[NeoForge](extra/neoforge.md)** — `fetch_list`, `install`
 - **[Instances](extra/instances.md)** — `Instances`, `launch`
 - **[FFI](ffi/index.md)** — C ABI reference

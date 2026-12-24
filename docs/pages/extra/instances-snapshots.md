@@ -72,7 +72,11 @@ if plan.problems.is_empty() {
 | `up_to_date`, `skipped` | Kept, the latter with a reason |
 | `problems` | `Incompatible`, `MissingDependency`, `DisabledDependency` |
 
-A version published before the installed one is never chosen. Dependencies are followed for the changed, enabled mods. A dependency installed from somewhere else than Modrinth is not recognized and shows up in `added`.
+A version published before the installed one is never chosen. Dependencies are followed for the changed, enabled mods.
+
+A Quilt instance takes the builds for Quilt and for Fabric: the newest release of either, and its Quilt build where it has both. There Quilted Fabric API stands in for Fabric API: a mod that needs Fabric API does not add it beside Quilted Fabric API.
+
+A dependency installed from somewhere else than Modrinth is not recognized and shows up in `added`.
 
 `apply_upgrade` refuses a plan with problems (`UpgradeError::Blocked`) unless told to ignore them. It downloads and verifies every file into `<instance>/.rml`, checks that nothing changed since the plan, takes an automatic snapshot and swaps the files. A failure restores the snapshot. An existing `mods/rml-mods.lock.json` is updated for the files it lists and for added mods. A `mods` directory that is a symbolic link is refused.
 

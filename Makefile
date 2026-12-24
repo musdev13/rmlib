@@ -1,9 +1,9 @@
 CORE := core
-DEFAULT_FEATURES := core,ely,fabric,neoforge,profiles,modrinth,instances,resman,resman-mods,resman-resourcepacks,resman-shaders,resman-worlds,resman-screenshots,resman-servers
+DEFAULT_FEATURES := core,ely,fabric,quilt,neoforge,profiles,modrinth,instances,resman,resman-mods,resman-resourcepacks,resman-shaders,resman-worlds,resman-screenshots,resman-servers
 FFI_FEATURES := ffi
 MKDOCS ?= venv/bin/mkdocs
 
-.PHONY: all quick test test-all test-ffi test-core test-ely test-fabric test-neoforge \
+.PHONY: all quick test test-all test-ffi test-core test-ely test-fabric test-quilt test-neoforge \
 	    fmt fmt-check clippy clippy-ffi clippy-core lint check \
 	    build build-ffi build-lib dist \
 	    docs docs-serve docs-check \
@@ -32,6 +32,9 @@ test-ely:
 
 test-fabric:
 	cargo test --no-default-features --features fabric
+
+test-quilt:
+	cargo test --no-default-features --features quilt
 
 test-neoforge:
 	cargo test --no-default-features --features neoforge
@@ -97,6 +100,7 @@ help:
 	@echo "  test-core     Run tests with only 'core' (minimal build)"
 	@echo "  test-ely      Run tests with only 'ely'"
 	@echo "  test-fabric   Run tests with only 'fabric'"
+	@echo "  test-quilt    Run tests with only 'quilt'"
 	@echo "  test-neoforge Run tests with only 'neoforge'"
 	@echo ""
 	@echo "  fmt           Format code"

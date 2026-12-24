@@ -37,7 +37,7 @@ let status = launch(&prepared, None, |output| {
 | `save(&instance)` | Keys of `rml.json` that rmlib does not know are kept |
 | `clone_instance(src, dst)` | All or nothing. Links are copied as links; links into the source are redirected into the copy |
 | `delete(name)` | Refuses a directory without `rml.json`; never follows links |
-| `import_mrpack(archive, name, on_progress)` | Features `modrinth` and, per pack, `fabric` / `neoforge` |
+| `import_mrpack(archive, name, on_progress)` | Features `modrinth` and, per pack, `fabric` / `quilt` / `neoforge` |
 
 `validate_name` rejects separators, `..`, a leading dot, dash or space, a trailing dot or space, control characters, characters and names reserved by Windows, and names over 64 characters. Names differing only in case collide. `sanitize_name` turns any text into a valid name.
 
@@ -45,7 +45,7 @@ let status = launch(&prepared, None, |output| {
 
 The `InstanceConfig` fields are all optional in the file; `game_path` is ignored, because the instance is the game directory. An imported modpack is recorded under `"pack": {"name": …, "version": …}`.
 
-A `fabric` or `neoforge` value of `"latest"` is resolved on the first launch and replaced with the chosen release.
+A `fabric`, `quilt` or `neoforge` value of `"latest"` is resolved on the first launch and replaced with the chosen release; for Quilt that is the newest one that is not a beta. An instance has one mod loader: `Instance::loader()` returns it as `Loader`, and more than one is an error.
 
 Export, Prism import, wrappers, shortcuts, playtime and cleaning are in [sharing and upkeep](instances-tools.md).
 

@@ -52,7 +52,7 @@ zip = "9.1"
 musutils = { version = "0.9", path = "../musutils", features = ["fs", "http", "os", "types", "color", "vec"] }
 
 [features]
-default = ["core", "ely", "fabric", "neoforge", "profiles", "modrinth", "instances", "resman", "resman-mods", "resman-resourcepacks", "resman-shaders", "resman-worlds", "resman-screenshots", "resman-servers"]
+default = ["core", "ely", "fabric", "quilt", "neoforge", "profiles", "modrinth", "instances", "resman", "resman-mods", "resman-resourcepacks", "resman-shaders", "resman-worlds", "resman-screenshots", "resman-servers"]
 core = []
 ely = [
     "core",
@@ -67,6 +67,7 @@ ely = [
     "dep:windows-sys",
 ]
 fabric = ["core"]
+quilt = ["core"]
 neoforge = ["core"]
 profiles = ["core"]
 modrinth = ["core"]

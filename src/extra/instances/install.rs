@@ -166,29 +166,32 @@ impl Shared {
         Ok(json)
     }
 
-    #[cfg(feature = "fabric")]
-    pub(super) async fn fabric(
+    /// Fabric or Quilt.
+    #[cfg(any(feature = "fabric", feature = "quilt"))]
+    pub(super) async fn meta_loader(
         &self,
+        loader: super::store::Loader,
+        meta: &crate::extra::fabric_meta::MetaLoader,
         minecraft: &str,
         version: &str,
         events: Events<'_>,
     ) -> Result<(), InstanceError> {
-        use super::store::Loader;
         use crate::core::version::ErrorType;
 
         let path = self
             .versions
-            .join("modloaders/fabric")
+            .join("modloaders")
+            .join(meta.dir)
             .join(minecraft)
             .join(format!("{version}.json"));
-        let libs = self.libs.join("modloaders/fabric");
+        let libs = self.libs.join("modloaders").join(meta.dir);
         let announce = || {
             events(PlayEvent::InstallingLoader {
-                loader: Loader::Fabric,
+                loader,
                 version: version.to_string(),
             })
         };
-        let what = || format!("Fabric Loader {version} for Minecraft {minecraft}");
+        let what = || format!("{} Loader {version} for Minecraft {minecraft}", meta.title);
         if let Some(json) = read_json(&path) {
             if !check_libraries(&json, &libs)?.0 {
                 return Ok(());
@@ -212,10 +215,15 @@ impl Shared {
             return Err(InstanceError::NotInstalled(what()));
         }
         announce();
-        Ok(
-            crate::extra::fabric::install_loader(&self.versions, &self.libs, minecraft, version)
-                .await?,
+        crate::extra::fabric_meta::install_loader(
+            meta,
+            &self.versions,
+            &self.libs,
+            minecraft,
+            version,
         )
+        .await?;
+        Ok(())
     }
 
     #[cfg(feature = "neoforge")]

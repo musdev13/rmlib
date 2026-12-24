@@ -2,6 +2,7 @@
 pub struct LaunchOptions {
     pub version_id: String,
     pub fabric_version: Option<String>,
+    pub quilt_version: Option<String>,
     pub neoforge_version: Option<String>,
     pub ram_count: String,
     pub username: String,
@@ -32,6 +33,7 @@ impl Default for LaunchOptions {
         Self {
             version_id: String::new(),
             fabric_version: None,
+            quilt_version: None,
             neoforge_version: None,
             ram_count: "2G".to_string(),
             username: String::new(),

@@ -24,6 +24,7 @@ Builds the full `java` argument vector for a launch — same as `core::run::buil
 {
   "version_id": "1.20.1",
   "fabric_version": null,
+  "quilt_version": null,
   "neoforge_version": null,
   "ram_count": "2G",
   "username": "Steve",
@@ -50,6 +51,7 @@ Builds the full `java` argument vector for a launch — same as `core::run::buil
 |---|---|---|---|
 | `version_id` | string | — | Version to launch. **Required** — missing → `NULL`, `"missing version_id"`. |
 | `fabric_version` | string or `null` | `null` | Fabric Loader version. |
+| `quilt_version` | string or `null` | `null` | Quilt Loader version. |
 | `neoforge_version` | string or `null` | `null` | NeoForge version. |
 | `ram_count` | string | `"2G"` | Heap size for `-Xmx`. |
 | `username` | string | — | Player name. **Required** — missing → `NULL`, `"missing username"`. |

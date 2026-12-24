@@ -110,6 +110,31 @@ fn a_directory_and_a_zip_give_the_same_instance() {
     check(&instances, &archive, "zip");
 }
 
+#[cfg(feature = "quilt")]
+#[test]
+fn a_quilt_instance_is_imported() {
+    let tmp = TempDir::new("prism_quilt");
+    let _home = HomeGuard::new(tmp.path());
+    let instances = Instances::at(tmp.join("instances"));
+    let source = source(&tmp);
+    let pack = |more: &str| {
+        let text = format!(
+            r#"{{"components":[{{"uid":"net.minecraft","version":"1.21.1"}},
+            {{"uid":"net.fabricmc.intermediary","version":"1.21.1"}},
+            {{"uid":"org.quiltmc.hashed","version":"1.21.1"}},{more}
+            {{"uid":"org.quiltmc.quilt-loader","version":"0.29.2"}}]}}"#
+        );
+        tmp.write("src/mmc-pack.json", text.as_bytes());
+    };
+    pack("");
+    let done = instances.import_prism(&source, Some("q")).unwrap();
+    assert_eq!(done.instance.config.quilt.as_deref(), Some("0.29.2"));
+    assert_eq!(done.instance.config.fabric, None);
+    pack(r#"{"uid":"net.fabricmc.fabric-loader","version":"0.16.0"},"#);
+    let error = instances.import_prism(&source, Some("two")).unwrap_err();
+    assert!(matches!(error, PrismError::Unsupported(_)), "{error}");
+}
+
 #[test]
 fn unsupported_and_unsafe_sources_leave_nothing() {
     let tmp = TempDir::new("prism_bad");
@@ -122,11 +147,7 @@ fn unsupported_and_unsafe_sources_leave_nothing() {
             {{"uid":"{uid}","version":"1"}}]}}"#
         )
     };
-    for uid in [
-        "net.minecraftforge",
-        "org.quiltmc.quilt-loader",
-        "org.multimc.jarmod.x",
-    ] {
+    for uid in ["net.minecraftforge", "org.multimc.jarmod.x"] {
         tmp.write("src/mmc-pack.json", pack(uid).as_bytes());
         let error = instances.import_prism(&source, Some("x")).unwrap_err();
         assert!(matches!(error, PrismError::Unsupported(_)), "{error}");

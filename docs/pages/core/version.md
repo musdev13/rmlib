@@ -207,7 +207,7 @@ pub enum ErrorType {
 }
 ```
 
-Functions that can fail return `ErrorType`. It is also the error type of [`core::version::install`](version-install.md), [`extra::fabric`](../extra/fabric.md) and [`extra::neoforge`](../extra/neoforge.md).
+Functions that can fail return `ErrorType`. It is also the error type of [`core::version::install`](version-install.md), [`extra::fabric`](../extra/fabric.md), [`extra::quilt`](../extra/quilt.md) and [`extra::neoforge`](../extra/neoforge.md).
 
 | Variant | Cause |
 |---|---|

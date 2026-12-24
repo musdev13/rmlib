@@ -4,14 +4,44 @@ use std::path::{Path, PathBuf};
 use super::download::{self, Hashes, Policy};
 use super::dto::{
     InstallParams, InstallResult, InstallSource, InstalledFile, Project, ProjectType, SkipReason,
-    SkippedDependency, Version, VersionFile, VersionFilters,
+    SkippedDependency, Version, VersionDependency, VersionFile, VersionFilters,
 };
 use super::error::ModrinthError;
 use super::hash;
+use super::loaders::{FABRIC_API, QUILT, QUILTED_FABRIC_API, prefer_loader};
 use super::project;
 use super::version;
 
 const DATAPACK_LOADER: &str = "datapack";
+
+fn accepted_loaders(params: &InstallParams) -> Option<Vec<String>> {
+    let loader = params.loader.iter();
+    params
+        .loader
+        .is_some()
+        .then(|| loader.chain(&params.fallback_loaders).cloned().collect())
+}
+
+/// The newest version that fits; its build for the loader itself if there is one.
+fn select_version<'a>(versions: &'a [Version], params: &InstallParams) -> Option<&'a Version> {
+    let fits = |v: &Version, loader: Option<&str>| {
+        version::select_compatible_version(
+            std::slice::from_ref(v),
+            params.minecraft_version.as_deref(),
+            loader,
+            params.version_type,
+        )
+        .is_some()
+    };
+    let Some(loader) = params.loader.as_deref() else {
+        return versions.iter().find(|v| fits(v, None));
+    };
+    let newest = versions.iter().find(|v| {
+        fits(v, Some(loader)) || params.fallback_loaders.iter().any(|l| fits(v, Some(l)))
+    })?;
+    let builds = versions.iter().filter(|v| fits(v, Some(loader)));
+    Some(prefer_loader(builds, newest, loader))
+}
 
 pub async fn install_project(
     id_or_slug: &str,
@@ -20,17 +50,11 @@ pub async fn install_project(
     let proj = project::get_project(id_or_slug).await?;
     let filters = VersionFilters {
         game_versions: params.minecraft_version.clone().map(|v| vec![v]),
-        loaders: params.loader.clone().map(|l| vec![l]),
+        loaders: accepted_loaders(params),
         version_type: params.version_type,
     };
     let versions = version::get_project_versions(&proj.id, &filters).await?;
-    let selected = version::select_compatible_version(
-        &versions,
-        params.minecraft_version.as_deref(),
-        params.loader.as_deref(),
-        params.version_type,
-    )
-    .ok_or_else(|| {
+    let selected = select_version(&versions, params).ok_or_else(|| {
         ModrinthError::NoCompatibleVersion(format!(
             "project {} for mc={:?} loader={:?}",
             proj.slug, params.minecraft_version, params.loader
@@ -48,7 +72,7 @@ pub async fn install_project(
     if params.install_required_dependencies {
         let mut visited: HashSet<String> = HashSet::new();
         visited.insert(proj.id.clone());
-        collect_dependencies(
+        install_dependencies(
             &selected,
             project_type,
             params,
@@ -79,7 +103,7 @@ pub async fn install_version(
     let mut skipped = Vec::new();
     if params.install_required_dependencies {
         let mut visited = HashSet::from([proj.id.clone()]);
-        collect_dependencies(
+        install_dependencies(
             &ver,
             project_type,
             params,
@@ -385,7 +409,37 @@ fn resolve_conflict(
     )))
 }
 
-async fn collect_dependencies(
+/// Whether mods for Fabric are taken for Quilt.
+fn fabric_on_quilt(params: &InstallParams) -> bool {
+    params.loader.as_deref() == Some(QUILT) && !params.fallback_loaders.is_empty()
+}
+
+/// Whether the directory for mods has a file of the project.
+async fn has_project(project_id: &str, params: &InstallParams) -> Result<bool, ModrinthError> {
+    let dir = resolve_install_dir(ProjectType::Mod, params)?;
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e.into()),
+    };
+    let mut hashes = Vec::new();
+    for entry in entries {
+        let path = entry?.path();
+        if path.extension().is_some_and(|e| e == "jar") && path.is_file() {
+            hashes.push(hash::sha1_file(&path)?);
+        }
+    }
+    if hashes.is_empty() {
+        return Ok(false);
+    }
+    let hashes: Vec<&str> = hashes.iter().map(String::as_str).collect();
+    let known = version::versions_from_hashes(&hashes).await?;
+    Ok(known.values().any(|v| v.project_id == project_id))
+}
+
+/// [`collect_dependencies`], with Fabric API on Quilt at the end: Quilted Fabric API,
+/// installed before or by another dependency, takes its place.
+async fn install_dependencies(
     ver: &Version,
     parent_type: ProjectType,
     params: &InstallParams,
@@ -393,6 +447,37 @@ async fn collect_dependencies(
     installed: &mut Vec<InstalledFile>,
     skipped: &mut Vec<SkippedDependency>,
 ) -> Result<(), ModrinthError> {
+    let postponed = fabric_on_quilt(params) && visited.insert(FABRIC_API.to_string());
+    let met = collect_dependencies(ver, parent_type, params, visited, installed, skipped).await?;
+    if !(postponed && met.contains(FABRIC_API)) {
+        return Ok(());
+    }
+    if visited.contains(QUILTED_FABRIC_API) || has_project(QUILTED_FABRIC_API, params).await? {
+        return Ok(());
+    }
+    visited.remove(FABRIC_API);
+    let only = Version {
+        dependencies: vec![VersionDependency {
+            project_id: Some(FABRIC_API.to_string()),
+            dependency_type: "required".to_string(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    collect_dependencies(&only, parent_type, params, visited, installed, skipped).await?;
+    Ok(())
+}
+
+/// Returns the required projects that were in `visited` already.
+async fn collect_dependencies(
+    ver: &Version,
+    parent_type: ProjectType,
+    params: &InstallParams,
+    visited: &mut HashSet<String>,
+    installed: &mut Vec<InstalledFile>,
+    skipped: &mut Vec<SkippedDependency>,
+) -> Result<HashSet<String>, ModrinthError> {
+    let mut met = HashSet::new();
     for dep in &ver.dependencies {
         if !dep.is_required() {
             continue;
@@ -401,6 +486,7 @@ async fn collect_dependencies(
             continue;
         };
         if !visited.insert(pid.clone()) {
+            met.insert(pid.clone());
             continue;
         }
         let dep_project = match project::get_project(pid).await {
@@ -423,7 +509,7 @@ async fn collect_dependencies(
         }
         let filters = VersionFilters {
             game_versions: params.minecraft_version.clone().map(|v| vec![v]),
-            loaders: params.loader.clone().map(|l| vec![l]),
+            loaders: accepted_loaders(params),
             version_type: params.version_type,
         };
         let versions = match version::get_project_versions(pid, &filters).await {
@@ -436,12 +522,7 @@ async fn collect_dependencies(
                 continue;
             }
         };
-        let Some(selected) = version::select_compatible_version(
-            &versions,
-            params.minecraft_version.as_deref(),
-            params.loader.as_deref(),
-            params.version_type,
-        ) else {
+        let Some(selected) = select_version(&versions, params) else {
             skipped.push(SkippedDependency {
                 project_id: pid.clone(),
                 reason: SkipReason::NoCompatibleVersion,
@@ -462,12 +543,12 @@ async fn collect_dependencies(
         };
         let files = install_version_files(&selected, &target_dir, params).await?;
         installed.extend(files);
-        Box::pin(collect_dependencies(
+        let deeper = Box::pin(collect_dependencies(
             &selected, dep_type, params, visited, installed, skipped,
-        ))
-        .await?;
+        ));
+        met.extend(deeper.await?);
     }
-    Ok(())
+    Ok(met)
 }
 
 fn is_compatible_install(t: ProjectType) -> bool {

@@ -17,6 +17,7 @@ pub(super) fn parse_run_options(v: &Value) -> Result<(LaunchOptions, bool), Stri
     let opts = LaunchOptions {
         version_id: get_str_field(v, "version_id").ok_or("missing version_id")?,
         fabric_version: get_str_field(v, "fabric_version"),
+        quilt_version: get_str_field(v, "quilt_version"),
         neoforge_version: get_str_field(v, "neoforge_version"),
         ram_count: get_str_field(v, "ram_count").unwrap_or_else(|| "2G".to_string()),
         username: get_str_field(v, "username").ok_or("missing username")?,

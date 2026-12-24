@@ -137,7 +137,7 @@ char *rmlib_modrinth_install_datapack(
 }
 ```
 
-`version_type` is `release`, `beta` or `alpha`. `game_path` / `install_dir` are paths; `install_dir` wins when set.
+`version_type` is `release`, `beta` or `alpha`. `game_path` / `install_dir` are paths; `install_dir` wins when set. `fallback_loaders` (array, empty by default) names loaders whose versions are taken too, such as `["fabric"]` for `quilt`.
 
 ### Returns
 

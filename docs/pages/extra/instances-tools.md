@@ -19,7 +19,7 @@ let report = instances
 
 ## Prism Launcher and MultiMC
 
-`Instances::import_prism(source, name)` takes an instance directory or zip and returns `PrismImport { instance, files, skipped }`. `skipped` lists commands, environment variables, Java paths, code-loading JVM arguments, escaping links, absolute archive paths (`AbsolutePath`) and a damaged `instance.cfg` (`Settings { file, reason }`) as `Skipped` values: none of the commands or arguments is applied. Forge, Quilt and customised components give `PrismError::Unsupported` before anything is copied.
+`Instances::import_prism(source, name)` takes an instance directory or zip and returns `PrismImport { instance, files, skipped }`. `skipped` lists commands, environment variables, Java paths, code-loading JVM arguments, escaping links, absolute archive paths (`AbsolutePath`) and a damaged `instance.cfg` (`Settings { file, reason }`) as `Skipped` values: none of the commands or arguments is applied. Fabric, Quilt and NeoForge are taken over. Forge, two loaders and customised components give `PrismError::Unsupported` before anything is copied.
 
 ## Wrapper, variables and window size
 

@@ -12,7 +12,7 @@ const STAGING_PREFIX: &str = ".rml-tmp-";
 const TRASH_PREFIX: &str = ".rml-del-";
 const PACK_KEY: &str = "pack";
 /// Every key of [`InstanceConfig`]: other keys of `rml.json` are kept on save.
-const CONFIG_KEYS: [&str; 17] = [
+const CONFIG_KEYS: [&str; 18] = [
     "version_id",
     "ram",
     "username",
@@ -28,6 +28,7 @@ const CONFIG_KEYS: [&str; 17] = [
     "spawn_path",
     "java",
     "fabric",
+    "quilt",
     "neoforge",
     "auth_path",
 ];
@@ -43,13 +44,52 @@ pub struct PackInfo {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Loader {
     Fabric,
+    Quilt,
     NeoForge,
 }
 
 impl Loader {
+    pub const ALL: [Loader; 3] = [Loader::Fabric, Loader::Quilt, Loader::NeoForge];
+
+    /// The name in commands, on Modrinth and of the setting in `rml.json`.
+    pub fn id(&self) -> &'static str {
+        match self {
+            Loader::Fabric => "fabric",
+            Loader::Quilt => "quilt",
+            Loader::NeoForge => "neoforge",
+        }
+    }
+
+    /// Whether this build can install it.
+    pub(super) fn available(&self) -> bool {
+        match self {
+            Loader::Fabric => cfg!(feature = "fabric"),
+            Loader::Quilt => cfg!(feature = "quilt"),
+            Loader::NeoForge => cfg!(feature = "neoforge"),
+        }
+    }
+
+    /// The setting with its version.
+    pub(super) fn of<'a>(&self, config: &'a InstanceConfig) -> &'a Option<String> {
+        match self {
+            Loader::Fabric => &config.fabric,
+            Loader::Quilt => &config.quilt,
+            Loader::NeoForge => &config.neoforge,
+        }
+    }
+
+    pub(super) fn of_mut<'a>(&self, config: &'a mut InstanceConfig) -> &'a mut Option<String> {
+        match self {
+            Loader::Fabric => &mut config.fabric,
+            Loader::Quilt => &mut config.quilt,
+            Loader::NeoForge => &mut config.neoforge,
+        }
+    }
+
     pub fn as_str(&self) -> &'static str {
         match self {
             Loader::Fabric => "Fabric",
+            Loader::Quilt => "Quilt",
             Loader::NeoForge => "NeoForge",
         }
     }
@@ -74,14 +114,9 @@ pub struct Instance {
 impl Instance {
     /// The configured loader and its version, which may be `latest`.
     pub fn loader(&self) -> Option<(Loader, &str)> {
-        if let Some(v) = &self.config.fabric {
-            Some((Loader::Fabric, v))
-        } else {
-            self.config
-                .neoforge
-                .as_deref()
-                .map(|v| (Loader::NeoForge, v))
-        }
+        Loader::ALL
+            .into_iter()
+            .find_map(|loader| Some((loader, loader.of(&self.config).as_deref()?)))
     }
 }
 
@@ -120,28 +155,36 @@ impl Staging {
     }
 }
 
+/// The only loader of the settings with its version.
+pub(super) fn one_loader(
+    config: &InstanceConfig,
+) -> Result<Option<(Loader, String)>, InstanceError> {
+    let mut chosen = Loader::ALL
+        .into_iter()
+        .filter_map(|loader| Some((loader, loader.of(config).clone()?)));
+    let first = chosen.next();
+    if chosen.next().is_some() {
+        return Err(InstanceError::InvalidSettings(
+            "an instance has one mod loader: Fabric, Quilt or NeoForge".into(),
+        ));
+    }
+    Ok(first)
+}
+
 fn check_settings(config: &InstanceConfig) -> Result<(), InstanceError> {
     let invalid = |msg: &str| Err(InstanceError::InvalidSettings(msg.to_string()));
     let Some(version) = &config.version_id else {
         return invalid("a Minecraft version is required");
     };
-    for id in [
-        Some(version),
-        config.fabric.as_ref(),
-        config.neoforge.as_ref(),
-    ]
-    .into_iter()
-    .flatten()
-    {
+    let loaders = Loader::ALL.iter().filter_map(|l| l.of(config).as_ref());
+    for id in std::iter::once(version).chain(loaders) {
         if !crate::core::safe_name(id) || id == ".." {
             return Err(InstanceError::InvalidSettings(format!(
                 "invalid version identifier: {id:?}"
             )));
         }
     }
-    if config.fabric.is_some() && config.neoforge.is_some() {
-        return invalid("an instance has one mod loader: Fabric or NeoForge");
-    }
+    one_loader(config)?;
     for (name, value) in [("JVM", &config.jvm_args), ("game", &config.game_args)] {
         if let Err(e) = crate::core::run::split_args(value.as_deref().unwrap_or("")) {
             return Err(InstanceError::InvalidSettings(format!(

@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "lowercase")]
 pub enum ModLoader {
     Fabric,
+    Quilt,
     NeoForge,
     Universal,
     Unknown,
@@ -15,6 +16,7 @@ impl ModLoader {
     pub fn as_str(&self) -> &'static str {
         match self {
             ModLoader::Fabric => "fabric",
+            ModLoader::Quilt => "quilt",
             ModLoader::NeoForge => "neoforge",
             ModLoader::Universal => "universal",
             ModLoader::Unknown => "unknown",
