@@ -62,6 +62,7 @@ nav:
       - resman::shaders: pages/extra/resman-shaders.md
       - resman::worlds: pages/extra/resman-worlds.md
       - resman::screenshots: pages/extra/resman-screenshots.md
+      - resman::servers: pages/extra/resman-servers.md
   - FFI:
       - Overview: pages/ffi/index.md
       - Library Info: pages/ffi/lib.md

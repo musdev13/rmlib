@@ -6,6 +6,8 @@ pub mod mods;
 pub mod resourcepacks;
 #[cfg(feature = "resman-screenshots")]
 pub mod screenshots;
+#[cfg(feature = "resman-servers")]
+pub mod servers;
 #[cfg(feature = "resman-shaders")]
 pub mod shaders;
 #[cfg(any(feature = "resman-mods", feature = "resman-resourcepacks"))]
