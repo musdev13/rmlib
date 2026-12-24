@@ -1,6 +1,6 @@
 [package]
 name = "rmlib"
-version = "0.17.1"
+version = "0.18.0"
 edition = "2024"
 authors = ["Mus <cuteemus@gmail.com>"]
 description = "Rust Minecraft Launcher library"
@@ -16,7 +16,7 @@ crate-type = ["rlib", "cdylib"]
 tempfile = "3.20"
 serde_json = "1.0.154"
 serde = { version = "1.0", features = ["derive"] }
-musutils = { version = "0.8", path = "../musutils", features = ["fs", "http", "os", "types", "color", "vec"] }
+musutils = { version = "0.9", path = "../musutils", features = ["fs", "http", "os", "types", "color", "vec"] }
 clap = { optional=true, version = "4.6", features = ["derive"] }
 zip = "9.1"
 sha1 = "0.11.0"
@@ -49,7 +49,7 @@ rusqlite = { version = "0.44", default-features = false, features = ["bundled"] 
 tokio = { version = "1", features = ["rt", "macros"] }
 serde_json = "1.0.154"
 zip = "9.1"
-musutils = { version = "0.8", path = "../musutils", features = ["fs", "http", "os", "types", "color", "vec"] }
+musutils = { version = "0.9", path = "../musutils", features = ["fs", "http", "os", "types", "color", "vec"] }
 
 [features]
 default = ["core", "ely", "fabric", "neoforge", "profiles", "modrinth", "instances", "resman", "resman-mods", "resman-resourcepacks", "resman-shaders", "resman-worlds"]
