@@ -41,6 +41,8 @@ Builds the full `java` argument vector for a launch — same as `core::run::buil
   "game_path": "~/.minecraft",
   "custom_jvm_args": [],
   "custom_game_args": [],
+  "version_json": null,
+  "client_jar": null,
   "java_path": null,
   "runtime_path": null,
   "logs": false
@@ -49,7 +51,7 @@ Builds the full `java` argument vector for a launch — same as `core::run::buil
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `version_id` | string | — | Version to launch. **Required** — missing → `NULL`, `"missing version_id"`. |
+| `version_id` | string | — | Version to launch. **Required** — missing → `NULL`, `"missing version_id"` — unless `version_json` or `client_jar` is given: see [files given directly](../core/run/command.md#files-given-directly). |
 | `fabric_version` | string or `null` | `null` | Fabric Loader version. |
 | `quilt_version` | string or `null` | `null` | Quilt Loader version. |
 | `neoforge_version` | string or `null` | `null` | NeoForge version. |
@@ -68,6 +70,8 @@ Builds the full `java` argument vector for a launch — same as `core::run::buil
 | `game_path` | string | `""` | Game directory. When empty, the current directory is used and a warning is printed to stderr, unless `logs` is `true`. |
 | `custom_jvm_args` | array of strings | `[]` | Extra JVM args. |
 | `custom_game_args` | array of strings | `[]` | Extra game args. |
+| `version_json` | string or `null` | `null` | Version JSON used instead of the installed one. A missing or non-regular file is an error. |
+| `client_jar` | string or `null` | `null` | Client JAR used instead of the installed one; refused with NeoForge. A missing or non-regular file is an error. |
 | `java_path` | string or `null` | `null` | Path to a Java executable (e.g. `/usr/lib/jvm/temurin-21/bin/java`). Becomes `argv[0]`; when absent or empty, the Java installed in `runtime_path` is used, then a fitting Java on the system, else `java` from `PATH`. |
 | `runtime_path` | string or `null` | `null` | Java runtimes directory, see [FFI — Java](java.md). `null` looks for neither installed nor system Java. |
 | `logs` | bool | `false` | If `true`, suppresses informational messages during assembly. |

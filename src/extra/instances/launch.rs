@@ -13,10 +13,13 @@ use super::playtime::{HEARTBEAT, Session};
 use super::settings::load_launch_settings;
 use super::store::{Instance, Instances, Loader, one_loader};
 use crate::core::config::Paths;
+#[cfg(feature = "neoforge")]
+use crate::core::run::NEOFORGE_JAR;
 #[cfg(unix)]
 use crate::core::run::descendants;
 use crate::core::run::{
-    GameHandle, GameLine, GameStream, LaunchExtras, LaunchOptions, spawn_client_with, split_args,
+    GameHandle, GameLine, GameStream, LaunchExtras, LaunchOptions, given_version, launch_files,
+    spawn_client_with, split_args,
 };
 use crate::core::version::install::InstallEvent;
 use crate::extra::profiles::{
@@ -67,6 +70,10 @@ pub struct PlayOptions {
     pub uuid: Option<String>,
     pub token: Option<String>,
     pub xuid: Option<String>,
+    /// Files of this launch, as in [`LaunchOptions`]. The version of the instance
+    /// is installed as usual and still names the natives and the loader.
+    pub version_json: Option<String>,
+    pub client_jar: Option<String>,
 }
 
 impl std::fmt::Debug for PlayOptions {
@@ -78,6 +85,8 @@ impl std::fmt::Debug for PlayOptions {
             .field("uuid", &self.uuid)
             .field("token", &self.token.as_ref().map(|_| "<token>"))
             .field("xuid", &self.xuid)
+            .field("version_json", &self.version_json)
+            .field("client_jar", &self.client_jar)
             .finish()
     }
 }
@@ -135,6 +144,23 @@ impl Instances {
                 "{loader} is not in this build"
             )));
         }
+        // Before anything is downloaded: a wrong file stops the launch
+        let (version_json, client_jar) = if play.version_json.is_some() || play.client_jar.is_some()
+        {
+            #[cfg(feature = "neoforge")]
+            if play.client_jar.is_some() && matches!(loader, Some((Loader::NeoForge, _))) {
+                return Err(InstanceError::Launch(NEOFORGE_JAR.into()));
+            }
+            let files = launch_files(
+                Some(&version),
+                play.version_json.as_deref(),
+                play.client_jar.as_deref(),
+            )
+            .map_err(InstanceError::Launch)?;
+            (files.version_json, files.client_jar)
+        } else {
+            (None, None)
+        };
         let split = |name: &str, value: &Option<String>| {
             split_args(value.as_deref().unwrap_or(""))
                 .map_err(|e| InstanceError::InvalidSettings(format!("invalid {name}: {e}")))
@@ -255,6 +281,12 @@ impl Instances {
         }
         if java_path.is_none() {
             shared.java(&json, events).await?;
+            // The game runs with what the given JSON asks for
+            if let Some(path) = &version_json {
+                let given = given_version(&version, &shared.versions, path)
+                    .map_err(InstanceError::Launch)?;
+                shared.java(&given, events).await?;
+            }
         }
         #[cfg(feature = "neoforge")]
         if let Some((Loader::NeoForge, release)) = &loader {
@@ -289,7 +321,7 @@ impl Instances {
                 .map(|(_, release)| release.clone())
         };
         let options = LaunchOptions {
-            native_path: if inherits {
+            native_path: if inherits || version_json.is_some() {
                 String::new()
             } else {
                 text(&shared.libs.join("natives").join(&version))
@@ -320,6 +352,8 @@ impl Instances {
             runtime_path: Some(text(&shared.runtime)),
             custom_jvm_args: jvm_args,
             custom_game_args: game_args,
+            version_json,
+            client_jar,
         };
         Ok(PreparedLaunch {
             latest_log: log_path(&instance),

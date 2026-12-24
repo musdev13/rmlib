@@ -59,6 +59,8 @@ Export, Prism import, wrappers, shortcuts, playtime and cleaning are in [sharing
 
 `PlayOptions::overrides` is an `InstanceConfig` for one launch: what it sets wins over `rml.json` and is never written there. A loader replaces the other loader of the instance, and `game_path` is `InstanceError::InvalidSettings`. `uuid`, `token` and `xuid` win over the profile. A `latest` loader is saved only if `rml.json` asks for it and the version is the instance's own.
 
+`PlayOptions::version_json` and `client_jar` are [files given directly](../core/run/command.md#files-given-directly) for one launch. The version of the instance is installed as usual and still names the natives and the loader; the Java the given JSON asks for is installed too.
+
 `PlayOptions::offline` skips the token refresh and every installation. A missing version or loader is then `InstanceError::NotInstalled`; other missing files are reported with `PlayEvent::MissingFiles`.
 
 `launch` runs the game and writes its output to `<instance>/logs/rml-latest.log` (and to an extra file if given), with the access token masked. The same lines are passed to the callback unchanged.
