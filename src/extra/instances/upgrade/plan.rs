@@ -4,12 +4,14 @@ use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 
 use super::dto::{
-    Download, ModUpgrade, NewMod, Problem, SkippedMod, UpgradeKind, UpgradeOptions, UpgradePlan,
+    Download, ModUpgrade, NewMod, OtherLoaderDependency, Problem, SkippedMod, UpgradeKind,
+    UpgradeOptions, UpgradePlan,
 };
 use super::error::UpgradeError;
 use crate::extra::instances::{Instance, InstanceError, Instances};
 use crate::extra::modrinth::dto::VersionDependency;
 use crate::extra::modrinth::loaders::{FABRIC_API, QUILT};
+use crate::extra::modrinth::project::get_project;
 use crate::extra::modrinth::version::{get_project_versions, get_version, versions_from_hashes};
 use crate::extra::modrinth::{
     ModrinthError, Version, VersionFilters, VersionType, compatible_loaders, hash,
@@ -347,11 +349,44 @@ async fn dependency_version(
     }
 }
 
+/// Why a required project has no version that fits: `file` needs it only on another
+/// loader, or it is missing.
+async fn unmet(
+    target: &Target,
+    file: &str,
+    file_loaders: &[String],
+    project_id: String,
+) -> Result<Result<OtherLoaderDependency, Problem>, ModrinthError> {
+    let (title, loaders) = match get_project(&project_id).await {
+        Ok(project) => (project.title, project.loaders),
+        Err(ModrinthError::NotFound(_)) => Default::default(),
+        Err(e) => return Err(e),
+    };
+    let file = file.to_string();
+    let other = loaders.iter().any(|l| file_loaders.contains(l))
+        && !loaders.iter().any(|l| target.loaders.contains(l));
+    Ok(if other {
+        Ok(OtherLoaderDependency {
+            file,
+            project_id,
+            title,
+            loaders,
+        })
+    } else {
+        Err(Problem::MissingDependency {
+            file,
+            project_id,
+            title,
+        })
+    })
+}
+
 /// Follows the required dependencies of the changed mods, adding what is missing.
 async fn add_dependencies(
     target: &Target,
     mods: &mut Vec<Final>,
     taken: &mut HashSet<String>,
+    other_loaders: &mut Vec<OtherLoaderDependency>,
     problems: &mut Vec<Problem>,
 ) -> Result<Vec<NewMod>, UpgradeError> {
     let mut added = Vec::new();
@@ -386,6 +421,7 @@ async fn add_dependencies(
                 problems.push(Problem::MissingDependency {
                     file: file.clone(),
                     project_id: format!("of version {version}"),
+                    title: String::new(),
                 });
             }
             continue;
@@ -431,11 +467,21 @@ async fn add_dependencies(
                 mods.push(new);
             }
             _ => {
-                if failed.insert(project.clone()) {
-                    problems.push(Problem::MissingDependency {
-                        file: file.clone(),
-                        project_id: project,
-                    });
+                if failed.contains(&project) {
+                    continue;
+                }
+                let of = mods.iter().find(|m| m.file == file);
+                let loaders = of.map_or(&[][..], |m| &m.version.loaders);
+                match unmet(target, &file, loaders, project.clone()).await? {
+                    Ok(other) => {
+                        if !other_loaders.iter().any(|o| o.project_id == project) {
+                            other_loaders.push(other);
+                        }
+                    }
+                    Err(problem) => {
+                        failed.insert(project);
+                        problems.push(problem);
+                    }
                 }
             }
         }
@@ -648,11 +694,18 @@ impl Instances {
         }
 
         let mut taken = drop_collisions(&dir, &mut upgrades, &mut skipped)?;
-        let (mut added, mut problems) = (Vec::new(), Vec::new());
+        let (mut added, mut other_loaders, mut problems) = (Vec::new(), Vec::new(), Vec::new());
         // What a pack requires is mostly a mod, which does not belong in its folder
         if kind == UpgradeKind::Mods {
             let mut mods = finals(&jars, &current, &upgrades);
-            added = add_dependencies(&target, &mut mods, &mut taken, &mut problems).await?;
+            added = add_dependencies(
+                &target,
+                &mut mods,
+                &mut taken,
+                &mut other_loaders,
+                &mut problems,
+            )
+            .await?;
             problems.extend(incompatibilities(&target, &mods));
         }
 
@@ -666,6 +719,7 @@ impl Instances {
             unknown,
             up_to_date,
             skipped,
+            other_loaders,
             problems,
         })
     }
@@ -758,6 +812,7 @@ impl Instances {
                 .collect(),
             up_to_date: Vec::new(),
             skipped: Vec::new(),
+            other_loaders: Vec::new(),
             problems: Vec::new(),
         };
         let several = wanted.len() > 1;
@@ -858,8 +913,14 @@ impl Instances {
             });
             plan.added.push(add);
         }
-        let dependencies =
-            add_dependencies(&target, &mut mods, &mut taken, &mut plan.problems).await?;
+        let dependencies = add_dependencies(
+            &target,
+            &mut mods,
+            &mut taken,
+            &mut plan.other_loaders,
+            &mut plan.problems,
+        )
+        .await?;
         plan.added.extend(dependencies);
         plan.problems.extend(incompatibilities(&target, &mods));
         Ok(plan)

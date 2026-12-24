@@ -100,8 +100,9 @@ impl Catalog {
             self.by_id(id)?.clone()
         } else if let Some(project) = path.strip_prefix("/project/").filter(|p| !p.contains('/')) {
             let known = |v: &&Value| v["project_id"] == project;
-            self.versions.iter().find(known)?;
-            json!({"id": project, "slug": project, "project_type": "mod"})
+            let loaders = &self.versions.iter().find(known)?["loaders"];
+            json!({"id": project, "slug": project, "project_type": "mod",
+                "title": format!("Mod {project}"), "loaders": loaders})
         } else {
             let project = path.strip_prefix("/project/")?.strip_suffix("/version")?;
             let all = self.versions.iter().filter(|v| v["project_id"] == project);
@@ -384,6 +385,56 @@ fn incompatibilities_block_unless_ignored() {
     assert_eq!(f.snapshots(), 0);
     block_on(f.instances.apply_upgrade(&plan, true, |_| {})).unwrap();
     assert_eq!(f.files(), ["a-2.jar", "b-2.jar", "own.jar"]);
+}
+
+/// One file for several loaders requires what each of them needs.
+#[test]
+fn dependencies_for_other_loaders_do_not_block() {
+    let f = fixture("up_other_loader");
+    {
+        let mut catalog = f.catalog.lock().unwrap();
+        let needs = json!([
+            {"project_id": "kotlin", "dependency_type": "required"},
+            {"project_id": "kotlin-forge", "dependency_type": "required"},
+        ]);
+        catalog.version("z1", "Z", 1, "z.jar", needs);
+        catalog.set("z1", "loaders", json!(["fabric", "neoforge"]));
+        catalog.version("k1", "kotlin", 1, "kotlin.jar", json!([]));
+        catalog.version("kf1", "kotlin-forge", 1, "kotlin-forge.jar", json!([]));
+        catalog.set("kf1", "loaders", json!(["forge", "neoforge"]));
+    }
+    let plan = || {
+        let install = f
+            .instances
+            .plan_mod_install("fun", "Z", VersionType::Release);
+        block_on(install).unwrap()
+    };
+    let found = plan();
+    assert!(found.problems.is_empty(), "{:?}", found.problems);
+    let added: Vec<&str> = found.added.iter().map(|m| m.file.as_str()).collect();
+    assert_eq!(added, ["z.jar", "kotlin.jar"]);
+    assert_eq!(found.other_loaders.len(), 1);
+    assert_eq!(
+        found.other_loaders[0].to_string(),
+        "Mod kotlin-forge: z.jar needs it only on forge, neoforge"
+    );
+
+    // For this loader, but not for this Minecraft
+    let set = |id: &str, key: &str, value| f.catalog.lock().unwrap().set(id, key, value);
+    set("k1", "game_versions", json!(["1.20"]));
+    let problems = plan().problems;
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert_eq!(
+        problems[0].to_string(),
+        "z.jar requires Mod kotlin (kotlin), which cannot be installed"
+    );
+    set("k1", "game_versions", json!(["1.21.1"]));
+
+    // A file for this loader alone needs all that it names
+    set("z1", "loaders", json!(["fabric"]));
+    let found = plan();
+    assert!(found.other_loaders.is_empty());
+    assert_eq!(found.problems.len(), 1, "{:?}", found.problems);
 }
 
 #[test]

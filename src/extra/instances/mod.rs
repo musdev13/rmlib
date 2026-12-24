@@ -64,6 +64,6 @@ pub use store::{Instance, Instances, Loader, PackInfo};
     )
 ))]
 pub use upgrade::{
-    ModUpgrade, NewMod, Problem, SkippedMod, UpgradeError, UpgradeEvent, UpgradeKind,
-    UpgradeOptions, UpgradePlan, UpgradeReport,
+    ModUpgrade, NewMod, OtherLoaderDependency, Problem, SkippedMod, UpgradeError, UpgradeEvent,
+    UpgradeKind, UpgradeOptions, UpgradePlan, UpgradeReport,
 };

@@ -70,11 +70,14 @@ if plan.problems.is_empty() {
 | `added` | Required dependencies that are not installed |
 | `unknown` | Jars Modrinth does not know; left alone |
 | `up_to_date`, `skipped` | Kept, the latter with a reason |
+| `other_loaders` | Required dependencies left out because they are for other loaders |
 | `problems` | `Incompatible`, `MissingDependency`, `DisabledDependency` |
 
 A version published before the installed one is never chosen. Dependencies are followed for the changed, enabled mods.
 
 A Quilt instance takes the builds for Quilt and for Fabric: the newest release of either, and its Quilt build where it has both. There Quilted Fabric API stands in for Fabric API: a mod that needs Fabric API does not add it beside Quilted Fabric API.
+
+Modrinth does not tell for which loader of a file a dependency is. If a file for several loaders requires a project that has versions only for its other loaders, the project is listed in `other_loaders` and does not block the plan.
 
 A dependency installed from somewhere else than Modrinth is not recognized and shows up in `added`.
 
