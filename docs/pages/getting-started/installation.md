@@ -81,7 +81,8 @@ Or simply run `make build-ffi` in the crate checkout — it produces `target/rel
 make test          # cargo test with default features
 make test-ffi      # + tests/ffi.rs
 make lint          # fmt-check + clippy + clippy-ffi
-make check         # everything above plus docs-check
+make quick T=worlds  # fmt-check + clippy + only the tests matching T
+make check         # all-features tests + lint + docs-check
 make build-ffi     # cdylib with FFI exports
 make dist          # build-ffi + copy artifacts into dist/
 ```

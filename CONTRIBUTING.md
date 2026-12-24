@@ -74,7 +74,7 @@ docs/                   # MkDocs site sources (see "Documentation" section)
     └── ffi/
 
 mkdocs.yml              # MkDocs configuration and navigation
-Makefile                # make test / lint / check / docs-check / build-ffi / dist
+Makefile                # make quick / test / lint / check / docs-check / build-ffi / dist
 ```
 
 `mod.rs` files are only for `mod` declarations and `pub use` re-exports. Do not put the whole implementation of a module into its `mod.rs`.
@@ -113,7 +113,7 @@ Makefile                # make test / lint / check / docs-check / build-ffi / di
 
     Tests must be deterministic, independent, safe for the filesystem (use `tests/common::TempDir`, never real user paths), and resilient to parallel execution. Tests that touch `HOME` or other environment variables must guard themselves with `tests/common::HomeGuard` / `tests/common::env_lock()`. Do not hard-code network access — for the parts that need the network (version fetching, mod loader lists, auth, etc.), do not write integration tests; cover the surrounding pure logic instead.
 
-12. **Tests must actually be run.** Before pushing, run `make test` and `make test-ffi`. Both must pass. A PR that adds functionality with tests that were not run locally is incomplete.
+12. **Tests must actually be run.** After an edit, run `make quick T=<part>` for what changed (add `F="--features ffi"` for FFI). Do not rerun checks that passed if the code has not changed since; on failure, fix and rerun only what failed. Run `make check` once before pushing; the default-features run is CI's job. A PR that adds functionality with tests that were not run locally is incomplete.
 
 13. **Every public change is reflected in documentation.** This is also required:
     - **New or changed public item** (function, type, module, FFI export) — update:
@@ -176,24 +176,22 @@ Navigation is defined in the `nav:` section of `mkdocs.yml`. When you add a page
 
 ### Running the checks
 
-Before pushing, run:
+After an edit, run only the checks for what you changed:
 
 ```bash
-make fmt-check
-make clippy
-make clippy-ffi
-make test
-make test-ffi
-make docs-check
+make quick T=worlds                        # fmt-check, Clippy, tests matching T
+make quick T=worlds F="--features ffi"     # the same with ffi
 ```
 
-Or, in a single step:
+Do not rerun checks that passed if the code has not changed since; on failure, fix and rerun only what failed.
+
+Run the full check once, at the end of the whole update or before a release:
 
 ```bash
 make check
 ```
 
-`make check` runs `test`, `test-ffi`, `fmt-check`, `clippy`, `clippy-ffi`, and `docs-check`. All must be green.
+`make check` runs `test-all` (all features), `fmt-check`, `clippy`, `clippy-ffi`, and `docs-check`. All must be green. CI also runs the tests with default features and with `ffi` (`make test`, `make test-ffi`).
 
 `make docs-check` runs `mkdocs build --strict`. Strict mode turns broken links, missing nav targets, and any other warnings into errors — do not push a documentation change that does not pass `make docs-check`.
 
@@ -314,7 +312,7 @@ docs/                   # исходники сайта MkDocs (см. разде
     └── ffi/
 
 mkdocs.yml              # конфигурация MkDocs и навигация
-Makefile                # make test / lint / check / docs-check / build-ffi / dist
+Makefile                # make quick / test / lint / check / docs-check / build-ffi / dist
 ```
 
 `mod.rs` — только для объявлений `mod` и реэкспорта через `pub use`. Не складывайте всю реализацию модуля в его `mod.rs`.
@@ -353,7 +351,7 @@ Makefile                # make test / lint / check / docs-check / build-ffi / di
 
     Тесты должны быть детерминированными, независимыми, безопасными для файловой системы (используйте `tests/common::TempDir`, никаких реальных пользовательских путей) и устойчивыми к параллельному запуску. Тесты, трогающие `HOME` или другие переменные окружения, должны защищаться через `tests/common::HomeGuard` / `tests/common::env_lock()`. Не хардкодьте сетевые вызовы — для частей, которым нужна сеть (получение версий, списки модлоадеров, auth и т. п.), интеграционные тесты не пишите; покрывайте окружающую чистую логику.
 
-12. **Тесты нужно реально прогонять.** Перед пушем запустите `make test` и `make test-ffi`. Оба должны пройти. PR, добавляющий функциональность с тестами, которые не были прогнаны локально, считается незавершённым.
+12. **Тесты нужно реально прогонять.** После правки запускайте `make quick T=<часть>` для изменённого (для FFI добавьте `F="--features ffi"`). Не повторяйте прошедшие проверки, если код с тех пор не менялся; при ошибке исправьте и перезапустите только упавшее. `make check` — один раз перед пушем; прогон с фичами по умолчанию — дело CI. PR, добавляющий функциональность с тестами, которые не были прогнаны локально, считается незавершённым.
 
 13. **Любое публичное изменение отражается в документации.** Это тоже обязательное требование:
     - **Новый или изменённый публичный элемент** (функция, тип, модуль, FFI-экспорт) — обновите соответствующую страницу в `docs/pages/` — см. таблицу ниже.
@@ -415,24 +413,22 @@ Makefile                # make test / lint / check / docs-check / build-ffi / di
 
 ### Прогон проверок
 
-Перед пушем запустите:
+После правки запускайте только проверки для изменённого:
 
 ```bash
-make fmt-check
-make clippy
-make clippy-ffi
-make test
-make test-ffi
-make docs-check
+make quick T=worlds                        # fmt-check, Clippy, тесты, подходящие под T
+make quick T=worlds F="--features ffi"     # то же с ffi
 ```
 
-Либо одной командой:
+Не повторяйте прошедшие проверки, если код с тех пор не менялся; при ошибке исправьте и перезапустите только упавшее.
+
+Полную проверку запускайте один раз, в конце всей доработки или перед релизом:
 
 ```bash
 make check
 ```
 
-`make check` прогоняет `test`, `test-ffi`, `fmt-check`, `clippy`, `clippy-ffi` и `docs-check`. Всё должно быть зелёным.
+`make check` прогоняет `test-all` (все фичи), `fmt-check`, `clippy`, `clippy-ffi` и `docs-check`. Всё должно быть зелёным. CI дополнительно прогоняет тесты с фичами по умолчанию и с `ffi` (`make test`, `make test-ffi`).
 
 `make docs-check` запускает `mkdocs build --strict`. В строгом режиме битые ссылки, отсутствующие цели навигации и любые другие предупреждения становятся ошибками — не пушьте изменение документации, если `make docs-check` не проходит.
 

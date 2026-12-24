@@ -125,7 +125,8 @@ A convenience `Makefile` is provided:
 make test          # cargo test with default features
 make test-ffi      # cargo test --features ffi (needed for tests/ffi.rs)
 make lint          # fmt-check + clippy + clippy-ffi
-make check         # test + test-ffi + lint + docs-check
+make quick T=worlds  # fmt-check + clippy + only the tests matching T
+make check         # all-features tests + lint + docs-check
 make build-ffi     # cdylib with FFI exports
 make dist          # build-ffi + copy into dist/
 make docs          # build the MkDocs site

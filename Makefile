@@ -3,7 +3,7 @@ DEFAULT_FEATURES := core,ely,fabric,neoforge,profiles,modrinth,instances,resman,
 FFI_FEATURES := ffi
 MKDOCS ?= venv/bin/mkdocs
 
-.PHONY: all test test-ffi test-core test-ely test-fabric test-neoforge \
+.PHONY: all quick test test-all test-ffi test-core test-ely test-fabric test-neoforge \
 	    fmt fmt-check clippy clippy-ffi clippy-core lint check \
 	    build build-ffi build-lib dist \
 	    docs docs-serve docs-check \
@@ -11,9 +11,15 @@ MKDOCS ?= venv/bin/mkdocs
 
 all: test
 
+quick:
+	@sh scripts/quick.sh "$(T)" $(F)
+
 test:
 	cargo test --all-features
 	cargo test
+
+test-all:
+	cargo test --all-features
 
 test-ffi:
 	cargo test --features "$(FFI_FEATURES)"
@@ -47,7 +53,7 @@ clippy-core:
 
 lint: fmt-check clippy clippy-ffi
 
-check: test test-ffi lint docs-check
+check: test-all lint docs-check
 
 build:
 	cargo build --release
@@ -82,8 +88,12 @@ clean:
 help:
 	@echo "Usage: make <target>"
 	@echo ""
-	@echo "  test          Run tests (default features: $(DEFAULT_FEATURES))"
-	@echo "  test-ffi      Run tests with ffi feature (needed for tests/ffi.rs)"
+	@echo "  quick         fmt-check, clippy and the tests matching T: make quick T=worlds"
+	@echo "                (extra cargo flags: F=\"--features ffi\")"
+	@echo ""
+	@echo "  test          Run tests with all features, then default ($(DEFAULT_FEATURES))"
+	@echo "  test-all      Run tests with all features"
+	@echo "  test-ffi      Run tests with ffi feature (needed for tests/ffi/)"
 	@echo "  test-core     Run tests with only 'core' (minimal build)"
 	@echo "  test-ely      Run tests with only 'ely'"
 	@echo "  test-fabric   Run tests with only 'fabric'"
@@ -95,7 +105,7 @@ help:
 	@echo "  clippy-ffi    Clippy with ffi (-D warnings)"
 	@echo "  clippy-core   Clippy with only 'core' (-D warnings)"
 	@echo "  lint          fmt-check + clippy + clippy-ffi"
-	@echo "  check         test + test-ffi + lint + docs-check"
+	@echo "  check         test-all + lint + docs-check"
 	@echo ""
 	@echo "  build         cargo build --release (rlib + cdylib, no ffi)"
 	@echo "  build-ffi     cargo build --release --features ffi ->"
