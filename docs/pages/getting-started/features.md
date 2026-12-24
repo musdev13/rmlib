@@ -70,7 +70,7 @@ Local content manager for installed mods, resource packs, shader packs and world
 - `resman::resourcepacks` (`resman-resourcepacks`) — `scan`, `scan_dir`, `info_from_file`, `Priority` / `FallbackPolicy`, field selection, `pack_format` → Minecraft mapping.
 - `resman::shaders` (`resman-shaders`) — scan ZIP and folder shader packs, inspect local information, toggle with `.disabled`, and optionally query Modrinth by ZIP hash when `modrinth` is enabled.
 - `resman::worlds` (`resman-worlds`) — list the worlds of a game directory, back them up as ZIP archives and restore them. See [resman::worlds](../extra/resman-worlds.md).
-- Mods and resource packs extract icons into the OS temp directory. All three modules support local metadata and optional Modrinth metadata when the `modrinth` feature is enabled.
+- Mods and resource packs extract icons into the OS cache directory. All three modules support local metadata and optional Modrinth metadata when the `modrinth` feature is enabled.
 
 ### `fabric`
 

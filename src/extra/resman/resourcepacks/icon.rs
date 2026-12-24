@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use super::error::RpError;
 
 pub fn icons_dir() -> PathBuf {
-    musutils::fs::config::config_dir("rml").join("icons/resourcepacks")
+    musutils::fs::config::cache_dir("rml").join("icons/resourcepacks")
 }
 
 pub fn save_icon(key: &str, bytes: &[u8]) -> Result<PathBuf, RpError> {

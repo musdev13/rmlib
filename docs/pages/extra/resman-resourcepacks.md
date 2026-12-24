@@ -171,7 +171,7 @@ pub fn icons_dir() -> PathBuf
 pub fn save_icon(key: &str, bytes: &[u8]) -> Result<PathBuf, RpError>
 ```
 
-Icons (`pack.png`) are written to `std::env::temp_dir()/rmlib_icons/<key>.png`.
+Icons (`pack.png`) are written to the OS cache directory under `rml/icons/resourcepacks/<key>.png`.
 
 ## Errors
 

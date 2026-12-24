@@ -68,7 +68,7 @@ All submodules:
 
 - Discover content from a game directory (`<game>/mods/`, `<game>/resourcepacks/`, `<game>/shaderpacks/`) or from an explicit directory.
 - Treat `.disabled` suffixes as disabled content.
-- Extract icons into the OS temp directory: `std::env::temp_dir()/rmlib_icons/<key>.png`.
+- Extract icons into the OS cache directory under `rml/icons/<type>/<key>.png`.
 - Support a `Priority` list of information sources (`local`, `modrinth`) and a `FallbackPolicy` used when no source resolves a file.
 - Mods and resource packs offer field selection and three output formats (`json`, `table`, `plain`). Shader data can be rendered as JSON, table or plain text.
 

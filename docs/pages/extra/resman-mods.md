@@ -212,7 +212,7 @@ pub fn icons_dir() -> PathBuf
 pub fn save_icon(key: &str, bytes: &[u8]) -> Result<PathBuf, ModError>
 ```
 
-Icons are written to `std::env::temp_dir()/rmlib_icons/<key>.png`. `key` is sanitized (anything other than alphanumerics, `-`, `_` becomes `_`).
+Icons are written to the OS cache directory under `rml/icons/mods/<key>.png`. `key` is sanitized (anything other than alphanumerics, `-`, `_` becomes `_`).
 
 ## Parsing rules
 
