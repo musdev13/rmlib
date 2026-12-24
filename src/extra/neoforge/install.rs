@@ -133,6 +133,19 @@ pub(crate) async fn install_loader(
     )
 }
 
+// NeoForge for 1.20.1 still has the names of Forge
+fn is_forge_named(neoforge_version: &str) -> bool {
+    neoforge_version.starts_with("1.20.1-47.1.")
+}
+
+fn installed_version_id(neoforge_version: &str) -> String {
+    if is_forge_named(neoforge_version) {
+        neoforge_version.replacen('-', "-forge-", 1)
+    } else {
+        format!("neoforge-{neoforge_version}")
+    }
+}
+
 async fn run_installer(
     temp_dir: &Path,
     neoforge_version: &str,
@@ -140,7 +153,7 @@ async fn run_installer(
     maven_url: &str,
     output: InstallerOutput,
 ) -> Result<(), ErrorType> {
-    let artifact = if neoforge_version.starts_with("1.20.1-47.1.") {
+    let artifact = if is_forge_named(neoforge_version) {
         "forge"
     } else {
         "neoforge"
@@ -255,10 +268,11 @@ fn move_installed_files(
     let paths = copy_paths(&source_libs, &target_libs);
     musutils::fs::copy_dir_all(&source_libs, &target_libs).map_err(with_path(&paths))?;
 
+    let installed_id = installed_version_id(neoforge_version);
     let source_version_json = fakemc_dir
         .join("versions")
-        .join(format!("neoforge-{}", neoforge_version))
-        .join(format!("neoforge-{}.json", neoforge_version));
+        .join(&installed_id)
+        .join(format!("{installed_id}.json"));
 
     let target_version_dir = versions_path
         .join("modloaders")
@@ -388,6 +402,29 @@ no build"
         assert!(target_libs.join("net").join("a.jar").is_file());
         let target_version = versions.join("modloaders").join("neoforge").join("1.20.4");
         assert!(target_version.join("20.4.1").join("20.4.1.json").is_file());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn move_installed_files_finds_the_1_20_1_profile() {
+        let dir = temp_dir("neoforge_move_1_20_1");
+        let fakemc = dir.join("fakemc");
+        let version_dir = fakemc.join("versions").join("1.20.1-forge-47.1.106");
+        fs::create_dir_all(fakemc.join("libraries")).unwrap();
+        fs::create_dir_all(&version_dir).unwrap();
+        fs::write(version_dir.join("1.20.1-forge-47.1.106.json"), b"{}").unwrap();
+
+        let versions = dir.join("versions");
+        let version = "1.20.1-47.1.106";
+        move_installed_files(&fakemc, &versions, &dir.join("libs"), "1.20.1", version).unwrap();
+
+        let target = versions.join("modloaders").join("neoforge").join("1.20.1");
+        assert!(
+            target
+                .join(version)
+                .join(format!("{version}.json"))
+                .is_file()
+        );
         fs::remove_dir_all(&dir).unwrap();
     }
 
