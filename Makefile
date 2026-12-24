@@ -1,5 +1,5 @@
 CORE := core
-DEFAULT_FEATURES := core,ely,fabric,neoforge,profiles,modrinth,instances,resman,resman-mods,resman-resourcepacks,resman-shaders,resman-worlds
+DEFAULT_FEATURES := core,ely,fabric,neoforge,profiles,modrinth,instances,resman,resman-mods,resman-resourcepacks,resman-shaders,resman-worlds,resman-screenshots
 FFI_FEATURES := ffi
 MKDOCS ?= venv/bin/mkdocs
 
