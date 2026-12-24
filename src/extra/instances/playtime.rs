@@ -186,6 +186,8 @@ pub(super) struct Session {
 impl Session {
     pub(super) fn start(game_dir: &Path) -> Result<Self, InstanceError> {
         static COUNTER: AtomicU64 = AtomicU64::new(0);
+        // The game runs already: a slow disk must not shorten the session
+        let start = Instant::now();
         let dir = game_dir.join(DIRECTORY);
         let sessions = dir.join(SESSIONS);
         std::fs::create_dir_all(&sessions).map_err(InstanceError::io(&sessions))?;
@@ -223,7 +225,7 @@ impl Session {
             lock,
             _held: held,
             launch,
-            start: Instant::now(),
+            start,
         })
     }
 

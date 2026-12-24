@@ -32,23 +32,25 @@ fn overrides_apply_to_reads_and_leave_paths_json_alone() {
     let before = fs::read(&file).unwrap();
     assert_eq!(path_overrides(), PathOverrides::default());
 
+    // Absolute on every system
+    let at = |name: &str| tmp.join("o").join(name).to_string_lossy().into_owned();
     let overrides = PathOverrides {
-        versions: Some("/o/versions".into()),
-        libs: Some("/o/libs".into()),
-        assets: Some("/o/assets".into()),
-        auth: Some("/o/auth".into()),
+        versions: Some(at("versions").into()),
+        libs: Some(at("libs").into()),
+        assets: Some(at("assets").into()),
+        auth: Some(at("auth").into()),
         runtime: Some("~/runtime".into()),
-        instances: Some("/o/instances".into()),
+        instances: Some(at("instances").into()),
     };
     set_path_overrides(overrides.clone());
     assert_eq!(path_overrides(), overrides);
     let paths = Paths::load().unwrap();
-    assert_eq!(paths.versions_pathbuf(), Path::new("/o/versions"));
-    assert_eq!(paths.libs_pathbuf(), Path::new("/o/libs"));
-    assert_eq!(paths.assets_pathbuf(), Path::new("/o/assets"));
-    assert_eq!(paths.auth_pathbuf(), Path::new("/o/auth"));
+    assert_eq!(paths.versions_pathbuf(), Path::new(&at("versions")));
+    assert_eq!(paths.libs_pathbuf(), Path::new(&at("libs")));
+    assert_eq!(paths.assets_pathbuf(), Path::new(&at("assets")));
+    assert_eq!(paths.auth_pathbuf(), Path::new(&at("auth")));
     assert_eq!(paths.runtime_pathbuf(), tmp.join("runtime"));
-    assert_eq!(get_instances_path().unwrap(), "/o/instances");
+    assert_eq!(get_instances_path().unwrap(), at("instances"));
 
     // What is configured stays readable
     assert_eq!(Paths::configured().unwrap().versions, "~/rml/versions");
