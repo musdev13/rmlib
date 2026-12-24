@@ -129,6 +129,7 @@ Every `*mut c_char` returned by an `rmlib_*` export must be freed:
 | `rmlib_version_strip_version` | Yes |
 | `rmlib_build_maven_path` | Yes |
 | `rmlib_fabric_fetch_list` | Yes |
+| `rmlib_quilt_fetch_list` | Yes |
 | `rmlib_neoforge_fetch_list` | Yes |
 | `rmlib_build_argv` | Yes |
 | `rmlib_build_command` | Yes |

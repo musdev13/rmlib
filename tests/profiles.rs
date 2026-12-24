@@ -426,6 +426,7 @@ fn instance_save_load_roundtrip() {
         spawn_path: None,
         java: None,
         fabric: Some("0.20.1".to_string()),
+        quilt: None,
         neoforge: None,
         auth_path: None,
     };
@@ -453,6 +454,7 @@ fn instance_json_skips_none() {
         spawn_path: None,
         java: None,
         fabric: None,
+        quilt: None,
         neoforge: None,
         auth_path: None,
     };
@@ -461,6 +463,18 @@ fn instance_json_skips_none() {
     assert_eq!(value["ely"], false);
     assert!(value.get("ram").is_none());
     assert!(value.get("username").is_none());
+    assert!(value.get("quilt").is_none());
+}
+
+#[test]
+fn the_quilt_loader_is_stored_and_cleared() {
+    let mut cfg: InstanceConfig =
+        serde_json::from_str(r#"{"version_id":"1.21.1","quilt":"0.29.2"}"#).unwrap();
+    assert_eq!(cfg.quilt.as_deref(), Some("0.29.2"));
+    assert!(cfg.has_loader());
+    assert_eq!(serde_json::to_value(&cfg).unwrap()["quilt"], "0.29.2");
+    cfg.clear_loader();
+    assert!(!cfg.has_loader());
 }
 
 #[test]

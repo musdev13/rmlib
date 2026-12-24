@@ -23,8 +23,9 @@ fn pack_settings(info: &MrpackInfo) -> Result<InstanceConfig, InstanceError> {
         match dependency.as_str() {
             "minecraft" => config.version_id = Some(version.clone()),
             "fabric-loader" if cfg!(feature = "fabric") => config.fabric = Some(version.clone()),
+            "quilt-loader" if cfg!(feature = "quilt") => config.quilt = Some(version.clone()),
             "neoforge" if cfg!(feature = "neoforge") => config.neoforge = Some(version.clone()),
-            "fabric-loader" | "neoforge" => {
+            "fabric-loader" | "quilt-loader" | "neoforge" => {
                 return Err(InstanceError::UnsupportedLoader(format!(
                     "{dependency} is not in this build"
                 )));
@@ -70,9 +71,14 @@ impl Instances {
         };
         // Checked first: a taken name must not cost a download
         self.check_free(&name)?;
-        for id in [&config.version_id, &config.fabric, &config.neoforge]
-            .into_iter()
-            .flatten()
+        for id in [
+            &config.version_id,
+            &config.fabric,
+            &config.quilt,
+            &config.neoforge,
+        ]
+        .into_iter()
+        .flatten()
         {
             if !crate::core::safe_name(id) || id == ".." {
                 return Err(InstanceError::Pack(format!("invalid version: {id:?}")));

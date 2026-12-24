@@ -8,6 +8,7 @@
 core
 ├── ely       (implies core)
 ├── fabric    (implies core)
+├── quilt     (implies core)
 ├── neoforge  (implies core)
 └── profiles  (implies core)
     └── instances
@@ -15,7 +16,7 @@ core
 ffi           (independent of area features)
 ```
 
-`default = ["core", "ely", "fabric", "neoforge", "profiles", "modrinth", "instances", "resman", "resman-mods", "resman-resourcepacks", "resman-shaders", "resman-worlds", "resman-screenshots", "resman-servers"]`.
+`default = ["core", "ely", "fabric", "quilt", "neoforge", "profiles", "modrinth", "instances", "resman", "resman-mods", "resman-resourcepacks", "resman-shaders", "resman-worlds", "resman-screenshots", "resman-servers"]`.
 
 ## `core`
 
@@ -55,7 +56,7 @@ Saved account profiles for Ely.by and Microsoft accounts. Implies `core`.
 
 ### `instances`
 
-Named instances: a game directory per name with its own `rml.json`, installed and started on demand. Implies `profiles`. The loader parts need `fabric` / `neoforge`, modpack import needs `modrinth`. See [instances](../extra/instances.md).
+Named instances: a game directory per name with its own `rml.json`, installed and started on demand. Implies `profiles`. The loader parts need `fabric` / `quilt` / `neoforge`, modpack import needs `modrinth`. See [instances](../extra/instances.md).
 
 ### `modrinth`
 
@@ -79,6 +80,14 @@ Fabric Loader version listing and installation. Implies `core`.
 - `rmlib::extra::fabric::fetch_list` — list Fabric Loader versions for a given Minecraft version.
 - `rmlib::extra::fabric::install` — soft-install the base version, write the Fabric profile JSON, and download Fabric libraries.
 
+### `quilt`
+
+Quilt Loader version listing and installation. Implies `core`.
+
+- `rmlib::extra::quilt::fetch_list` — list Quilt Loader versions for a given Minecraft version.
+- `rmlib::extra::quilt::latest` — the newest stable one of a list.
+- `rmlib::extra::quilt::install` — soft-install the base version, write the Quilt profile JSON, and download Quilt libraries.
+
 ### `neoforge`
 
 NeoForge version listing and installation. Implies `core`.
@@ -92,6 +101,7 @@ Turns on `rmlib::ffi` and the C ABI exports (`rmlib_*`). Does **not** imply any 
 
 - Core exports under `#[cfg(feature = "core")]`.
 - `rmlib_fabric_*` under `#[cfg(feature = "fabric")]`.
+- `rmlib_quilt_*` under `#[cfg(feature = "quilt")]`.
 - `rmlib_neoforge_*` under `#[cfg(feature = "neoforge")]`.
 - `rmlib_ely_*` under `#[cfg(feature = "ely")]`.
 
@@ -100,8 +110,8 @@ The crate always sets `crate-type = ["rlib", "cdylib"]`, so `librmlib.so` / `.dy
 ## Cross-feature interaction
 
 - The launch flags `ely: bool` and `betafix: bool` in `core::run` are **runtime flags**, not a compile-time dependency on `extra::ely`. You can build with only `core` and still pass `ely: true` — the launcher will inject `-javaagent:authlib-injector.jar=ely.by` if the JAR exists.
-- `available_modules()` reports the enabled areas (`core`, `ely`, `fabric`, `neoforge`, `profiles`, `modrinth`, `instances`, `resman`, `resman-mods`, `resman-resourcepacks`, `resman-shaders`, `resman-worlds`, `resman-screenshots`, `resman-servers`) — see [Core API](../lib.md).
-- `ffi` exports for an area are gated with that area's feature. Building `--features "core ffi"` produces a `.so` without `rmlib_fabric_*` / `rmlib_neoforge_*` / `rmlib_ely_*`.
+- `available_modules()` reports the enabled areas (`core`, `ely`, `fabric`, `quilt`, `neoforge`, `profiles`, `modrinth`, `instances`, `resman`, `resman-mods`, `resman-resourcepacks`, `resman-shaders`, `resman-worlds`, `resman-screenshots`, `resman-servers`) — see [Core API](../lib.md).
+- `ffi` exports for an area are gated with that area's feature. Building `--features "core ffi"` produces a `.so` without `rmlib_fabric_*` / `rmlib_quilt_*` / `rmlib_neoforge_*` / `rmlib_ely_*`.
 
 ## Inter-feature conflicts
 
@@ -112,12 +122,12 @@ There are none: area features are additive, and `ffi` can be combined with any s
 | Use case | Features |
 |---|---|
 | Library for a custom launcher (vanilla only) | `core` |
-| Launcher with mod loaders | `core`, `fabric`, `neoforge` |
+| Launcher with mod loaders | `core`, `fabric`, `quilt`, `neoforge` |
 | Launcher with Ely.by auth | `core`, `ely` |
 | Launcher with saved account profiles | `core`, `profiles` |
-| Full featured launcher | `core`, `ely`, `fabric`, `neoforge`, `profiles`, `modrinth`, `instances`, `resman`, `resman-mods`, `resman-resourcepacks`, `resman-shaders`, `resman-worlds`, `resman-screenshots`, `resman-servers` (default) |
+| Full featured launcher | `core`, `ely`, `fabric`, `quilt`, `neoforge`, `profiles`, `modrinth`, `instances`, `resman`, `resman-mods`, `resman-resourcepacks`, `resman-shaders`, `resman-worlds`, `resman-screenshots`, `resman-servers` (default) |
 | Shared library for other languages (vanilla only) | `core`, `ffi` |
-| Shared library for other languages (full) | `core`, `ely`, `fabric`, `neoforge`, `profiles`, `modrinth`, `instances`, `resman`, `resman-mods`, `resman-resourcepacks`, `resman-shaders`, `resman-worlds`, `resman-screenshots`, `resman-servers`, `ffi` |
+| Shared library for other languages (full) | `core`, `ely`, `fabric`, `quilt`, `neoforge`, `profiles`, `modrinth`, `instances`, `resman`, `resman-mods`, `resman-resourcepacks`, `resman-shaders`, `resman-worlds`, `resman-screenshots`, `resman-servers`, `ffi` |
 
 ## See also
 

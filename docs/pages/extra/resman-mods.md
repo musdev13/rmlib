@@ -38,14 +38,14 @@ pub struct ModDependency {
     pub fabric_api: bool,
 }
 
-pub enum ModLoader { Fabric, NeoForge, Universal, Unknown }
+pub enum ModLoader { Fabric, Quilt, NeoForge, Universal, Unknown }
 ```
 
 `filename` is the file name without the `.disabled` suffix; `path` is the real on-disk path.
 
 `fabric_api: true` marks Fabric API modules (`fabric-*`); they are shipped by the single `fabric-api` mod, not installed separately.
 
-`ModLoader::Universal` means the JAR carries **both** a valid `fabric.mod.json` and a NeoForge manifest — a multi-loader mod.
+`ModLoader::Universal` means the JAR carries **both** a valid `fabric.mod.json` (or `quilt.mod.json`) and a NeoForge manifest — a multi-loader mod.
 
 ## Scanning
 
@@ -218,8 +218,9 @@ Icons are written to the OS cache directory under `rml/icons/mods/<key>.png`. `k
 
 - **NeoForge first:** `META-INF/neoforge.mods.toml`, then `META-INF/mods.toml`. A mod may ship a decoy `fabric.mod.json` (JourneyMap-style, `id` ending in `-wrongloader`, `version` `"not a fabric mod"`, or a `preLaunch` entrypoint class ending in `Error`); the NeoForge manifest wins.
 - **Fabric second:** `fabric.mod.json`. Decoys are rejected.
-- A JAR with **both** a valid `fabric.mod.json` **and** a NeoForge manifest is reported as `ModLoader::Universal` (metadata comes from the NeoForge manifest). A decoy `fabric.mod.json` does not trigger this — such JARs stay `NeoForge`.
-- Dependencies come from `depends` / `recommends` (Fabric) or `[[dependencies.<modid>]]` (NeoForge). Built-in ids (`minecraft`, `fabricloader`, `neoforge`, `forge`, …) are skipped. `minecraft` becomes `ModInfo::minecraft`.
+- **Quilt last:** `quilt.mod.json`, for a JAR without a valid `fabric.mod.json`. A JAR with both is reported as `Fabric`.
+- A JAR with **both** a valid `fabric.mod.json` **and** a NeoForge manifest is reported as `ModLoader::Universal` (metadata comes from the NeoForge manifest), and so is one with `quilt.mod.json` instead. A decoy `fabric.mod.json` does not trigger this — such JARs stay `NeoForge`.
+- Dependencies come from `depends` / `recommends` (Fabric), `quilt_loader.depends` (Quilt) or `[[dependencies.<modid>]]` (NeoForge). Built-in ids (`minecraft`, `fabricloader`, `quilt_loader`, `neoforge`, `forge`, …) are skipped. `minecraft` becomes `ModInfo::minecraft`.
 - If the manifest declares no Minecraft version, it is inferred from `+mcX.Y` in the version string or from a leading `X.Y` in the file name.
 
 ## Errors

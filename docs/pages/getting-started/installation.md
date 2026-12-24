@@ -27,13 +27,14 @@ rmlib = { path = "../rmlib" }
 
 ## Choosing features
 
-The crate is split into features. `core` is the base launcher; every area under `extra/` is its own feature. `default = ["core", "ely", "fabric", "neoforge"]`.
+The crate is split into features. `core` is the base launcher; every area under `extra/` is its own feature. `default = ["core", "ely", "fabric", "quilt", "neoforge"]`.
 
 | Feature | What it enables |
 |---|---|
 | `core` | Version fetching, installation, launch preparation and execution, config, shared types. |
 | `ely` | Ely.by auth, `authlib-injector` patch, beta skin proxy. Implies `core`. |
 | `fabric` | Fabric Loader version listing and installation. Implies `core`. |
+| `quilt` | Quilt Loader version listing and installation. Implies `core`. |
 | `neoforge` | NeoForge version listing and installation. Implies `core`. |
 | `ffi` | C ABI exports and the `cdylib`. Does not imply any area feature. |
 
@@ -50,7 +51,7 @@ rmlib = { git = "https://github.com/musdev13/rmlib", default-features = false, f
 
 ```toml
 [dependencies]
-rmlib = { git = "https://github.com/musdev13/rmlib", default-features = false, features = ["core", "fabric", "neoforge"] }
+rmlib = { git = "https://github.com/musdev13/rmlib", default-features = false, features = ["core", "fabric", "quilt", "neoforge"] }
 ```
 
 ### With Ely.by
@@ -72,7 +73,7 @@ Or simply run `make build-ffi` in the crate checkout — it produces `target/rel
 ## Runtime requirements
 
 - **Java.** `core::run::run_client` spawns `java` from `PATH`. The launcher has to use the same Java installation that is set up for the game.
-- **Network access.** Version listing, downloads and (optionally) Ely.by auth require network access. Downloads go to Mojang's CDN, `libraries.minecraft.net`, `meta.fabricmc.net`, `maven.neoforged.net` and `authserver.ely.by`.
+- **Network access.** Version listing, downloads and (optionally) Ely.by auth require network access. Downloads go to Mojang's CDN, `libraries.minecraft.net`, `meta.fabricmc.net`, `meta.quiltmc.org`, `maven.quiltmc.org`, `maven.neoforged.net` and `authserver.ely.by`.
 - **Configuration.** `core::config::init(false)` creates `~/.config/rml/paths.json` (Linux/macOS) or `%APPDATA%\rml\paths.json` (Windows). If the file already exists, it is kept.
 
 ## Building and testing locally

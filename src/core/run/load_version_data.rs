@@ -19,7 +19,40 @@ pub fn load_version_data(
     paths: &LaunchPaths,
     logs: bool,
 ) -> Result<VersionData, String> {
-    for name in [Some(version_id), fabric_version, neoforge_version]
+    if neoforge_version.is_some_and(|name| !crate::core::safe_name(name)) {
+        return Err("invalid version identifier".into());
+    }
+    let loader = match (fabric_version, neoforge_version) {
+        (Some(release), _) => Some(("fabric", "Fabric", release)),
+        (None, Some(release)) => Some(("neoforge", "NeoForge", release)),
+        (None, None) => None,
+    };
+    load_with(version_id, loader, paths, logs)
+}
+
+/// [`load_version_data`] with the Quilt Loader.
+pub fn load_quilt_version_data(
+    version_id: &str,
+    quilt_version: &str,
+    paths: &LaunchPaths,
+    logs: bool,
+) -> Result<VersionData, String> {
+    load_with(
+        version_id,
+        Some(("quilt", "Quilt", quilt_version)),
+        paths,
+        logs,
+    )
+}
+
+/// `loader` is its directory in `modloaders`, its name for people and its version.
+fn load_with(
+    version_id: &str,
+    loader: Option<(&str, &str, &str)>,
+    paths: &LaunchPaths,
+    logs: bool,
+) -> Result<VersionData, String> {
+    for name in [Some(version_id), loader.map(|l| l.2)]
         .into_iter()
         .flatten()
     {
@@ -59,53 +92,27 @@ pub fn load_version_data(
     if let Some(id) = jar_id {
         version_json["jar"] = id.into()
     }
-    let modloader_json = if let Some(fab_ver) = fabric_version {
-        let fabric_json_path = paths
-            .versions
-            .join("modloaders")
-            .join("fabric")
-            .join(version_id)
-            .join(format!("{}.json", fab_ver));
+    let modloader_json = if let Some((dir, title, release)) = loader {
+        let mut profile = paths.versions.join("modloaders").join(dir).join(version_id);
+        // NeoForge has a directory for each release
+        if dir == "neoforge" {
+            profile.push(release);
+        }
+        profile.push(format!("{release}.json"));
 
-        if fabric_json_path.exists() {
-            musutils::log!(
-                logs,
-                "{}: loading Fabric profile JSON from {:?}",
-                musutils::types::Status::Inf.as_colored_str(),
-                fabric_json_path
-            );
-
-            Some(read_json(&fabric_json_path)?)
-        } else {
+        if !profile.exists() {
             return Err(format!(
-                "Fabric {fab_ver} is not installed for {version_id}: no {}",
-                fabric_json_path.display()
+                "{title} {release} is not installed for {version_id}: no {}",
+                profile.display()
             ));
         }
-    } else if let Some(neoforge_ver) = neoforge_version {
-        let neoforge_json_path = paths
-            .versions
-            .join("modloaders")
-            .join("neoforge")
-            .join(version_id)
-            .join(neoforge_ver)
-            .join(format!("{}.json", neoforge_ver));
-
-        if neoforge_json_path.exists() {
-            musutils::log!(
-                logs,
-                "{}: loading NeoForge profile JSON from {:?}",
-                musutils::types::Status::Inf.as_colored_str(),
-                neoforge_json_path
-            );
-
-            Some(read_json(&neoforge_json_path)?)
-        } else {
-            return Err(format!(
-                "NeoForge {neoforge_ver} is not installed for {version_id}: no {}",
-                neoforge_json_path.display()
-            ));
-        }
+        musutils::log!(
+            logs,
+            "{}: loading {title} profile JSON from {:?}",
+            musutils::types::Status::Inf.as_colored_str(),
+            profile
+        );
+        Some(read_json(&profile)?)
     } else {
         None
     };
@@ -129,12 +136,9 @@ pub fn load_version_data(
         .unwrap_or("legacy")
         .to_string();
 
-    let loader_libs_path = if fabric_version.is_some() {
-        paths.libs.join("modloaders").join("fabric")
-    } else if neoforge_version.is_some() {
-        paths.libs.join("modloaders").join("neoforge")
-    } else {
-        paths.libs.clone()
+    let loader_libs_path = match loader {
+        Some((dir, ..)) => paths.libs.join("modloaders").join(dir),
+        None => paths.libs.clone(),
     };
 
     Ok(VersionData {

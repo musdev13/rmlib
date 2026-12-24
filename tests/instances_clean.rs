@@ -484,3 +484,39 @@ fn configured_instances_keep_their_files_when_another_directory_is_cleaned_for()
     configured.create("mine", &config).unwrap();
     assert!(!tree.planned(true).contains(&jar("two")));
 }
+
+#[test]
+fn quilt_profiles_and_libraries_are_known() {
+    let tree = Tree::new("clean_quilt");
+    let _home = HomeGuard::new(&tree.tmp.join("home"));
+    for release in ["1", "2"] {
+        let profile = serde_json::json!({
+            "id": format!("quilt-loader-{release}-1.20.1"), "inheritsFrom": "1.20.1",
+            "mainClass": "Main", "libraries": [{"name": format!("g:loader:{release}")}],
+        });
+        tree.write(
+            &format!("versions/modloaders/quilt/1.20.1/{release}.json"),
+            &profile.to_string(),
+        );
+        tree.write(
+            &format!("libs/modloaders/quilt/g/loader/{release}/loader-{release}.jar"),
+            "l",
+        );
+    }
+    let config = InstanceConfig {
+        version_id: Some("1.20.1".into()),
+        quilt: Some("1".into()),
+        ..Default::default()
+    };
+    tree.instances.create("quilt", &config).unwrap();
+    assert!(!tree.planned(false).iter().any(|p| p.contains("quilt")));
+    clean(&tree.instances, &tree.dirs, &options(true)).unwrap();
+    for (release, kept) in [("1", true), ("2", false)] {
+        for path in [
+            format!("versions/modloaders/quilt/1.20.1/{release}.json"),
+            format!("libs/modloaders/quilt/g/loader/{release}/loader-{release}.jar"),
+        ] {
+            assert_eq!(tree.has(&path), kept, "{path}");
+        }
+    }
+}

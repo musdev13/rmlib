@@ -11,7 +11,7 @@ use super::error::InstanceError;
 use super::install::{Events, Shared};
 use super::playtime::{HEARTBEAT, Session};
 use super::settings::load_launch_settings;
-use super::store::{Instance, Instances, Loader};
+use super::store::{Instance, Instances, Loader, one_loader};
 use crate::core::config::Paths;
 #[cfg(unix)]
 use crate::core::run::descendants;
@@ -119,31 +119,21 @@ impl Instances {
         super::world_backup::check_supported(&instance.dir)?;
         let mut own = instance.config.resolved_in(&instance.dir);
         // One loader per instance: an overriding one takes the place of the other
-        if play.overrides.fabric.is_some() {
-            own.neoforge = None;
-        }
-        if play.overrides.neoforge.is_some() {
-            own.fabric = None;
+        if play.overrides.has_loader() {
+            own.clear_loader();
         }
         let mut config = play.overrides.clone();
         config.merge_missing_from(&own);
         let version = config.version_id.clone().ok_or_else(|| {
             InstanceError::InvalidSettings("the instance has no Minecraft version".into())
         })?;
-        if config.fabric.is_some() && config.neoforge.is_some() {
-            return Err(InstanceError::InvalidSettings(
-                "an instance has one mod loader: Fabric or NeoForge".into(),
-            ));
-        }
-        if config.fabric.is_some() && !cfg!(feature = "fabric") {
-            return Err(InstanceError::UnsupportedLoader(
-                "Fabric is not in this build".into(),
-            ));
-        }
-        if config.neoforge.is_some() && !cfg!(feature = "neoforge") {
-            return Err(InstanceError::UnsupportedLoader(
-                "NeoForge is not in this build".into(),
-            ));
+        let mut loader = one_loader(&config)?;
+        if let Some((loader, _)) = &loader
+            && !loader.available()
+        {
+            return Err(InstanceError::UnsupportedLoader(format!(
+                "{loader} is not in this build"
+            )));
         }
         let split = |name: &str, value: &Option<String>| {
             split_args(value.as_deref().unwrap_or(""))
@@ -216,16 +206,10 @@ impl Instances {
             })
             .transpose()?;
 
-        let mut fabric = config.fabric.clone();
-        let mut neoforge = config.neoforge.clone();
-        for loader in [Loader::Fabric, Loader::NeoForge] {
-            let wanted = match loader {
-                Loader::Fabric => &mut fabric,
-                Loader::NeoForge => &mut neoforge,
-            };
-            if wanted.as_deref() != Some(LATEST) {
-                continue;
-            }
+        if let Some((loader, wanted)) = &mut loader
+            && wanted == LATEST
+        {
+            let loader = *loader;
             if play.offline {
                 return Err(InstanceError::NotInstalled(format!(
                     "{loader} (no release chosen yet)"
@@ -233,7 +217,7 @@ impl Instances {
             }
             events(PlayEvent::ResolvingLoader(loader));
             let release = latest_release(loader, &version).await?;
-            *wanted = Some(release.clone());
+            wanted.clone_from(&release);
             if record_release(
                 &mut instance.config,
                 &play.overrides,
@@ -254,19 +238,30 @@ impl Instances {
         ])
         .await;
         let json = shared.minecraft(&version, events).await?;
-        #[cfg(feature = "fabric")]
-        if let Some(loader) = &fabric {
-            shared.fabric(&version, loader, events).await?;
+        #[cfg(any(feature = "fabric", feature = "quilt"))]
+        {
+            let meta = match &loader {
+                #[cfg(feature = "fabric")]
+                Some((Loader::Fabric, release)) => Some((&crate::extra::fabric::META, release)),
+                #[cfg(feature = "quilt")]
+                Some((Loader::Quilt, release)) => Some((&crate::extra::quilt::META, release)),
+                _ => None,
+            };
+            if let (Some((kind, _)), Some((meta, release))) = (&loader, meta) {
+                shared
+                    .meta_loader(*kind, meta, &version, release, events)
+                    .await?;
+            }
         }
         if java_path.is_none() {
             shared.java(&json, events).await?;
         }
         #[cfg(feature = "neoforge")]
-        if let Some(loader) = &neoforge {
+        if let Some((Loader::NeoForge, release)) = &loader {
             let java = java_path
                 .clone()
                 .unwrap_or_else(|| shared.installed_java(&json));
-            shared.neoforge(&version, loader, &java, events).await?;
+            shared.neoforge(&version, release, &java, events).await?;
         }
         #[cfg(feature = "ely")]
         {
@@ -287,6 +282,12 @@ impl Instances {
         .ok()
         .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
         .is_some_and(|json| !json["inheritsFrom"].is_null() || !json["jar"].is_null());
+        let release = |wanted: Loader| {
+            loader
+                .as_ref()
+                .filter(|(loader, _)| *loader == wanted)
+                .map(|(_, release)| release.clone())
+        };
         let options = LaunchOptions {
             native_path: if inherits {
                 String::new()
@@ -294,8 +295,9 @@ impl Instances {
                 text(&shared.libs.join("natives").join(&version))
             },
             version_id: version,
-            fabric_version: fabric,
-            neoforge_version: neoforge,
+            fabric_version: release(Loader::Fabric),
+            quilt_version: release(Loader::Quilt),
+            neoforge_version: release(Loader::NeoForge),
             ram_count: config.ram.clone().unwrap_or_else(|| DEFAULT_RAM.into()),
             username: account.username,
             profile_name: account.profile_name,
@@ -336,17 +338,13 @@ fn record_release(
     minecraft: &str,
     release: String,
 ) -> bool {
-    let (wanted, overridden) = match loader {
-        Loader::Fabric => (&mut stored.fabric, &overrides.fabric),
-        Loader::NeoForge => (&mut stored.neoforge, &overrides.neoforge),
-    };
-    if overridden.is_some()
+    if loader.of(overrides).is_some()
         || stored.version_id.as_deref() != Some(minecraft)
-        || wanted.as_deref() != Some(LATEST)
+        || loader.of(stored).as_deref() != Some(LATEST)
     {
         return false;
     }
-    *wanted = Some(release);
+    *loader.of_mut(stored) = Some(release);
     true
 }
 
@@ -358,6 +356,14 @@ async fn latest_release(loader: Loader, minecraft: &str) -> Result<String, Insta
     let releases: Vec<String> = match loader {
         #[cfg(feature = "fabric")]
         Loader::Fabric => crate::extra::fabric::fetch_list(minecraft).await?,
+        #[cfg(feature = "quilt")]
+        Loader::Quilt => {
+            let releases = crate::extra::quilt::fetch_list(minecraft).await?;
+            crate::extra::quilt::latest(&releases)
+                .cloned()
+                .into_iter()
+                .collect()
+        }
         #[cfg(feature = "neoforge")]
         Loader::NeoForge => crate::extra::neoforge::fetch_list(minecraft).await?,
         #[allow(unreachable_patterns)]

@@ -49,6 +49,7 @@ nav:
   - Extra:
       - Ely.by: pages/extra/ely.md
       - Fabric: pages/extra/fabric.md
+      - Quilt: pages/extra/quilt.md
       - NeoForge: pages/extra/neoforge.md
       - Profiles: pages/extra/profiles.md
       - Instances: pages/extra/instances.md

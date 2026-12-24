@@ -1,0 +1,240 @@
+//! What Fabric and Quilt have in common: the metadata API and the installation.
+
+use std::path::{Path, PathBuf};
+
+use serde_json::Value;
+
+use crate::core::version::install::InstallOptions;
+use crate::core::version::{ErrorType, with_path};
+
+/// A loader with a metadata server like that of Fabric.
+pub(crate) struct MetaLoader {
+    /// The directory in `modloaders`.
+    pub dir: &'static str,
+    pub title: &'static str,
+    /// The API with its version, without a slash at the end.
+    pub api: &'static str,
+}
+
+impl MetaLoader {
+    /// Loader versions for a Minecraft version, in the order of the server.
+    pub(crate) async fn fetch_list(&self, version_id: &str) -> Result<Vec<String>, ErrorType> {
+        let url = format!("{}/versions/loader/{version_id}", self.api);
+        self.parse_list(&musutils::http::get_json_str(url).await?)
+    }
+
+    pub(crate) fn parse_list(&self, response_str: &str) -> Result<Vec<String>, ErrorType> {
+        let response: Value = serde_json::from_str(response_str)?;
+
+        let items = response.as_array().ok_or_else(|| {
+            ErrorType::InvalidData(format!("expected JSON array from {} API", self.title))
+        })?;
+
+        Ok(items
+            .iter()
+            .filter_map(|item| item["loader"]["version"].as_str().map(|s| s.to_string()))
+            .collect())
+    }
+}
+
+pub(crate) async fn install(
+    loader: &MetaLoader,
+    version_id: String,
+    loader_version: String,
+    versions_path_option: Option<PathBuf>,
+    libs_path_option: Option<PathBuf>,
+    assets_path_option: Option<PathBuf>,
+) -> Result<(), ErrorType> {
+    if !crate::core::safe_name(&version_id) || !crate::core::safe_name(&loader_version) {
+        return Err(ErrorType::InvalidData("invalid version identifier".into()));
+    }
+    let soft = true;
+    let iclient = true;
+    let ilibs = true;
+    let iassets = true;
+    let alibs = 150;
+    let aassets = 350;
+    let json_path = None;
+
+    let base = crate::core::version::install::install(&InstallOptions {
+        version_id: Some(version_id.clone()),
+        json_path,
+        versions_path: versions_path_option.clone(),
+        libs_path: libs_path_option.clone(),
+        assets_path: assets_path_option.clone(),
+        soft,
+        iclient,
+        ilibs,
+        iassets,
+        alibs,
+        aassets,
+        ..InstallOptions::default()
+    })
+    .await;
+
+    // Failed downloads and Java of the base version are returned at the end, the install goes on
+    let mut java_error = None;
+    let (mut failed_libraries, failed_assets) = match base {
+        Ok(()) => (0, 0),
+        Err(ErrorType::Incomplete { libraries, assets }) => (libraries, assets),
+        Err(e @ ErrorType::Java(_)) => {
+            java_error = Some(e);
+            (0, 0)
+        }
+        Err(e) => return Err(e),
+    };
+
+    let (_, _, _, versions_path, libs_path, _) =
+        crate::core::version::install::resolve_installation_paths(
+            versions_path_option,
+            libs_path_option,
+            assets_path_option,
+        )?;
+
+    match install_loader(
+        loader,
+        &versions_path,
+        &libs_path,
+        &version_id,
+        &loader_version,
+    )
+    .await
+    {
+        Ok(()) => {}
+        Err(ErrorType::Incomplete { libraries, .. }) => failed_libraries += libraries,
+        Err(e) => return Err(e),
+    }
+
+    if failed_libraries > 0 || failed_assets > 0 {
+        return Err(ErrorType::Incomplete {
+            libraries: failed_libraries,
+            assets: failed_assets,
+        });
+    }
+    match java_error {
+        Some(e) => Err(e),
+        None => Ok(()),
+    }
+}
+
+/// The loader part of [`install`]: the profile JSON and its libraries. Prints nothing.
+pub(crate) async fn install_loader(
+    loader: &MetaLoader,
+    versions_path: &Path,
+    libs_path: &Path,
+    version_id: &str,
+    loader_version: &str,
+) -> Result<(), ErrorType> {
+    let _lock = crate::core::dir_lock::shared(&[versions_path, libs_path]).await;
+    let profile_dir = versions_path
+        .join("modloaders")
+        .join(loader.dir)
+        .join(version_id);
+
+    musutils::fs::create_dir_all(&profile_dir).map_err(with_path(&profile_dir))?;
+
+    let loader_libs_dir = libs_path.join("modloaders").join(loader.dir);
+
+    musutils::fs::create_dir_all(&loader_libs_dir).map_err(with_path(&loader_libs_dir))?;
+
+    let url = format!(
+        "{}/versions/loader/{version_id}/{loader_version}/profile/json",
+        loader.api
+    );
+
+    let json_str = musutils::http::get_json_str(url).await?;
+
+    let json_file_path = profile_dir.join(format!("{loader_version}.json"));
+
+    musutils::fs::write(&json_file_path, &json_str).map_err(with_path(&json_file_path))?;
+
+    let parsed_json: Value = serde_json::from_str(&json_str)?;
+
+    crate::core::version::install::download_libraries(&parsed_json, &loader_libs_dir, "", 150, true)
+        .await
+        .map_err(|errors| ErrorType::Incomplete {
+            libraries: errors.len(),
+            assets: 0,
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{BufRead, BufReader, Write};
+
+    use super::{MetaLoader, install_loader};
+    use crate::core::version::ErrorType;
+
+    /// Answers with the profile, and with `jar` for everything else.
+    fn serve(profile: String) -> String {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let profile = profile.replace("BASE", &base);
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let mut lines = BufReader::new(stream.try_clone().unwrap()).lines();
+                let request = lines.next().unwrap().unwrap();
+                while lines.next().is_some_and(|line| !line.unwrap().is_empty()) {}
+                let path = request.split(' ').nth(1).unwrap_or_default();
+                let (status, body) = match path {
+                    "/v3/versions/loader/1.20.1/0.26.4/profile/json" => (200, profile.as_str()),
+                    path if path.ends_with(".jar") => (200, "jar"),
+                    _ => (404, ""),
+                };
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        base
+    }
+
+    #[tokio::test]
+    async fn a_quilt_profile_is_installed_with_its_libraries() {
+        let profile = r#"{"id":"quilt-loader-0.26.4-1.20.1","inheritsFrom":"1.20.1",
+            "mainClass":"org.quiltmc.loader.impl.launch.knot.KnotClient","libraries":[
+            {"name":"org.quiltmc:quilt-loader:0.26.4","url":"BASE/quilt/"},
+            {"name":"net.fabricmc:intermediary:1.20.1","url":"BASE/fabric/"}]}"#;
+        let loader = MetaLoader {
+            dir: "quilt",
+            title: "Quilt",
+            api: Box::leak(format!("{}/v3", serve(profile.into())).into_boxed_str()),
+        };
+        let temp = tempfile::tempdir().unwrap();
+        let (versions, libs) = (temp.path().join("versions"), temp.path().join("libs"));
+        install_loader(&loader, &versions, &libs, "1.20.1", "0.26.4")
+            .await
+            .unwrap();
+        let file = versions.join("modloaders/quilt/1.20.1/0.26.4.json");
+        let json: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+        assert_eq!(json["id"], "quilt-loader-0.26.4-1.20.1");
+        for jar in [
+            "org/quiltmc/quilt-loader/0.26.4/quilt-loader-0.26.4.jar",
+            "net/fabricmc/intermediary/1.20.1/intermediary-1.20.1.jar",
+        ] {
+            let path = libs.join("modloaders/quilt").join(jar);
+            assert_eq!(std::fs::read(path).unwrap(), b"jar", "{jar}");
+        }
+        assert!(
+            install_loader(&loader, &versions, &libs, "1.20.1", "0.1")
+                .await
+                .is_err()
+        );
+        assert!(!versions.join("modloaders/quilt/1.20.1/0.1.json").exists());
+    }
+
+    #[test]
+    fn parse_list_not_an_array_names_the_loader() {
+        let loader = MetaLoader {
+            dir: "quilt",
+            title: "Quilt",
+            api: "",
+        };
+        let err = loader.parse_list(r#"{"code":"not_found"}"#).unwrap_err();
+        assert!(matches!(err, ErrorType::InvalidData(ref m) if m.contains("Quilt")));
+    }
+}

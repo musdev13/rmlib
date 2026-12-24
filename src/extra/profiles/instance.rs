@@ -39,6 +39,8 @@ pub struct InstanceConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fabric: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quilt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub neoforge: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auth_path: Option<PathBuf>,
@@ -57,8 +59,18 @@ impl InstanceConfig {
         }
         fill!(
             version_id, ram, username, ely, betafix, profile, jvm_args, game_args, versions,
-            assets, libs, game_path, spawn_path, java, fabric, neoforge, auth_path,
+            assets, libs, game_path, spawn_path, java, fabric, quilt, neoforge, auth_path,
         );
+    }
+
+    /// Whether a mod loader is chosen.
+    pub fn has_loader(&self) -> bool {
+        self.fabric.is_some() || self.quilt.is_some() || self.neoforge.is_some()
+    }
+
+    /// Back to the game without mod loaders.
+    pub fn clear_loader(&mut self) {
+        (self.fabric, self.quilt, self.neoforge) = (None, None, None);
     }
 
     /// The same settings with relative paths taken from `dir`, the directory of the

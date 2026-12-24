@@ -15,7 +15,7 @@ use zip::ZipArchive;
 use super::error::InstanceError;
 use super::name::sanitize_name;
 use super::settings::{LaunchSettings, write_settings};
-use super::store::{Instance, Instances, write_config};
+use super::store::{Instance, Instances, one_loader, write_config};
 use crate::core::run::{Resolution, split_args};
 use crate::extra::profiles::{DEFAULT_INSTANCE_FILE, InstanceConfig};
 
@@ -249,15 +249,15 @@ fn components(text: &str, patched: &[String]) -> Result<InstanceConfig, PrismErr
             )));
         }
         let slot = match uid {
-            // Libraries that come with the game and the Fabric Loader
-            "org.lwjgl" | "org.lwjgl3" | "net.fabricmc.intermediary" => continue,
+            // Libraries that come with the game and the loaders
+            "org.lwjgl" | "org.lwjgl3" | "net.fabricmc.intermediary" | "org.quiltmc.hashed" => {
+                continue;
+            }
             "net.minecraft" => &mut config.version_id,
             "net.fabricmc.fabric-loader" if cfg!(feature = "fabric") => &mut config.fabric,
+            "org.quiltmc.quilt-loader" if cfg!(feature = "quilt") => &mut config.quilt,
             "net.neoforged" if cfg!(feature = "neoforge") => &mut config.neoforge,
             "net.minecraftforge" => return Err(PrismError::Unsupported("Forge".into())),
-            "org.quiltmc.quilt-loader" | "org.quiltmc.hashed" => {
-                return Err(PrismError::Unsupported("Quilt".into()));
-            }
             other => {
                 return Err(PrismError::Unsupported(format!("the component {other}")));
             }
@@ -272,7 +272,7 @@ fn components(text: &str, patched: &[String]) -> Result<InstanceConfig, PrismErr
     let Some(minecraft) = &config.version_id else {
         return Err(PrismError::Invalid("no Minecraft version".into()));
     };
-    if config.fabric.is_some() && config.neoforge.is_some() {
+    if one_loader(&config).is_err() {
         return Err(PrismError::Unsupported("two mod loaders".into()));
     }
     if minecraft == "1.20.1"

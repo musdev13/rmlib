@@ -2,7 +2,7 @@
 
 Client for the [Modrinth API v2](https://docs.modrinth.com/api/): project search, project/version metadata, user and team info, tag directories, and content installation.
 
-This is an optional area behind the `modrinth` feature (implies `core`). It does not depend on `ely`/`fabric`/`neoforge`.
+This is an optional area behind the `modrinth` feature (implies `core`). It does not depend on `ely`/`fabric`/`quilt`/`neoforge`.
 
 !!! note "Not supported"
     - **Server plugins** are out of scope for this module.
@@ -51,7 +51,7 @@ pub async fn search(options: &SearchOptions) -> Result<SearchResponse, ModrinthE
 | `query` | Free-text search string. |
 | `project_type` | `ProjectType::{Mod, Modpack, Resourcepack, Shader, Datapack, World}`. |
 | `game_versions` | Minecraft versions to filter by. |
-| `loaders` | Mod loaders (`fabric`, `forge`, `neoforge`, …). |
+| `loaders` | Mod loaders (`fabric`, `quilt`, `forge`, `neoforge`, …). |
 | `categories` | Category names. |
 | `client_side` / `server_side` | `SideSupport::{Required, Optional, Unsupported, Unknown}`. |
 | `index` | `SearchIndex::{Relevance, Downloads, Follows, Newest, Updated}`. |
@@ -146,6 +146,10 @@ if let Some(v) = version::select_compatible_version(&versions, Some("1.21.1"), S
 
 The environment variable `RML_MODRINTH_API` sends API requests to another server instead of `API_BASE`, for tests and proxies. Do not set it to a server you do not trust: it decides which files get installed.
 
+### Quilt
+
+Quilt runs most Fabric mods. `compatible_loaders("quilt")` gives `["quilt", "fabric"]`, and only the loader itself for the others; `fallback_loaders` leaves out the loader itself. `prefer_loader(&versions, chosen, "quilt")` returns the Quilt build of the chosen release if there is one, else `chosen`. `replaces(Some("quilt"), installed, wanted)` tells whether a project does for another: Quilted Fabric API contains Fabric API.
+
 ## Users, teams, tags
 
 ```rust
@@ -189,6 +193,7 @@ pub async fn install_datapack(id_or_slug: &str, world_name: &str, game_path: &Pa
 | `install_dir` | Explicit target directory; wins over `game_path`. |
 | `minecraft_version` | Filter versions by this Minecraft version. |
 | `loader` | Filter versions by this loader. |
+| `fallback_loaders` | Loaders whose versions are taken too, see [Quilt](#quilt). Empty by default. |
 | `version_type` | `Release` / `Beta` / `Alpha`. |
 | `install_required_dependencies` | Also install required dependencies (cycle-safe). |
 | `overwrite` | Overwrite an existing file with the same name. |
@@ -290,6 +295,8 @@ pub enum SkipReason {
 - `NoCompatibleVersion` — no version matches `minecraft_version` / `loader` / `version_type`.
 - `UnsupportedContentType` — the content type cannot be installed automatically (e.g. modpack/world) or differs from the parent.
 
+With `loader` `quilt`, Fabric API is not installed where Quilted Fabric API is installed or among the dependencies.
+
 Only **required** dependencies are installed; optional, incompatible and embedded ones are ignored.
 
 ### `InstallResult`
@@ -337,7 +344,7 @@ HTTP 4xx/5xx are converted from Modrinth's JSON error body into `Api { code, des
 ## See also
 
 - [Config](../core/config.md)
-- [Fabric](fabric.md) / [NeoForge](neoforge.md)
+- [Fabric](fabric.md) / [Quilt](quilt.md) / [NeoForge](neoforge.md)
 - [FFI — Modrinth](../ffi/modrinth.md)
 ## Modrinth modpacks
 

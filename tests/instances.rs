@@ -67,9 +67,18 @@ fn create_list_edit_and_load() {
     let mut both = config("1.21");
     both.fabric = Some("1".into());
     both.neoforge = Some("2".into());
+    let mut quilt = config("1.21");
+    quilt.quilt = Some("1".into());
+    quilt.fabric = Some("2".into());
     let mut quotes = config("1.21");
     quotes.jvm_args = Some("\"open".into());
-    for bad in [both, quotes, InstanceConfig::default(), config("../1")] {
+    for bad in [
+        both,
+        quilt,
+        quotes,
+        InstanceConfig::default(),
+        config("../1"),
+    ] {
         assert!(matches!(
             instances.create("bad", &bad),
             Err(InstanceError::InvalidSettings(_))
@@ -348,6 +357,57 @@ fn offline_reports_what_is_missing() {
 
     let mut wanted = installed(&tmp);
     wanted.fabric = Some("latest".into());
+    instances.create("latest", &wanted).unwrap();
+    assert!(prepare(&instances, "latest", true).0.is_err());
+}
+
+#[cfg(feature = "quilt")]
+#[test]
+fn a_quilt_instance_is_prepared_offline() {
+    let tmp = TempDir::new("inst_quilt");
+    let _home = HomeGuard::new(tmp.path());
+    let instances = Instances::at(tmp.join("instances"));
+    let mut wanted = installed(&tmp);
+    wanted.quilt = Some("0.29.2".into());
+    let instance = instances.create("quilt", &wanted).unwrap();
+    let (loader, release) = instance.loader().unwrap();
+    assert_eq!((loader.id(), release), ("quilt", "0.29.2"));
+    // Never vanilla instead of the loader
+    let (result, _) = prepare(&instances, "quilt", true);
+    assert!(matches!(result, Err(InstanceError::NotInstalled(ref what))
+        if what.contains("Quilt Loader 0.29.2")));
+
+    tmp.write(
+        "versions/modloaders/quilt/local/0.29.2.json",
+        br#"{"libraries":[{"name":"g:loader:1"}]}"#,
+    );
+    let (result, events) = prepare(&instances, "quilt", true);
+    let options = result.unwrap().options;
+    assert_eq!(options.quilt_version.as_deref(), Some("0.29.2"));
+    assert_eq!(
+        (options.fabric_version, options.neoforge_version),
+        (None, None)
+    );
+    assert!(
+        events.iter().any(|e| e.contains("MissingFiles")),
+        "{events:?}"
+    );
+    tmp.write("libs/modloaders/quilt/g/loader/1/loader-1.jar", b"");
+    let (result, events) = prepare(&instances, "quilt", true);
+    assert!(result.is_ok());
+    assert!(
+        !events.iter().any(|e| e.contains("MissingFiles")),
+        "{events:?}"
+    );
+
+    // A loader of one launch takes its place
+    let mut options = PlayOptions::default();
+    options.offline = true;
+    options.overrides.neoforge = Some("1".into());
+    let result = block_on(instances.prepare("quilt", &options, |_: PlayEvent| {}));
+    assert!(!matches!(result, Err(InstanceError::InvalidSettings(_))));
+
+    wanted.quilt = Some("latest".into());
     instances.create("latest", &wanted).unwrap();
     assert!(prepare(&instances, "latest", true).0.is_err());
 }
@@ -756,7 +816,6 @@ mod modpacks {
         let instances = Instances::at(tmp.join("instances"));
         for dependencies in [
             r#"{"minecraft":"1.21","forge":"1"}"#,
-            r#"{"minecraft":"1.21","quilt-loader":"1"}"#,
             r#"{"fabric-loader":"1"}"#,
         ] {
             let archive = pack(&tmp, &manifest(&server, dependencies), &[]);
@@ -771,6 +830,26 @@ mod modpacks {
         }
         assert_eq!(server.hits(), 0);
         assert!(entries(&tmp.join("instances")).is_empty());
+    }
+
+    #[cfg(feature = "quilt")]
+    #[test]
+    fn a_quilt_pack_is_exported_and_imported() {
+        let tmp = TempDir::new("inst_pack_quilt");
+        let _home = HomeGuard::new(tmp.path());
+        let instances = Instances::at(tmp.join("instances"));
+        let mut wanted = config("1.21");
+        wanted.quilt = Some("0.29.2".into());
+        let source = instances.create("source", &wanted).unwrap();
+        fs::create_dir_all(source.dir.join("config")).unwrap();
+        fs::write(source.dir.join("config/a.txt"), b"a").unwrap();
+        let archive = tmp.join("quilt.mrpack");
+        block_on(instances.export_mrpack("source", &archive, &Default::default())).unwrap();
+        let info = rmlib::extra::modrinth::read_mrpack_info(&archive).unwrap();
+        assert_eq!(info.dependencies["quilt-loader"], "0.29.2");
+        let done = import(&instances, &archive, Some("copy")).unwrap();
+        assert_eq!(done.instance.config, wanted);
+        assert!(done.instance.dir.join("config/a.txt").is_file());
     }
 
     #[cfg(feature = "neoforge")]

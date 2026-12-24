@@ -4,6 +4,8 @@ mod dir_name;
 pub mod ely;
 #[cfg(feature = "fabric")]
 pub mod fabric;
+#[cfg(any(feature = "fabric", feature = "quilt"))]
+mod fabric_meta;
 #[cfg(feature = "instances")]
 pub mod instances;
 #[cfg(feature = "modrinth")]
@@ -12,5 +14,7 @@ pub mod modrinth;
 pub mod neoforge;
 #[cfg(feature = "profiles")]
 pub mod profiles;
+#[cfg(feature = "quilt")]
+pub mod quilt;
 #[cfg(feature = "resman")]
 pub mod resman;

@@ -3,5 +3,9 @@ mod install;
 
 pub use fetch_list::fetch_list;
 pub use install::install;
-#[cfg(feature = "instances")]
-pub(crate) use install::install_loader;
+
+pub(crate) const META: super::fabric_meta::MetaLoader = super::fabric_meta::MetaLoader {
+    dir: "fabric",
+    title: "Fabric",
+    api: "https://meta.fabricmc.net/v2",
+};

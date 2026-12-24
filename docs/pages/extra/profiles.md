@@ -202,6 +202,7 @@ pub struct InstanceConfig {
     pub spawn_path: Option<PathBuf>,
     pub java: Option<PathBuf>,
     pub fabric: Option<String>,
+    pub quilt: Option<String>,
     pub neoforge: Option<String>,
     pub auth_path: Option<PathBuf>,
 }

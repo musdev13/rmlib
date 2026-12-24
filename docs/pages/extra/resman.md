@@ -45,7 +45,7 @@ src/extra/resman/
 │   ├── icon.rs            # icon extraction to the temp dir
 │   ├── info.rs            # info_from_file, info_by_id
 │   ├── info_priority.rs   # info_priority (async, priority + fallback)
-│   ├── parse.rs           # JAR parsing (NeoForge → Fabric)
+│   ├── parse.rs           # JAR parsing (NeoForge → Fabric → Quilt)
 │   ├── scan.rs            # scan, scan_dir
 │   ├── scan_priority.rs   # scan_priority (async)
 │   ├── source.rs          # Source, Priority, FallbackPolicy, Field

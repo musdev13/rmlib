@@ -10,8 +10,8 @@ use common::{JavaHomeGuard, TempDir, fake_jdk};
 use rmlib::core::run::dto::LaunchContext;
 use rmlib::core::run::{
     LaunchEnvironment, LaunchOptions, VersionData, build_arguments, build_argv, build_classpath,
-    build_command, build_launch_context, load_version_data, prepare_paths, run_client,
-    verify_libraries,
+    build_command, build_launch_context, load_quilt_version_data, load_version_data, prepare_paths,
+    run_client, verify_libraries,
 };
 use serde_json::{Value, json};
 
@@ -205,6 +205,89 @@ fn load_version_data_fabric_profile_present() {
     assert_eq!(
         data.loader_libs_path,
         paths.libs.join("modloaders").join("fabric")
+    );
+}
+
+#[test]
+fn quilt_profile_goes_before_the_game_on_the_classpath() {
+    let dir = TempDir::new("lvd_quilt");
+    let mut version = minimal_version_json();
+    version["libraries"] = json!([{"name": "org.ow2.asm:asm:9.3"}, {"name": "g:game:1"}]);
+    let paths = make_paths_with_json(&dir, version);
+    let missing = load_quilt_version_data("1.20.1", "0.26.4", &paths, false)
+        .err()
+        .unwrap();
+    assert!(
+        missing.contains("Quilt 0.26.4 is not installed"),
+        "got: {missing}"
+    );
+
+    let profile = json!({
+        "id": "quilt-loader-0.26.4-1.20.1", "inheritsFrom": "1.20.1",
+        "mainClass": "org.quiltmc.loader.impl.launch.knot.KnotClient",
+        "arguments": {"game": [], "jvm": ["-XX:+UnlockDiagnosticVMOptions"]},
+        "libraries": [
+            {"name": "org.ow2.asm:asm:9.6", "url": "https://maven.fabricmc.net/"},
+            {"name": "org.quiltmc:quilt-loader:0.26.4", "url": "https://maven.quiltmc.org/"},
+        ],
+    });
+    let quilt_dir = paths.versions.join("modloaders/quilt/1.20.1");
+    fs::create_dir_all(&quilt_dir).unwrap();
+    fs::write(quilt_dir.join("0.26.4.json"), profile.to_string()).unwrap();
+    let loader_libs = paths.libs.join("modloaders/quilt");
+    for jar in [
+        loader_libs.join("org/ow2/asm/asm/9.6/asm-9.6.jar"),
+        loader_libs.join("org/quiltmc/quilt-loader/0.26.4/quilt-loader-0.26.4.jar"),
+        paths.libs.join("org/ow2/asm/asm/9.3/asm-9.3.jar"),
+        paths.libs.join("g/game/1/game-1.jar"),
+    ] {
+        fs::create_dir_all(jar.parent().unwrap()).unwrap();
+        fs::write(jar, b"").unwrap();
+    }
+
+    // What `build_command` starts, with every part of the profile
+    let argv = build_argv(
+        &LaunchOptions {
+            version_id: "1.20.1".into(),
+            quilt_version: Some("0.26.4".into()),
+            username: "Steve".into(),
+            versions_path: paths.versions.to_string_lossy().into_owned(),
+            assets_path: dir.join("assets").to_string_lossy().into_owned(),
+            libs_path: paths.libs.to_string_lossy().into_owned(),
+            native_path: dir.join("natives").to_string_lossy().into_owned(),
+            game_path: dir.join("game").to_string_lossy().into_owned(),
+            java_path: Some("java".into()),
+            ..Default::default()
+        },
+        true,
+    );
+    let argv = argv.unwrap();
+    assert!(argv.iter().any(|a| a == "-XX:+UnlockDiagnosticVMOptions"));
+
+    let data = load_quilt_version_data("1.20.1", "0.26.4", &paths, false).unwrap();
+    assert_eq!(
+        data.main_class,
+        "org.quiltmc.loader.impl.launch.knot.KnotClient"
+    );
+    assert!(argv.contains(&data.main_class));
+    assert_eq!(data.loader_libs_path, loader_libs);
+    let classpath = build_classpath(
+        &data.version_json,
+        data.modloader_json.as_ref(),
+        &paths,
+        &data.loader_libs_path,
+        &env(),
+    )
+    .unwrap()
+    .classpath;
+    let names: Vec<&str> = classpath
+        .split(if cfg!(windows) { ';' } else { ':' })
+        .filter_map(|p| p.rsplit(['/', '\\']).next())
+        .collect();
+    // The library of the loader replaces that of the game
+    assert_eq!(
+        names,
+        ["asm-9.6.jar", "quilt-loader-0.26.4.jar", "game-1.jar"]
     );
 }
 

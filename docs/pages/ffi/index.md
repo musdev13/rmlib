@@ -11,7 +11,7 @@ make build-ffi          # → target/release/librmlib.so  (Linux)
 make dist               # same, plus copies into dist/
 ```
 
-The exports also honour the area features: `rmlib_fabric_*` only exists with `--features fabric`, `rmlib_neoforge_*` with `--features neoforge`, `rmlib_ely_*` with `--features ely`. The rest need `--features core`.
+The exports also honour the area features: `rmlib_fabric_*` only exists with `--features fabric`, `rmlib_quilt_*` with `--features quilt`, `rmlib_neoforge_*` with `--features neoforge`, `rmlib_ely_*` with `--features ely`. The rest need `--features core`.
 
 ## ABI conventions
 
@@ -67,7 +67,7 @@ In path arguments `~` is expanded, and a relative path counts from the current d
 
 ### JSON for complex arguments
 
-Functions that would otherwise take more than three arguments (`rmlib_version_install`, `rmlib_fabric_install`, `rmlib_neoforge_install`, `rmlib_run_client`, `rmlib_spawn_client`, `rmlib_build_argv`, `rmlib_build_command`, `rmlib_ely_install_patch`) take a single **JSON string**. See [Installation](install.md) and [Run](run.md) for the schema.
+Functions that would otherwise take more than three arguments (`rmlib_version_install`, `rmlib_fabric_install`, `rmlib_quilt_install`, `rmlib_neoforge_install`, `rmlib_run_client`, `rmlib_spawn_client`, `rmlib_build_argv`, `rmlib_build_command`, `rmlib_ely_install_patch`) take a single **JSON string**. See [Installation](install.md) and [Run](run.md) for the schema.
 
 Functions that return lists or structs (`rmlib_available_modules`, `rmlib_paths_load`, `rmlib_version_fetch_list`, `rmlib_version_sort_by_type`, `rmlib_version_strip_version`, `rmlib_build_argv`, `rmlib_ely_login`, `rmlib_ely_login_with_totp`) return a **JSON string**. The schema matches the Rust types.
 
@@ -175,7 +175,7 @@ cc example.c -Ltarget/release -lrmlib -Wl,-rpath,target/release -o example
 | [Errors and Strings](error.md) | `rmlib_last_error`, `rmlib_string_free` |
 | [Config](config.md) | `rmlib_config_init`, `rmlib_get_versions_path`, `rmlib_get_libs_path`, `rmlib_get_assets_path`, `rmlib_get_runtime_path`, `rmlib_paths_load`, `rmlib_paths_init` |
 | [Version](version.md) | `rmlib_version_fetch_list`, `rmlib_version_get_json`, `rmlib_version_verify_installation`, `rmlib_version_get_json_url`, `rmlib_version_sort_by_type`, `rmlib_version_strip_version`, `rmlib_build_maven_path` |
-| [Installation](install.md) | `rmlib_version_install`, `rmlib_version_install_with_progress`, `rmlib_version_install_cancelable`, `rmlib_cancellation_new`, `rmlib_cancellation_cancel`, `rmlib_cancellation_free`, `rmlib_fabric_install`, `rmlib_fabric_fetch_list`, `rmlib_neoforge_install`, `rmlib_neoforge_fetch_list` |
+| [Installation](install.md) | `rmlib_version_install`, `rmlib_version_install_with_progress`, `rmlib_version_install_cancelable`, `rmlib_cancellation_new`, `rmlib_cancellation_cancel`, `rmlib_cancellation_free`, `rmlib_fabric_install`, `rmlib_fabric_fetch_list`, `rmlib_quilt_install`, `rmlib_quilt_fetch_list`, `rmlib_neoforge_install`, `rmlib_neoforge_fetch_list` |
 | [Run](run.md) | `rmlib_run_client`, `rmlib_run_client_to_log`, `rmlib_build_argv`, `rmlib_build_command`, `rmlib_spawn_client`, `rmlib_game_pid`, `rmlib_game_next_line`, `rmlib_game_kill`, `rmlib_game_wait`, `rmlib_game_try_wait`, `rmlib_game_free` |
 | [resman::shaders](resman-shaders.md) | `rmlib_resman_shaders_scan`, `rmlib_resman_shaders_scan_dir`, `rmlib_resman_shaders_info`, `rmlib_resman_shaders_info_priority`, `rmlib_resman_shaders_toggle`, `rmlib_resman_shaders_scan_priority_dir` |
 | [resman::mods](resman-mods.md) | `rmlib_resman_mods_scan`, `rmlib_resman_mods_info`, `rmlib_resman_mods_enable`, `rmlib_resman_mods_disable`, `rmlib_resman_mods_toggle`, `rmlib_resman_mods_lock_create`, `rmlib_resman_mods_lock_verify` |

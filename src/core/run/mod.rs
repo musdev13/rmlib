@@ -32,7 +32,7 @@ pub use game_handle::{GameHandle, GameLine, GameStream, spawn_client, spawn_clie
 pub use get_library_group_artifact::get_library_group_artifact;
 pub use launch_extras::{LaunchExtras, QuickPlay, Resolution, ServerAddress, is_env_name};
 pub use launch_options::LaunchOptions;
-pub use load_version_data::{VersionData, load_version_data};
+pub use load_version_data::{VersionData, load_quilt_version_data, load_version_data};
 pub use parse_argument_list::{parse_argument_list, parse_argument_list_with_features};
 pub use prepare_paths::{LaunchPaths, prepare_paths};
 pub use replace_placeholders::replace_placeholders;

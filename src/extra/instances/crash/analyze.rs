@@ -151,7 +151,7 @@ pub struct CrashContext {
     pub game_dir: Option<PathBuf>,
     /// Minecraft version; taken from the log when absent.
     pub minecraft: Option<String>,
-    /// `fabric` or `neoforge`; taken from the log when absent.
+    /// `fabric`, `quilt` or `neoforge`; taken from the log when absent.
     pub loader: Option<String>,
 }
 

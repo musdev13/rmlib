@@ -1,8 +1,8 @@
 # FFI — Installation
 
-Installing a vanilla version, Fabric, or NeoForge. All three functions take a single **JSON options string** instead of long argument lists.
+Installing a vanilla version, Fabric, Quilt, or NeoForge. These functions take a single **JSON options string** instead of long argument lists.
 
-Mirrors `core::version::install`, `extra::fabric`, `extra::neoforge` — see [Version installation](../core/version-install.md), [Fabric](../extra/fabric.md), [NeoForge](../extra/neoforge.md).
+Mirrors `core::version::install`, `extra::fabric`, `extra::quilt`, `extra::neoforge` — see [Version installation](../core/version-install.md), [Fabric](../extra/fabric.md), [Quilt](../extra/quilt.md), [NeoForge](../extra/neoforge.md).
 
 ```c
 #include "rmlib.h"
@@ -250,6 +250,97 @@ if ptr:
 
 **Network required.** Hits `meta.fabricmc.net`.
 
+## `rmlib_quilt_install`
+
+```c
+int32_t rmlib_quilt_install(const char *opts_json);
+```
+
+Installs a Quilt-enabled version — same as `extra::quilt::install`.
+
+**Feature:** `quilt` + `ffi`.
+
+### Options schema
+
+```json
+{
+  "version_id": "1.20.1",
+  "quilt_version": "0.29.2",
+  "versions_path": null,
+  "libs_path": null,
+  "assets_path": null
+}
+```
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `version_id` | string | — | Vanilla Minecraft version. **Required** — missing → `-1`, `"missing version_id"`. |
+| `quilt_version` | string | — | Quilt Loader version. **Required** — missing → `-1`, `"missing quilt_version"`. |
+| `versions_path` | string or `null` | config default | Override the versions directory. |
+| `libs_path` | string or `null` | config default | Override the libraries directory. |
+| `assets_path` | string or `null` | config default | Override the assets directory. |
+
+### Returns
+
+| Value | Meaning |
+|---|---|
+| `0` | The vanilla base, the Quilt profile and all libraries were installed. |
+| `-1` | Missing required keys, JSON parse error, invalid options, an install error, or a panic. Also returned when some library / asset downloads failed (`installation incomplete: …`) — rerun to retry them. Message via `rmlib_last_error`. |
+
+### Example (C)
+
+```c
+const char *opts = "{\"version_id\":\"1.20.1\",\"quilt_version\":\"0.29.2\"}";
+if (rmlib_quilt_install(opts) != 0) {
+    char *err = rmlib_last_error();
+    fprintf(stderr, "%s\n", err ? err : "(no message)");
+    rmlib_string_free(err);
+}
+```
+
+**Network required.** Soft-installs the vanilla base and downloads the Quilt profile and libraries.
+
+## `rmlib_quilt_fetch_list`
+
+```c
+char *rmlib_quilt_fetch_list(const char *version_id);
+```
+
+Lists available Quilt Loader versions for a Minecraft version, newest first — same as `extra::quilt::fetch_list`.
+
+**Feature:** `quilt` + `ffi`.
+
+### Parameters
+
+| Parameter | Meaning |
+|---|---|
+| `version_id` | NUL-terminated UTF-8 Minecraft version. Required. |
+
+### Returns
+
+NUL-terminated UTF-8 JSON array of strings (e.g. `["0.30.0-beta.2","0.29.2",…]`). Free with `rmlib_string_free`.
+
+### Errors
+
+`NULL` on `NULL` / non-UTF-8 input, on fetch failure, invalid JSON, or a response that is not a JSON array. Message via `rmlib_last_error`.
+
+### Example (Python)
+
+```python
+import json
+
+lib.rmlib_quilt_fetch_list.argtypes = [ctypes.c_char_p]
+lib.rmlib_quilt_fetch_list.restype = ctypes.c_void_p
+
+ptr = lib.rmlib_quilt_fetch_list(b"1.20.1")
+if ptr:
+    loaders = json.loads(ctypes.string_at(ptr).decode())
+    lib.rmlib_string_free(ptr)
+    print(loaders[0])   # newest, maybe a beta: those have a `-`
+```
+
+**Network required.** Hits `meta.quiltmc.org`.
+
 ## `rmlib_neoforge_install`
 
 ```c
@@ -336,7 +427,7 @@ All three install functions print progress to stdout / stderr, exactly as the Ru
 
 - [Errors and Strings](error.md)
 - [Version installation](../core/version-install.md)
-- [Fabric](../extra/fabric.md), [NeoForge](../extra/neoforge.md)
+- [Fabric](../extra/fabric.md), [Quilt](../extra/quilt.md), [NeoForge](../extra/neoforge.md)
 - [Run](run.md) — launching after install
 ## Cancellable installation
 

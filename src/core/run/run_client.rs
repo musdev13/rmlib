@@ -168,6 +168,10 @@ fn print_launch_info(opts: &LaunchOptions, java: &str) {
         opts.fabric_version.as_deref().unwrap_or("none")
     );
     eprintln!(
+        "{info}: Quilt Loader: {}",
+        opts.quilt_version.as_deref().unwrap_or("none")
+    );
+    eprintln!(
         "{info}: NeoForge: {}",
         opts.neoforge_version.as_deref().unwrap_or("none")
     );

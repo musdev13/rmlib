@@ -176,7 +176,7 @@ run_client(&opts).await?;
 
 - **`fabric` implies `core`.** `install` uses `core::version::install::install` to prepare the vanilla base.
 - **`ely` is orthogonal.** The `ely` / `betafix` flags in `core::run` work with Fabric the same way they work with vanilla; nothing here depends on them.
-- **`neoforge` conflicts.** At the CLI level, `--fabric` and `--neoforge` are `conflicts_with` each other. At the API level, `load_version_data` only loads the Fabric profile if `fabric_version` is `Some`, and only loads the NeoForge profile if `neoforge_version` is `Some`; passing both is a caller error (only the Fabric one is used).
+- **`neoforge` conflicts.** At the CLI level, `--fabric`, `--quilt` and `--neoforge` are `conflicts_with` each other. At the API level, `load_version_data` only loads the Fabric profile if `fabric_version` is `Some`, and only loads the NeoForge profile if `neoforge_version` is `Some`; passing both is a caller error (only the Fabric one is used).
 
 ## Notes
 
@@ -186,6 +186,7 @@ run_client(&opts).await?;
 
 ## See also
 
+- [Quilt](quilt.md) — the same API and layout
 - [NeoForge](neoforge.md) — same shape, different source
 - [core::run — Paths](../core/run/paths.md) — how the Fabric profile is picked up at launch time
 - [core::version — Installation](../core/version-install.md) — the vanilla base install
