@@ -9,7 +9,7 @@ mod plan;
 mod references;
 
 pub use dto::{
-    ModUpgrade, NewMod, Problem, SkippedMod, UpgradeEvent, UpgradeKind, UpgradeOptions,
-    UpgradePlan, UpgradeReport,
+    ModUpgrade, NewMod, OtherLoaderDependency, Problem, SkippedMod, UpgradeEvent, UpgradeKind,
+    UpgradeOptions, UpgradePlan, UpgradeReport,
 };
 pub use error::UpgradeError;

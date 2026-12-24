@@ -101,6 +101,28 @@ pub struct SkippedMod {
     pub reason: String,
 }
 
+/// A required dependency that is left out: Modrinth does not tell for which loader
+/// of a file it is, and this one has versions only for the other loaders.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct OtherLoaderDependency {
+    pub file: String,
+    pub project_id: String,
+    pub title: String,
+    pub loaders: Vec<String>,
+}
+
+impl fmt::Display for OtherLoaderDependency {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let name = match self.title.as_str() {
+            "" => &self.project_id,
+            title => title,
+        };
+        let loaders = self.loaders.join(", ");
+        write!(f, "{name}: {} needs it only on {loaders}", self.file)
+    }
+}
+
 /// Why a plan is not applied unless asked to ignore it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -108,7 +130,12 @@ pub enum Problem {
     /// `file` declares that it does not work with `other`.
     Incompatible { file: String, other: String },
     /// No version of the required project fits, or it cannot be installed.
-    MissingDependency { file: String, project_id: String },
+    MissingDependency {
+        file: String,
+        project_id: String,
+        /// The name of the project, empty if it is not known.
+        title: String,
+    },
     /// A required dependency is installed but disabled.
     DisabledDependency { file: String, dependency: String },
 }
@@ -119,10 +146,18 @@ impl fmt::Display for Problem {
             Problem::Incompatible { file, other } => {
                 write!(f, "{file} is incompatible with {other}")
             }
-            Problem::MissingDependency { file, project_id } => write!(
-                f,
-                "{file} requires project {project_id}, which cannot be installed"
-            ),
+            Problem::MissingDependency {
+                file,
+                project_id,
+                title,
+            } => {
+                write!(f, "{file} requires ")?;
+                match title.as_str() {
+                    "" => write!(f, "project {project_id}")?,
+                    title => write!(f, "{title} ({project_id})")?,
+                }
+                f.write_str(", which cannot be installed")
+            }
             Problem::DisabledDependency { file, dependency } => {
                 write!(f, "{file} requires {dependency}, which is disabled")
             }
@@ -147,6 +182,7 @@ pub struct UpgradePlan {
     pub up_to_date: Vec<String>,
     /// Other files left as they are, and why.
     pub skipped: Vec<SkippedMod>,
+    pub other_loaders: Vec<OtherLoaderDependency>,
     pub problems: Vec<Problem>,
 }
 
