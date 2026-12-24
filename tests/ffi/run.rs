@@ -3,7 +3,7 @@ use rmlib::ffi::exports::*;
 use std::ffi::CString;
 use std::fs;
 
-use crate::common::TempDir;
+use crate::common::{HomeGuard, TempDir};
 
 fn options(dir: &TempDir, extra: serde_json::Value) -> CString {
     let version_dir = dir.join("versions").join("1.20.1");
@@ -108,4 +108,29 @@ fn ffi_run_client_to_log_rejects_missing_version_json() {
     );
     let err = unsafe { take_error() }.expect("expected error");
     assert!(err.contains("client json not found"), "got: {err}");
+}
+
+#[test]
+fn ffi_build_argv_works_without_game_path() {
+    let dir = TempDir::new("ffi_build_argv_game_path");
+    for game_path in [serde_json::Value::Null, serde_json::json!("")] {
+        let opts = options(&dir, serde_json::json!({ "game_path": game_path }));
+        let argv = unsafe { take_string(rmlib_build_argv(opts.as_ptr())) }.unwrap();
+        assert!(argv.contains("Steve"), "got: {argv}");
+    }
+}
+
+#[test]
+fn ffi_build_argv_expands_tilde_in_java_path() {
+    let home = TempDir::new("ffi_build_argv_java_tilde");
+    let _guard = HomeGuard::new(home.path());
+    for (java_path, expected) in [
+        ("~/jdk/bin/java", home.join("jdk").join("bin").join("java")),
+        ("java21", "java21".into()),
+    ] {
+        let opts = options(&home, serde_json::json!({ "java_path": java_path }));
+        let s = unsafe { take_string(rmlib_build_argv(opts.as_ptr())) }.unwrap();
+        let argv: Vec<String> = serde_json::from_str(&s).unwrap();
+        assert_eq!(std::path::Path::new(&argv[0]), expected);
+    }
 }

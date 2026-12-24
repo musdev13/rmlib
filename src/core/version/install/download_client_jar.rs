@@ -1,4 +1,3 @@
-use musutils;
 use std::path::Path;
 
 use crate::core::version::ErrorType;
@@ -35,6 +34,6 @@ pub async fn download_client_jar(
     if soft && super::cached(&jar_path, Some(&client_sha1)).await {
         return Ok(());
     }
-    musutils::http::download_to_sha1(client_url, jar_path, client_sha1, 3).await?;
+    crate::core::download::to_file(client_url, jar_path, Some(client_sha1)).await?;
     Ok(())
 }

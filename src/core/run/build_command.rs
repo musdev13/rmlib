@@ -1,16 +1,16 @@
-use crate::core::run::LaunchOptions;
 use crate::core::run::assemble_command::assemble_argv;
+use crate::core::run::build_arguments::build_arguments_with;
 use crate::core::run::run_client::resolve_java_executable;
+use crate::core::run::{LaunchExtras, LaunchOptions};
 use crate::core::run::{
-    build_arguments, build_classpath, build_launch_context, load_version_data, prepare_paths,
-    resolve_environment,
+    build_classpath, build_launch_context, load_version_data, prepare_paths, resolve_environment,
 };
 
 pub struct BuiltCommand {
     pub argv: Vec<String>,
 }
 
-fn build(opts: &LaunchOptions, logs: bool) -> Result<BuiltCommand, String> {
+fn build(opts: &LaunchOptions, extras: &LaunchExtras, logs: bool) -> Result<BuiltCommand, String> {
     let mut paths = prepare_paths(
         &opts.version_id,
         &opts.versions_path,
@@ -53,7 +53,9 @@ fn build(opts: &LaunchOptions, logs: bool) -> Result<BuiltCommand, String> {
     )
     .map_err(|e| format!("invalid library metadata: {e}"))?;
 
-    let context = build_launch_context(
+    let wrapper = extras.command_prefix()?;
+    let extras = extras.resolve(&version_data)?;
+    let mut context = build_launch_context(
         &opts.version_id,
         &opts.username,
         &opts.uuid,
@@ -66,7 +68,11 @@ fn build(opts: &LaunchOptions, logs: bool) -> Result<BuiltCommand, String> {
         &classpath,
     );
 
-    let arguments = build_arguments(
+    for (key, value) in extras.placeholders {
+        context.placeholders.insert(key.to_string(), value);
+    }
+
+    let arguments = build_arguments_with(
         &opts.ram_count,
         opts.ely,
         opts.betafix,
@@ -77,6 +83,8 @@ fn build(opts: &LaunchOptions, logs: bool) -> Result<BuiltCommand, String> {
         &classpath,
         &opts.custom_jvm_args,
         &opts.custom_game_args,
+        &extras.features,
+        &extras.game_args,
         logs,
     );
 
@@ -84,6 +92,14 @@ fn build(opts: &LaunchOptions, logs: bool) -> Result<BuiltCommand, String> {
         .java_path
         .clone()
         .filter(|p| !p.is_empty())
+        .map(|p| {
+            // A bare `java` is looked up in PATH
+            if std::path::Path::new(&p).starts_with("~") {
+                musutils::fs::expand(p).to_string_lossy().into_owned()
+            } else {
+                p
+            }
+        })
         .or_else(|| {
             let dir = opts.runtime_path.as_deref()?;
             let req = crate::core::java::required_java(&version_data.version_json);
@@ -97,18 +113,38 @@ fn build(opts: &LaunchOptions, logs: bool) -> Result<BuiltCommand, String> {
     if let Some(first) = argv.first_mut() {
         *first = resolve_java_executable(custom_java.as_deref(), first).to_string();
     }
+    argv.splice(0..0, wrapper);
     Ok(BuiltCommand { argv })
 }
 
 pub fn build_argv(opts: &LaunchOptions, logs: bool) -> Result<Vec<String>, String> {
-    build(opts, logs).map(|c| c.argv)
+    build_argv_with(opts, &LaunchExtras::default(), logs)
+}
+
+/// [`build_argv`] with quick play, window size and other [`LaunchExtras`].
+pub fn build_argv_with(
+    opts: &LaunchOptions,
+    extras: &LaunchExtras,
+    logs: bool,
+) -> Result<Vec<String>, String> {
+    build(opts, extras, logs).map(|c| c.argv)
 }
 
 pub fn build_command(opts: &LaunchOptions, logs: bool) -> Result<String, String> {
-    build(opts, logs).map(|c| {
-        c.argv
-            .into_iter()
-            .map(super::assemble_command::quote)
+    build_command_with(opts, &LaunchExtras::default(), logs)
+}
+
+/// [`build_command`] with [`LaunchExtras`].
+pub fn build_command_with(
+    opts: &LaunchOptions,
+    extras: &LaunchExtras,
+    logs: bool,
+) -> Result<String, String> {
+    build(opts, extras, logs).map(|c| {
+        let env = extras.env.iter().map(|(name, value)| {
+            format!("{name}={}", super::assemble_command::quote(value.clone()))
+        });
+        env.chain(c.argv.into_iter().map(super::assemble_command::quote))
             .collect::<Vec<_>>()
             .join(" ")
     })

@@ -42,7 +42,7 @@ pub fn scan_dir(dir: &Path) -> Result<Vec<ResourcepackInfo>, RpError>
 
 `scan` reads `<game_path>/resourcepacks/`; `scan_dir` reads an explicit directory.
 
-Both list `.zip` and `.zip.disabled` files, include disabled packs (`enabled: false`), sort by file name, and fall back to a minimal `ResourcepackInfo` (path/filename/enabled/size only) when a ZIP has no usable `pack.mcmeta`.
+Both list `.zip` and `.zip.disabled` files, include disabled packs (`enabled: false`), sort by file name, and fall back to a minimal `ResourcepackInfo` (path/filename/enabled/size only) when a ZIP has no usable `pack.mcmeta`. An entry larger than 8 MiB inside a ZIP is not read: an oversized `pack.mcmeta` gives that minimal `ResourcepackInfo` (`NotFound` from the `info_*` functions), an oversized `pack.png` leaves `icon` as `None`.
 
 ```rust
 let packs = resourcepacks::scan(std::path::Path::new("./game"))?;

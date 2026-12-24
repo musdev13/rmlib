@@ -438,6 +438,8 @@ The launcher's `build_launch_context` populates `context.placeholders` with thes
 | `auth_uuid` | `uuid` |
 | `auth_access_token` | `token` |
 | `auth_xuid` | `xuid` |
+| `auth_session` | `token:<token>:<uuid without dashes>`, for versions before 1.7 |
+| `user_properties` | `{}`, for 1.7.3–1.8.9 |
 | `user_type` | `"msa"` or `"mojang"` (mojang when `ely`) |
 | `version_name` | `version_id` |
 | `version_type` | `version_json.type` (default `"release"`) |
@@ -445,7 +447,7 @@ The launcher's `build_launch_context` populates `context.placeholders` with thes
 | `assets_root` | `paths.assets` |
 | `assets_index_name` | `version_data.asset_index_name` |
 | `natives_directory` | `paths.native` |
-| `game_assets` | `paths.assets` |
+| `game_assets` | `paths.assets`, for 1.6–1.7.2 `paths.assets/virtual/legacy` |
 | `classpath` | `classpath.classpath` |
 | `classpath_separator` | `classpath.separator` |
 | `library_directory` | `version_data.loader_libs_path` |
@@ -460,3 +462,20 @@ See [dto](dto.md) for the full `LaunchContext` structure.
 - [Classpath](classpath.md) — `build_classpath`, `verify_libraries`
 - [Command](command.md) — `build_argv`, `build_command`, `run_client`
 - [DTO](dto.md) — `LaunchContext`, `JsonArgument`, `JsonArgValue`
+## `split_args`
+
+```rust
+pub fn split_args(input: &str) -> Result<Vec<String>, String>
+```
+
+Splits a string such as `-Dname="a b" -Xss2m` into arguments for `LaunchOptions::custom_jvm_args` / `custom_game_args`.
+
+- Whitespace separates arguments.
+- Single quotes keep everything up to the next `'` as written.
+- Double quotes keep whitespace and single quotes; `\"` is a literal `"`.
+- Outside quotes, `\'` and `\"` are a literal quote.
+- Any other backslash is literal, also before whitespace, so `C:\foo`, `C:\dir\` and `\\server\share` are unchanged. Directly before a quote it can escape, `\\` stands for one backslash.
+- Spaces inside an argument need quotes. Without quote characters the result is the same as splitting on whitespace.
+- `""` and `''` produce an empty argument.
+
+No variables, globs or `~` are expanded. An unclosed quote returns `Err`.

@@ -32,11 +32,11 @@ Lists available NeoForge versions for a given Minecraft version.
 ### Behaviour
 
 1. Derives a version prefix from `version_id`:
-   - `"1.20.1"` → `"20.1."`
+   - `"1.20.1"` → `"1.20.1-47.1."` (NeoForge for this version is published as Forge)
    - `"1.21"` → `"21."`
-   - `"20.1"` → `"20.1."` (already looks like a NeoForge prefix)
+   - `"20.4"` → `"20.4."` (already looks like a NeoForge prefix)
    - Anything with non-numeric characters after `1.` or not matching the pattern → returns an empty vector without making a network call.
-2. Downloads `https://maven.neoforged.net/releases/net/neoforged/neoforge/maven-metadata.xml`.
+2. Downloads `https://maven.neoforged.net/releases/net/neoforged/neoforge/maven-metadata.xml`, for 1.20.1 — `net/neoforged/forge/maven-metadata.xml`.
 3. Parses the XML and collects every `<version>` entry whose text starts with the prefix.
 4. Reverses the result (newest first).
 
@@ -67,7 +67,7 @@ NeoForge uses a naming scheme where `1.<minor>.<patch>` maps to `<minor>.<patch>
 
 | Minecraft | NeoForge prefix | Example NeoForge version |
 |---|---|---|
-| `1.20.1` | `20.1.` | `20.1.100` |
+| `1.20.1` | `1.20.1-47.1.` | `1.20.1-47.1.106` |
 | `1.20.4` | `20.4.` | `20.4.240` |
 | `1.21` | `21.` | `21.0.100` |
 | `1.21.1` | `21.1.` | `21.1.100` |
@@ -103,11 +103,11 @@ Installs a NeoForge-enabled version.
 1. **Soft-installs the vanilla base version.** Calls `core::version::install::install` with `soft = true, iclient = true, ilibs = true, iassets = true, alibs = 150, aassets = 350`.
 2. Resolves the three directories (tilde-expanded).
 3. Creates `versions/modloaders/neoforge/temp/`.
-4. Downloads `https://maven.neoforged.net/releases/net/neoforged/neoforge/<neoforge_version>/neoforge-<neoforge_version>-installer.jar` into `temp/`.
+4. Downloads `https://maven.neoforged.net/releases/net/neoforged/neoforge/<neoforge_version>/neoforge-<neoforge_version>-installer.jar` into `temp/`. For 1.20.1, the artifact is `forge`, not `neoforge`.
 5. Creates a `temp/fakemc/` directory and writes `temp/fakemc/launcher_profiles.json` with `{}` — the NeoForge installer requires a launcher profile file to exist.
-6. Runs `java -jar neoforge-<version>-installer.jar --install-client ./fakemc` from inside `temp/`, with the Java of the base version installed in `runtime_path` (see [`core::java`](../core/java.md)), else `java` from `PATH`.
+6. Runs `java -jar neoforge-<version>-installer.jar --install-client ./fakemc` from inside `temp/`, with the Java of the base version installed in `runtime_path` (see [`core::java`](../core/java.md)), else `java` from `PATH`. The output of the installer is printed to stderr, and on Windows no console window opens.
 7. Moves `temp/fakemc/libraries/` into `libs/modloaders/neoforge/`.
-8. Moves `temp/fakemc/versions/neoforge-<version>/neoforge-<version>.json` into `versions/modloaders/neoforge/<version_id>/<neoforge_version>/<neoforge_version>.json`.
+8. Moves `temp/fakemc/versions/neoforge-<version>/neoforge-<version>.json` into `versions/modloaders/neoforge/<version_id>/<neoforge_version>/<neoforge_version>.json`. For 1.20.1, the installer names the profile `1.20.1-forge-<build>`, e.g. `1.20.1-forge-47.1.106`.
 9. Removes `temp/`.
 
 On failure at steps 4–8, `install` cleans up `temp/` and returns the error.
@@ -117,7 +117,7 @@ On failure at steps 4–8, `install` cleans up `temp/` and returns the error.
 - `Ok(())` — the vanilla base and NeoForge are installed.
 - `Err(ErrorType::Incomplete { libraries, assets })` — NeoForge is installed, but some library or asset downloads failed for the vanilla base. The fields hold the number of failed libraries and assets.
 - `Err(ErrorType::Java(_))` — NeoForge is installed, but the Java of the vanilla base is not, see [`core::java`](../core/java.md#install_java). The installer ran with `java` from `PATH`.
-- `Err(ErrorType::Installer)` — `java` could not be started, or the NeoForge installer exited with an error.
+- `Err(ErrorType::Installer)` — `java` could not be started, or the NeoForge installer exited with an error. The message ends with the last lines of its output, and with the reason if the Java of the vanilla base is not installed.
 - `Err(ErrorType)` — another fatal error: the vanilla base (see [Version installation](../core/version-install.md#install)), the installer download → `Http`, or a directory or file that cannot be written, copied or found in the installer output → `Io`.
 
 See [Error type](../core/version.md#error-type).

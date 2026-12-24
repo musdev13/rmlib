@@ -80,6 +80,7 @@ With `--no-default-features --features core`, only `core` is present.
 | `rmlib::extra::ely` | `ely` | Ely.by auth, patch, skin proxy |
 | `rmlib::extra::fabric` | `fabric` | Fabric listing and installation |
 | `rmlib::extra::neoforge` | `neoforge` | NeoForge listing and installation |
+| `rmlib::extra::instances` | `instances` | Named instances, one-call install and launch |
 | `rmlib::ffi` | `ffi` | C ABI exports |
 
 ## Module documentation
@@ -94,6 +95,7 @@ Detailed API reference:
 - **[Ely.by](extra/ely.md)** — `login`, `install_patch`, `start_beta_proxy`
 - **[Fabric](extra/fabric.md)** — `fetch_list`, `install`
 - **[NeoForge](extra/neoforge.md)** — `fetch_list`, `install`
+- **[Instances](extra/instances.md)** — `Instances`, `launch`
 - **[FFI](ffi/index.md)** — C ABI reference
 
 ## See also

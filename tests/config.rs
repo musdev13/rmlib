@@ -8,8 +8,8 @@ use std::path::PathBuf;
 use common::{HomeGuard, TempDir};
 use musutils::fs::config::ConfigError;
 use rmlib::core::config::{
-    DEFAULT_PATHS_CONFIG, Paths, check_config, get_assets_path, get_auth_path, get_libs_path,
-    get_versions_path, init,
+    DEFAULT_PATHS_CONFIG, PATH_KEYS, Paths, check_config, get_assets_path, get_auth_path,
+    get_libs_path, get_runtime_path, get_versions_path, init, set_path, try_get_runtime_path,
 };
 
 fn default_str(field: &str) -> String {
@@ -488,4 +488,84 @@ fn check_config_err_on_wrong_type() {
         matches!(err, ConfigError::TypeMismatch { .. }),
         "got: {err:?}"
     );
+}
+
+#[test]
+fn runtime_path_getters_do_not_panic_on_broken_config() {
+    let home = TempDir::new("cfg_runtime_broken");
+    let _guard = HomeGuard::new(home.path());
+    assert_eq!(try_get_runtime_path().unwrap(), default_str("runtime_path"));
+
+    let f = cfg_file(&home);
+    fs::create_dir_all(f.parent().unwrap()).unwrap();
+    fs::write(&f, b"not json").unwrap();
+
+    assert!(matches!(
+        try_get_runtime_path().unwrap_err(),
+        ConfigError::Parse(_)
+    ));
+    assert_eq!(get_runtime_path(), default_str("runtime_path"));
+}
+
+#[test]
+fn runtime_path_getters_return_the_configured_value() {
+    let home = TempDir::new("cfg_runtime_custom");
+    let _guard = HomeGuard::new(home.path());
+
+    let f = cfg_file(&home);
+    fs::create_dir_all(f.parent().unwrap()).unwrap();
+    fs::write(
+        &f,
+        br#"{"versions_path":"/v","libs_path":"/l","assets_path":"/a","runtime_path":"/r"}"#,
+    )
+    .unwrap();
+
+    assert_eq!(get_runtime_path(), "/r");
+    assert_eq!(try_get_runtime_path().unwrap(), "/r");
+}
+
+#[test]
+fn set_path_writes_and_resets_one_key() {
+    let home = TempDir::new("cfg_set_path");
+    let _guard = HomeGuard::new(home.path());
+    let file = cfg_file(&home);
+    let read = || -> serde_json::Value {
+        serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap()
+    };
+
+    // Created with the defaults
+    set_path("instances_path", Some("~/mc")).unwrap();
+    assert_eq!(read()["instances_path"], "~/mc");
+    assert_eq!(read()["versions_path"], default_str("versions_path"));
+
+    let mut object = read();
+    object["mine"] = serde_json::json!({"kept": 1});
+    fs::write(&file, object.to_string()).unwrap();
+    for key in PATH_KEYS {
+        set_path(key, Some("/x y")).unwrap();
+        assert_eq!(read()[key], "/x y");
+        set_path(key, None).unwrap();
+        assert_eq!(read()[key], default_str(key));
+    }
+    assert_eq!(read()["mine"]["kept"], 1);
+}
+
+#[test]
+fn set_path_refuses_what_it_cannot_store() {
+    let home = TempDir::new("cfg_set_path_bad");
+    let _guard = HomeGuard::new(home.path());
+    let file = cfg_file(&home);
+    assert!(matches!(
+        set_path("versions", Some("/x")),
+        Err(ConfigError::InvalidKeyPath(_))
+    ));
+    for empty in ["", "  "] {
+        assert!(set_path("versions_path", Some(empty)).is_err());
+    }
+    assert!(!file.exists());
+
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, "[1]").unwrap();
+    assert!(set_path("versions_path", Some("/x")).is_err());
+    assert_eq!(fs::read_to_string(&file).unwrap(), "[1]");
 }

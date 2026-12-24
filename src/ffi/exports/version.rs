@@ -45,9 +45,9 @@ pub unsafe extern "C" fn rmlib_version_verify_installation(
         let repair = get_bool_field(&v, "repair", false);
         let report = block_on(crate::core::version::install::verify_installation(
             &version_id,
-            std::path::Path::new(&versions),
-            std::path::Path::new(&libs),
-            std::path::Path::new(&assets),
+            &musutils::fs::expand(&versions),
+            &musutils::fs::expand(&libs),
+            &musutils::fs::expand(&assets),
             repair,
         ))
         .map_err(|e| e.to_string())?;

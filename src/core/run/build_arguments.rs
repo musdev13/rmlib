@@ -1,7 +1,7 @@
 use crate::core::run::build_classpath::ClasspathData;
 use crate::core::run::dto::LaunchContext;
 use crate::core::run::load_version_data::VersionData;
-use crate::core::run::parse_argument_list::parse_argument_list;
+use crate::core::run::parse_argument_list::parse_argument_list_with_features;
 use crate::core::run::prepare_paths::LaunchPaths;
 
 pub struct LaunchArguments {
@@ -21,6 +21,40 @@ pub fn build_arguments(
     classpath: &ClasspathData,
     custom_jvm_args: &[String],
     custom_game_args: &[String],
+    logs: bool,
+) -> LaunchArguments {
+    build_arguments_with(
+        ram_count,
+        ely,
+        betafix,
+        neoforge_version,
+        paths,
+        version_data,
+        context,
+        classpath,
+        custom_jvm_args,
+        custom_game_args,
+        &[],
+        &[],
+        logs,
+    )
+}
+
+/// `features` switch on conditional arguments, `extra_game_args` go before the custom ones.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_arguments_with(
+    ram_count: &str,
+    ely: bool,
+    betafix: bool,
+    neoforge_version: Option<&str>,
+    paths: &LaunchPaths,
+    version_data: &VersionData,
+    context: &LaunchContext,
+    classpath: &ClasspathData,
+    custom_jvm_args: &[String],
+    custom_game_args: &[String],
+    features: &[&str],
+    extra_game_args: &[String],
     logs: bool,
 ) -> LaunchArguments {
     let mut jvm_args = Vec::new();
@@ -63,11 +97,11 @@ pub fn build_arguments(
 
     if let Some(arguments_obj) = version_data.version_json.get("arguments") {
         if let Some(jvm_value) = arguments_obj.get("jvm") {
-            parse_argument_list(jvm_value, context, &mut jvm_args);
+            parse_argument_list_with_features(jvm_value, context, features, &mut jvm_args);
         }
 
         if let Some(game_value) = arguments_obj.get("game") {
-            parse_argument_list(game_value, context, &mut game_args);
+            parse_argument_list_with_features(game_value, context, features, &mut game_args);
         }
     } else if let Some(minecraft_args_str) = version_data
         .version_json
@@ -81,11 +115,11 @@ pub fn build_arguments(
         && let Some(loader_args) = loader_json.get("arguments")
     {
         if let Some(jvm_value) = loader_args.get("jvm") {
-            parse_argument_list(jvm_value, context, &mut jvm_args);
+            parse_argument_list_with_features(jvm_value, context, features, &mut jvm_args);
         }
 
         if let Some(game_value) = loader_args.get("game") {
-            parse_argument_list(game_value, context, &mut game_args);
+            parse_argument_list_with_features(game_value, context, features, &mut game_args);
         }
     }
 
@@ -120,6 +154,7 @@ pub fn build_arguments(
     }
 
     jvm_args.extend(custom_jvm_args.iter().cloned());
+    game_args.extend(extra_game_args.iter().cloned());
     game_args.extend(custom_game_args.iter().cloned());
 
     LaunchArguments {

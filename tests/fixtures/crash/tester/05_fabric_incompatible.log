@@ -1,0 +1,5 @@
+[09:12:44] [main/INFO]: Loading Minecraft 1.20.4 with Fabric Loader 0.15.11
+[09:12:45] [main/ERROR]: Incompatible mod set!
+
+A potential solution has been determined: Install Minecraft version 1.20.1 or later, or remove or update the mod 'Lithium Plus' (lithiumplus) to a compatible version.
+  - Mod 'Lithium Plus' (lithiumplus) 2.1.0 requires version 1.20.1 or later of minecraft, which is incompatible with 1.20.4!

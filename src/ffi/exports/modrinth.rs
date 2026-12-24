@@ -2,6 +2,18 @@
 
 use super::helpers::*;
 #[cfg(feature = "modrinth")]
+fn install_params_arg(
+    ptr: *const c_char,
+) -> Result<crate::extra::modrinth::dto::InstallParams, String> {
+    let raw = unsafe { cstr_to_string(ptr) }?;
+    let mut params: crate::extra::modrinth::dto::InstallParams =
+        serde_json::from_str(&raw).map_err(|e| format!("invalid params json: {e}"))?;
+    params.game_path = params.game_path.map(musutils::fs::expand);
+    params.install_dir = params.install_dir.map(musutils::fs::expand);
+    Ok(params)
+}
+
+#[cfg(feature = "modrinth")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rmlib_modrinth_search(params_json: *const c_char) -> *mut c_char {
     catch_cstr(|| {
@@ -169,9 +181,7 @@ pub unsafe extern "C" fn rmlib_modrinth_install(
 ) -> *mut c_char {
     catch_cstr(|| {
         let id = unsafe { cstr_to_string(id_or_slug) }?;
-        let raw = unsafe { cstr_to_string(params_json) }?;
-        let params: crate::extra::modrinth::dto::InstallParams =
-            serde_json::from_str(&raw).map_err(|e| format!("invalid params json: {e}"))?;
+        let params = install_params_arg(params_json)?;
         let r = block_on(crate::extra::modrinth::install::install_project(
             &id, &params,
         ))
@@ -188,9 +198,7 @@ pub unsafe extern "C" fn rmlib_modrinth_install_version(
 ) -> *mut c_char {
     catch_cstr(|| {
         let id = unsafe { cstr_to_string(version_id) }?;
-        let raw = unsafe { cstr_to_string(params_json) }?;
-        let params: crate::extra::modrinth::dto::InstallParams =
-            serde_json::from_str(&raw).map_err(|e| format!("invalid params json: {e}"))?;
+        let params = install_params_arg(params_json)?;
         let r = block_on(crate::extra::modrinth::install::install_version(
             &id, &params,
         ))
@@ -207,9 +215,7 @@ pub unsafe extern "C" fn rmlib_modrinth_install_from_hash(
 ) -> *mut c_char {
     catch_cstr(|| {
         let h = unsafe { cstr_to_string(hash) }?;
-        let raw = unsafe { cstr_to_string(params_json) }?;
-        let params: crate::extra::modrinth::dto::InstallParams =
-            serde_json::from_str(&raw).map_err(|e| format!("invalid params json: {e}"))?;
+        let params = install_params_arg(params_json)?;
         let r = block_on(crate::extra::modrinth::install::install_from_hash(
             &h, &params,
         ))
@@ -230,13 +236,11 @@ pub unsafe extern "C" fn rmlib_modrinth_install_datapack(
         let id = unsafe { cstr_to_string(id_or_slug) }?;
         let world = unsafe { cstr_to_string(world_name) }?;
         let gp = unsafe { cstr_to_string(game_path) }?;
-        let raw = unsafe { cstr_to_string(params_json) }?;
-        let params: crate::extra::modrinth::dto::InstallParams =
-            serde_json::from_str(&raw).map_err(|e| format!("invalid params json: {e}"))?;
+        let params = install_params_arg(params_json)?;
         let r = block_on(crate::extra::modrinth::install::install_datapack(
             &id,
             &world,
-            std::path::Path::new(&gp),
+            &musutils::fs::expand(&gp),
             &params,
         ))
         .map_err(|e| e.to_string())?;
@@ -252,8 +256,8 @@ pub unsafe extern "C" fn rmlib_modrinth_install_mrpack(
 ) -> *mut std::ffi::c_char {
     use super::helpers::*;
     catch_cstr(|| {
-        let archive = std::path::PathBuf::from(unsafe { cstr_to_string(archive) }?);
-        let game_dir = std::path::PathBuf::from(unsafe { cstr_to_string(game_dir) }?);
+        let archive = musutils::fs::expand(unsafe { cstr_to_string(archive) }?);
+        let game_dir = musutils::fs::expand(unsafe { cstr_to_string(game_dir) }?);
         let paths = block_on(crate::extra::modrinth::install_mrpack(&archive, &game_dir))
             .map_err(|e| e.to_string())?;
         json_out(&paths)

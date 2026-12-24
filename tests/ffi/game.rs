@@ -28,6 +28,7 @@ fn options(dir: &TempDir, java_path: &str) -> CString {
         "versions_path": dir.join("versions"),
         "assets_path": dir.join("assets"),
         "libs_path": dir.join("libs"),
+        "game_path": dir.path(),
         "spawn_path": dir.path(),
         "java_path": java_path,
         "capture_output": true,
@@ -86,5 +87,34 @@ fn ffi_game_null_handle() {
         unsafe { rmlib_game_wait(std::ptr::null(), std::ptr::null_mut()) },
         -1
     );
+    assert_eq!(
+        unsafe { rmlib_game_try_wait(std::ptr::null(), std::ptr::null_mut()) },
+        -1
+    );
     unsafe { rmlib_game_free(std::ptr::null_mut()) };
+}
+
+#[test]
+fn ffi_game_try_wait_reports_exit() {
+    let dir = TempDir::new("ffi_game_try_wait");
+    let opts = options(&dir, "hostname");
+    let game = unsafe { rmlib_spawn_client(opts.as_ptr()) };
+    assert!(!game.is_null(), "spawn failed: {:?}", unsafe {
+        take_error()
+    });
+
+    let started = std::time::Instant::now();
+    let mut code = 0;
+    let result = loop {
+        match unsafe { rmlib_game_try_wait(game, &mut code) } {
+            0 if started.elapsed().as_secs() < 30 => {
+                assert_eq!(code, 0, "exit_code is written only after the exit");
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            result => break result,
+        }
+    };
+    assert_eq!(result, 1);
+    assert_ne!(code, 0);
+    unsafe { rmlib_game_free(game) };
 }

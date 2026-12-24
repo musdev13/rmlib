@@ -7,7 +7,7 @@ The configuration file is a small JSON document stored under the platform config
 - Linux / macOS: `~/.config/rml/paths.json`
 - Windows: `%APPDATA%\rml\paths.json`
 
-It contains five string fields:
+It contains these string fields:
 
 ```json
 {
@@ -15,7 +15,8 @@ It contains five string fields:
   "assets_path": "~/rml/assets",
   "libs_path": "~/rml/libs",
   "auth_path": "~/rml/auth",
-  "runtime_path": "~/rml/runtime"
+  "runtime_path": "~/rml/runtime",
+  "instances_path": "~/rml/instances"
 }
 ```
 
@@ -29,7 +30,8 @@ rmlib = { git = "https://github.com/musdev13/rmlib", default-features = false, f
 ```
 
 ```rust
-use rmlib::core::config::{init, Paths, check_config, get_versions_path, get_libs_path, get_assets_path, get_auth_path, get_runtime_path};
+use rmlib::core::config::{init, Paths, check_config, get_versions_path, get_libs_path, get_assets_path, get_auth_path, get_runtime_path, try_get_runtime_path};
+use rmlib::core::config::{configured_instances_path, path_overrides, set_path, set_path_overrides, PathOverrides, PATH_KEYS};
 ```
 
 ## `DEFAULT_PATHS_CONFIG`
@@ -46,7 +48,8 @@ The default configuration content, as a `serde_json::Value`:
   "assets_path": "~/rml/assets",
   "libs_path": "~/rml/libs",
   "auth_path": "~/rml/auth",
-  "runtime_path": "~/rml/runtime"
+  "runtime_path": "~/rml/runtime",
+  "instances_path": "~/rml/instances"
 }
 ```
 
@@ -57,6 +60,41 @@ use rmlib::core::config::DEFAULT_PATHS_CONFIG;
 
 let pretty = serde_json::to_string_pretty(&*DEFAULT_PATHS_CONFIG).unwrap();
 ```
+
+## Path overrides
+
+```rust
+pub struct PathOverrides {
+    pub versions: Option<PathBuf>,
+    pub libs: Option<PathBuf>,
+    pub assets: Option<PathBuf>,
+    pub auth: Option<PathBuf>,
+    pub runtime: Option<PathBuf>,
+    pub instances: Option<PathBuf>,
+}
+
+pub fn set_path_overrides(overrides: PathOverrides)
+pub fn path_overrides() -> PathOverrides
+```
+
+Directories used instead of those in `paths.json` by the whole process, without changing the file. Empty by default. `Paths::load`, `get_instances_path` and everything built on them apply them; `Paths::configured()` and `configured_instances_path()` return the values of the file alone. Directories set in an instance's `rml.json` still win. `rmlib` reads no environment variables for this.
+
+## `set_path`
+
+```rust
+pub const PATH_KEYS: [&str; 6] // versions_path, assets_path, libs_path, auth_path, runtime_path, instances_path
+pub fn set_path(key: &str, value: Option<&str>) -> Result<(), ConfigError>
+```
+
+Writes one key of `paths.json` atomically; `None` puts the default back. The file is created with the defaults if absent, and unknown keys are kept. A key not in `PATH_KEYS` is `ConfigError::InvalidKeyPath`; an empty value, or a file that is not a JSON object, is `ConfigError::TypeMismatch`. No files are moved.
+
+## `get_instances_path`
+
+```rust
+pub fn get_instances_path() -> Result<String, ConfigError>
+```
+
+`instances_path` from `paths.json`, or `~/rml/instances` when the file or the key is absent. The key is optional: `Paths` does not carry it and existing files stay valid.
 
 ## `Paths`
 
@@ -193,51 +231,49 @@ rmlib::core::config::init(false);
 ## `get_versions_path`
 
 ```rust
-pub fn get_versions_path() -> String
+pub fn get_versions_path() -> Result<String, ConfigError>
 ```
 
-Shorthand for `Paths::load().unwrap().versions`.
-
-**Panics** if the configuration cannot be loaded. Use `Paths::load()` if you need the error.
+Shorthand for `Paths::load()?.versions`.
 
 ```rust
-let versions = rmlib::core::config::get_versions_path();
+let versions = rmlib::core::config::get_versions_path()?;
 ```
 
 ## `get_libs_path`
 
 ```rust
-pub fn get_libs_path() -> String
+pub fn get_libs_path() -> Result<String, ConfigError>
 ```
 
-Shorthand for `Paths::load().unwrap().libs`. Panics on failure.
+Shorthand for `Paths::load()?.libs`.
 
 ```rust
-let libs = rmlib::core::config::get_libs_path();
+let libs = rmlib::core::config::get_libs_path()?;
 ```
 
 ## `get_assets_path`
 
 ```rust
-pub fn get_assets_path() -> String
+pub fn get_assets_path() -> Result<String, ConfigError>
 ```
 
-Shorthand for `Paths::load().unwrap().assets`. Panics on failure.
+Shorthand for `Paths::load()?.assets`.
 
 ```rust
-let assets = rmlib::core::config::get_assets_path();
+let assets = rmlib::core::config::get_assets_path()?;
 ```
 
 ## `get_auth_path`
 
 ```rust
-pub fn get_auth_path() -> String
+pub fn get_auth_path() -> Result<String, ConfigError>
 ```
 
-Shorthand for `Paths::load().unwrap().auth`. Panics on failure.
+Shorthand for `Paths::load()?.auth`.
 
 ```rust
-let auth = rmlib::core::config::get_auth_path();
+let auth = rmlib::core::config::get_auth_path()?;
 ```
 
 ## `get_runtime_path`
@@ -246,11 +282,15 @@ let auth = rmlib::core::config::get_auth_path();
 pub fn get_runtime_path() -> String
 ```
 
-Shorthand for `Paths::load().unwrap().runtime`. Panics on failure.
+Returns the `runtime_path` string from `paths.json`, where Java runtimes are installed. If the config cannot be read, returns the default `~/rml/runtime`. It does not panic.
+
+## `try_get_runtime_path`
 
 ```rust
-let runtime = rmlib::core::config::get_runtime_path();
+pub fn try_get_runtime_path() -> Result<String, ConfigError>
 ```
+
+Same value, but reports a broken config, like the other `get_*_path` functions.
 
 ## `check_config`
 
@@ -309,7 +349,7 @@ Functions that can fail return `musutils::fs::config::ConfigError`:
 | `ConfigError::Parse(_)` | The file is not valid JSON, or `DEFAULT_PATHS_CONFIG` failed to serialize (should not happen). |
 | `ConfigError::KeyNotFound(_)` | A required field is missing. `Paths::load` soft-migrates a missing `auth_path` and `runtime_path`; `check_config` reports a missing `auth_path`. |
 | `ConfigError::TypeMismatch { .. }` | A field exists but is not a string. |
-| `ConfigError::InvalidKeyPath(_)` | Not expected from this module. |
+| `ConfigError::InvalidKeyPath(_)` | `set_path` was given an unknown key. |
 
 ## See also
 

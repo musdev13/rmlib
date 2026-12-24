@@ -1,4 +1,5 @@
 pub mod client;
+mod download;
 pub mod dto;
 pub mod error;
 pub mod facets;
@@ -7,13 +8,16 @@ pub mod install;
 pub mod project;
 pub mod search;
 pub mod tag;
+mod update;
 pub mod user;
 pub mod version;
 
+pub use download::download_to_sha512;
 pub use dto::*;
 pub use error::ModrinthError;
 pub use facets::{
     FacetBuilder, build_query, normalize_limit, page_to_offset, search_index_from_str,
 };
-pub use install::install_mrpack;
+pub use install::{MrpackInfo, install_mrpack, install_mrpack_with, read_mrpack_info};
 pub use search::{SearchOptions, search};
+pub use update::latest_versions_from_hashes;

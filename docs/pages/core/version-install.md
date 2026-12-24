@@ -144,7 +144,7 @@ The settings of [`install`](#install) and [`install_with`](#install_with). Deriv
 | `versions_path` | Override the versions directory. `None` uses `versions_path` from `paths.json`. |
 | `libs_path` | Override the libraries directory. `None` uses `libs_path` from `paths.json`. |
 | `assets_path` | Override the assets directory. `None` uses `assets_path` from `paths.json`. |
-| `soft` | If `true`, skip files that already exist; the client JAR is also checked by its SHA-1. If `false`, redownload everything. |
+| `soft` | If `true`, skip files that already exist; the client JAR is also checked by its SHA-1. If `false`, redownload everything except the unchanged files of a Mojang Java runtime. |
 | `iclient` | Download the client JAR. |
 | `ilibs` | Download libraries and extract natives. |
 | `iassets` | Download the asset index and asset objects. |
@@ -414,11 +414,11 @@ Steps:
 2. Creates `assets_path/indexes/` and `assets_path/objects/`.
 3. If the index file does not exist, downloads it from `assetIndex.url` (SHA-1-verified via the `assetIndex.sha1` field).
 4. Parses the index, iterates `objects`, and downloads each object from `resources.download.minecraft.net/<first-2-chars-of-hash>/<hash>` into `objects/<first-2>/<hash>`.
-5. For legacy versions (`assets == "legacy"` or `assets == "pre-1.6"`), copies each object into `assets/virtual/legacy/<resource_name>`.
+5. For 1.6–1.7.2 (`assets == "legacy"`), copies each object into `assets/virtual/legacy/<resource_name>`. Assets of versions before 1.6 (`assets == "pre-1.6"`) are copied into the game directory by [`spawn_client`](run/command.md#spawn_client).
 
 Returns:
 
-- `Ok(())` — everything downloaded (and legacy copies succeeded).
+- `Ok(())` — everything downloaded (and legacy copies succeeded). Copies with the right SHA-1 are not written again.
 - `Err(Vec<HttpError>)` — one entry per failed object download (and, if the index cannot be downloaded, one entry for the index).
 
 ```rust
@@ -470,7 +470,7 @@ let _ = process_assets(&version_json, &assets, 350, true).await;
 
 ## Verify and repair an installed version
 
-`verify_installation(version_id, versions, libs, assets, repair)` checks the client JAR and library hashes from the installed version JSON, plus asset object hashes from the local asset index. It reports missing and corrupt paths. When `repair` is `true`, it runs only the affected client, library or asset install stages, then checks again; any remaining problem stays in the returned report.
+`verify_installation(version_id, versions, libs, assets, repair)` checks the client JAR and library hashes from the installed version JSON, plus asset object hashes from the local asset index. For 1.6-1.7.2 it also checks the copies in `assets/virtual/legacy`: these versions read them and not the objects. It reports missing and corrupt paths. When `repair` is `true`, it runs only the affected client, library or asset install stages, then checks again; any remaining problem stays in the returned report.
 
 The CLI exposes the same operation as `rml verify <VERSION_ID> [--repair]`; the FFI export is `rmlib_version_verify_installation`.
 

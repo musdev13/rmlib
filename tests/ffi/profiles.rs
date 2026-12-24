@@ -251,3 +251,26 @@ fn ffi_profile_refresh_ms_without_refresh_token_sets_error() {
     let err = unsafe { take_error() }.expect("last_error");
     assert!(err.contains("no refresh token"), "unexpected error: {err}");
 }
+
+#[test]
+fn ffi_profile_dir_expands_tilde() {
+    let home = TempDir::new("ffi_prof_tilde");
+    let _guard = HomeGuard::new(home.path());
+
+    let dir = CString::new("~/rml/auth").unwrap();
+    let kind = CString::new("ely").unwrap();
+    let json = profile_json();
+    let path = unsafe {
+        take_string(rmlib_profile_save_at(
+            dir.as_ptr(),
+            kind.as_ptr(),
+            json.as_ptr(),
+        ))
+    }
+    .expect("save should return path");
+    assert!(std::path::Path::new(&path).starts_with(home.path()));
+
+    let user = CString::new("Musek").unwrap();
+    let loaded = unsafe { take_string(rmlib_profile_load(kind.as_ptr(), user.as_ptr())) };
+    assert!(loaded.is_some(), "the default auth_path is the same folder");
+}

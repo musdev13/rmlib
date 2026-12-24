@@ -53,7 +53,11 @@ pub unsafe extern "C" fn rmlib_get_auth_path() -> *mut c_char {
 #[cfg(feature = "core")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rmlib_get_runtime_path() -> *mut c_char {
-    catch_cstr(|| Ok(string_to_c(crate::core::config::get_runtime_path())))
+    catch_cstr(|| {
+        Ok(string_to_c(
+            crate::core::config::try_get_runtime_path().map_err(|e| e.to_string())?,
+        ))
+    })
 }
 
 #[cfg(feature = "core")]

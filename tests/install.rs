@@ -478,6 +478,34 @@ async fn install_with_progress_counts_failed_downloads() {
 }
 
 #[tokio::test]
+async fn install_with_reports_the_java_stage_once() {
+    let dir = TempDir::new("install_events_java");
+    let version_json = serde_json::json!({
+        "id": "1.20.1",
+        "mainClass": "Main",
+        "javaVersion": { "component": "../java", "majorVersion": 21 }
+    });
+    let opts = InstallOptions {
+        ilibs: false,
+        ijava: true,
+        runtime_path: Some(dir.join("runtime")),
+        ..local_install(&dir, &version_json)
+    };
+    let events = std::sync::Mutex::new(Vec::new());
+
+    let err = install_with(&opts, |e| events.lock().unwrap().push(e))
+        .await
+        .unwrap_err();
+
+    assert!(matches!(err, ErrorType::Java(_)), "got: {err}");
+    let java = InstallEvent::Stage {
+        stage: InstallStage::Java,
+    };
+    let events = events.into_inner().unwrap();
+    assert_eq!(events.iter().filter(|e| **e == java).count(), 1);
+}
+
+#[tokio::test]
 async fn install_with_error_stops_after_resolve() {
     let dir = TempDir::new("install_events_no_source");
     let opts = InstallOptions {
@@ -544,6 +572,28 @@ async fn rejects_invalid_assets_and_unsafe_ids() {
         );
     }
 }
+#[tokio::test]
+async fn only_legacy_assets_are_copied_by_name() {
+    use rmlib::core::version::install::process_assets;
+    let hash = "a9993e364706816aba3e25717850c26c9cd0d89d";
+    for (index, copied) in [("legacy", true), ("pre-1.6", false), ("1.7.4", false)] {
+        let tmp = TempDir::new("named_assets");
+        let root = tmp.path();
+        write_file(&root.join(format!("objects/a9/{hash}")), b"abc");
+        write_file(
+            &root.join(format!("indexes/{index}.json")),
+            serde_json::json!({"objects":{"icons/a.png":{"hash":hash}}})
+                .to_string()
+                .as_bytes(),
+        );
+        let version = serde_json::json!({"assets":index,"assetIndex":{"id":index}});
+
+        process_assets(&version, root, 1, true).await.unwrap();
+
+        let named = root.join("virtual/legacy/icons/a.png");
+        assert_eq!(named.is_file(), copied, "{index}");
+    }
+}
 #[cfg(target_os = "linux")]
 #[test]
 fn extracts_only_selected_natives() {
@@ -557,4 +607,31 @@ fn extracts_only_selected_natives() {
     json["libraries"][0]["extract"] = serde_json::json!({"exclude":["libx"]});
     extract_version_natives(&json, root, "v2").unwrap();
     assert!(!root.join("natives/v2/libx.so.1").exists());
+}
+
+#[tokio::test]
+async fn legacy_assets_are_copied_only_when_changed() {
+    use rmlib::core::version::install::process_assets;
+    let tmp = TempDir::new("legacy_copies");
+    let root = tmp.path();
+    let hash = "a9993e364706816aba3e25717850c26c9cd0d89d";
+    write_file(&root.join(format!("objects/a9/{hash}")), b"abc");
+    let index = serde_json::json!({"objects":{"a.png":{"hash":hash},"b.png":{"hash":hash}}});
+    write_file(
+        &root.join("indexes/legacy.json"),
+        index.to_string().as_bytes(),
+    );
+    let version = serde_json::json!({"assets":"legacy"});
+    let [kept, changed] = ["a.png", "b.png"].map(|name| root.join("virtual/legacy").join(name));
+    process_assets(&version, root, 1, true).await.unwrap();
+    let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+    let file = fs::File::options().write(true).open(&kept).unwrap();
+    file.set_modified(old).unwrap();
+    drop(file);
+    fs::write(&changed, "xyz").unwrap();
+
+    process_assets(&version, root, 1, true).await.unwrap();
+
+    assert_eq!(fs::metadata(&kept).unwrap().modified().unwrap(), old);
+    assert_eq!(fs::read(&changed).unwrap(), b"abc");
 }

@@ -23,6 +23,7 @@ where
             opts.libs_path.clone(),
             opts.assets_path.clone(),
         )?;
+    let _lock = crate::core::dir_lock::shared(&[&versions, &libs, &assets]).await;
     let version_path = crate::core::version::install::prepare_version_files(
         &versions,
         &libs,
@@ -99,9 +100,6 @@ where
 
     let mut java_error = None;
     if opts.ijava {
-        on_event(InstallEvent::Stage {
-            stage: InstallStage::Java,
-        });
         let runtime_path = match &opts.runtime_path {
             Some(path) => Ok(musutils::fs::expand(path)),
             // Only the Java stage fails: the other paths may be given without a config

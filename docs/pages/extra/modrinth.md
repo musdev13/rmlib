@@ -142,6 +142,10 @@ if let Some(v) = version::select_compatible_version(&versions, Some("1.21.1"), S
 }
 ```
 
+`versions_from_hashes(&[sha1])` identifies many files at once, and `latest_versions_from_hashes(&[sha1], &loaders, &game_versions, &channels)` returns the newest fitting version of each file's project (the bulk `version_files` endpoints).
+
+The environment variable `RML_MODRINTH_API` sends API requests to another server instead of `API_BASE`, for tests and proxies. Do not set it to a server you do not trust: it decides which files get installed.
+
 ## Users, teams, tags
 
 ```rust
@@ -216,6 +220,18 @@ If the target file exists:
 
 Downloads are verified against SHA-1 and SHA-512 from the API, then written atomically — a failed download never leaves a partial file.
 
+### Timeouts and retries
+
+API requests are limited to 30 seconds. File downloads (including `.mrpack` files) have no total time limit: connecting is limited to 10 seconds and a silent transfer to 30 seconds. Network errors, hash mismatches, `408`, `429` and `5xx` responses are retried up to 3 times with growing pauses (`Retry-After` is honoured, up to 30 seconds). Other `4xx` responses are not retried, and a URL that returns wrong content is retried only once. For `.mrpack` entries every URL in `downloads` is tried.
+
+### `download_to_sha512`
+
+```rust
+pub async fn download_to_sha512(url: &str, path: &Path, expected: &str) -> Result<(), ModrinthError>
+```
+
+Downloads one file with the rules above. `path` is replaced only by a complete file whose SHA-512 matches.
+
 ```rust
 use rmlib::extra::modrinth::{install, InstallParams};
 use rmlib::extra::modrinth::dto::VersionType;
@@ -244,6 +260,10 @@ use rmlib::extra::modrinth::install::install_datapack;
 
 let result = install_datapack("terralith", "MyWorld", std::path::Path::new("./game"), &params).await?;
 ```
+
+Modrinth lists data packs as projects of type `mod` with `datapack` among their loaders. Only versions with that loader are considered, so a project that also ships Fabric or NeoForge jars installs its data pack; `loader` in `InstallParams` is ignored. A project without a data pack is rejected with `UnsupportedContentType`.
+
+Required dependencies of a data pack are not installed: with `install_required_dependencies` they are listed in `skipped`. The other install functions reject a version that is only a data pack, unless `install_dir` is set: it would not work in `mods/`.
 
 The world directory must already exist; the module does not create a fake save. An invalid world name (empty, `.`, `..`, containing `/` or `\`) is rejected.
 
@@ -321,4 +341,6 @@ HTTP 4xx/5xx are converted from Modrinth's JSON error body into `Api { code, des
 - [FFI — Modrinth](../ffi/modrinth.md)
 ## Modrinth modpacks
 
-`install_mrpack(archive, game_dir)` reads a `.mrpack` manifest, downloads supported client files, verifies declared SHA-1 hashes, and copies the configured overrides directory. Paths are validated against traversal before writing. The matching CLI command is `rml modrinth install-mrpack`.
+`install_mrpack(archive, game_dir)` reads a `.mrpack` manifest, downloads supported client files, verifies the declared SHA-1, SHA-256 and SHA-512 hashes, copies the configured overrides directory and then `client-overrides` on top of it. All paths are validated against traversal before anything is downloaded, and a pack listing the same path twice (ignoring ASCII case) is rejected. Up to 8 files are downloaded at a time and streamed to disk; the returned paths follow the manifest order, then the overrides. A failure stops the remaining downloads; files already completed stay. The matching CLI command is `rml modrinth install-mrpack`.
+
+`install_mrpack_with(archive, game_dir, on_progress)` also reports `(done, total)` downloads. `read_mrpack_info(archive)` returns the pack `name`, `version_id` and `dependencies` without downloading anything.

@@ -1,0 +1,6 @@
+[07:45:00] [main/INFO]: Loading Minecraft 1.20.1 with Fabric Loader 0.15.7
+[07:45:02] [main/WARN]: Mixin config 'foo.mixins.json' declares an unused mixin, ignoring
+[07:45:04] [main/WARN]: Unknown option 'warnOnDuplicate' in config, using default
+[07:45:06] [main/WARN]: Duplicate entry found in resourcepack config, first one wins
+[07:45:08] [main/WARN]: invalid JVM option ignored: -XX:+UnlockExperimentalVMOptions
+[07:45:12] [main/INFO]: Stopping!

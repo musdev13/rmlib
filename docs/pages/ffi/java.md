@@ -104,10 +104,12 @@ Installs the selected runtime, skipping downloads when the installed files pass
 the manager's local verification.
 
 ```json
-{"component":"java-runtime-gamma","major":21,"runtime_path":null}
+{"component":"java-runtime-delta","major":21,"runtime_path":null}
 ```
 
-Returns JSON with `executable` and `already_installed`; returns `NULL` on error.
+Returns JSON with `executable` and `already_installed`; returns `NULL` on error,
+also when `component` is a Java of another `major`. Without `major`, it is taken from
+a standard `component`, else it is `8`.
 Install progress uses the standard event callback.
 
 ## `rmlib_java_install_for_version`
@@ -147,14 +149,15 @@ char *rmlib_java_verify(
 );
 ```
 
-Checks the install marker, Java executable and release metadata. Set `repair` to
-`true` to reinstall a damaged managed runtime. Pass `major` when runtime metadata
+Checks the install marker, Java executable, release metadata and the SHA-1 of every
+file of a Mojang build. Set `repair` to `true` to download the damaged files of a
+managed runtime again. Pass `major` when runtime metadata
 is missing and the component name does not identify a standard Java major.
 Repairs can choose `"provider": "mojang"`, `"adoptium"` or `"openjdk"`; omitted
 provider defaults to Mojang.
 
 ```json
-{"name":"java-runtime-gamma","runtime_path":null,"repair":true,"major":21}
+{"name":"java-runtime-delta","runtime_path":null,"repair":true,"major":21}
 ```
 
 Returns JSON with `name`, `missing`, `corrupt` and `repaired`; returns `NULL` on

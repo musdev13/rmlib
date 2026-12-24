@@ -5,8 +5,11 @@ use serde_json::{Value, json};
 
 use musutils::fs::config::{Config, ConfigError};
 
+use super::overrides::path_overrides;
+
 const DEFAULT_AUTH_PATH: &str = "~/rml/auth";
-const DEFAULT_RUNTIME_PATH: &str = "~/rml/runtime";
+pub(crate) const DEFAULT_RUNTIME_PATH: &str = "~/rml/runtime";
+pub(crate) const DEFAULT_INSTANCES_PATH: &str = "~/rml/instances";
 
 pub static DEFAULT_PATHS_CONFIG: LazyLock<Value> = LazyLock::new(|| {
     json!({
@@ -14,7 +17,8 @@ pub static DEFAULT_PATHS_CONFIG: LazyLock<Value> = LazyLock::new(|| {
         "assets_path": "~/rml/assets",
         "libs_path": "~/rml/libs",
         "auth_path": DEFAULT_AUTH_PATH,
-        "runtime_path": DEFAULT_RUNTIME_PATH
+        "runtime_path": DEFAULT_RUNTIME_PATH,
+        "instances_path": DEFAULT_INSTANCES_PATH
     })
 });
 
@@ -39,7 +43,26 @@ pub struct Paths {
 }
 
 impl Paths {
+    /// The directories of `paths.json` with the [`PathOverrides`](super::PathOverrides).
     pub fn load() -> Result<Self, ConfigError> {
+        let mut paths = Self::configured()?;
+        let overrides = path_overrides();
+        for (value, replacement) in [
+            (&mut paths.versions, overrides.versions),
+            (&mut paths.libs, overrides.libs),
+            (&mut paths.assets, overrides.assets),
+            (&mut paths.auth, overrides.auth),
+            (&mut paths.runtime, overrides.runtime),
+        ] {
+            if let Some(replacement) = replacement {
+                *value = replacement.to_string_lossy().into_owned();
+            }
+        }
+        Ok(paths)
+    }
+
+    /// The directories of `paths.json` alone.
+    pub fn configured() -> Result<Self, ConfigError> {
         let cfg = match Config::load(APP_NAME, FILE_NAME) {
             Ok(c) => c,
             Err(ConfigError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {

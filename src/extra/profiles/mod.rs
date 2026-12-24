@@ -1,9 +1,11 @@
+mod account;
 mod dto;
 mod error;
 mod instance;
 mod refresh;
 mod store;
 
+pub use account::{Account, AccountWarning, DEFAULT_USERNAME, find_profile};
 pub use dto::{Profile, ProfileKind};
 pub use error::ProfileError;
 pub use instance::{

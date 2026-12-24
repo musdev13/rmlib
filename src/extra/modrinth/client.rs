@@ -4,21 +4,37 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 use super::error::ModrinthError;
+#[cfg(test)]
+pub(crate) use crate::core::download::download_client;
 
 pub const API_BASE: &str = "https://api.modrinth.com/v2";
+
+const USER_AGENT: &str = concat!(
+    "musdev13/rmlib/",
+    env!("CARGO_PKG_VERSION"),
+    " (https://github.com/musdev13/rmlib)"
+);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Another server to send API requests to, for tests and proxies.
+const API_BASE_VARIABLE: &str = "RML_MODRINTH_API";
+
+pub(crate) fn api_base() -> String {
+    std::env::var(API_BASE_VARIABLE)
+        .ok()
+        .filter(|base| !base.is_empty())
+        .map(|base| base.trim_end_matches('/').to_string())
+        .unwrap_or_else(|| API_BASE.to_string())
+}
 
 static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 
 pub(crate) fn client() -> &'static reqwest::Client {
     CLIENT.get_or_init(|| {
         reqwest::Client::builder()
-            .user_agent(concat!(
-                "musdev13/rmlib/",
-                env!("CARGO_PKG_VERSION"),
-                " (https://github.com/musdev13/rmlib)"
-            ))
+            .user_agent(USER_AGENT)
             .timeout(Duration::from_secs(30))
-            .connect_timeout(Duration::from_secs(10))
+            .connect_timeout(CONNECT_TIMEOUT)
             .build()
             .unwrap_or_else(|_| reqwest::Client::new())
     })
@@ -28,7 +44,7 @@ pub(crate) async fn get_json<T: DeserializeOwned>(
     path: &str,
     query: &[(&str, String)],
 ) -> Result<T, ModrinthError> {
-    let url = format!("{API_BASE}{path}");
+    let url = format!("{}{path}", api_base());
     let mut req = client().get(&url);
     if !query.is_empty() {
         req = req.query(query);

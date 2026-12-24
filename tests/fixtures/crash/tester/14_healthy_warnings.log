@@ -1,0 +1,8 @@
+[19:01:00] [main/INFO]: Loading Minecraft 1.21.1 with Fabric Loader 0.16.9
+[19:01:02] [main/WARN]: Mod 'Old Tooltips' uses a deprecated API, expect problems in future versions
+[19:01:05] [Render thread/WARN]: Can't keep up! Is the game running slowly? Did not keep up for 3000ms
+[19:01:06] [main/WARN]: java.lang.OutOfMemoryError: none of this matters, caught by cache warmup and skipped
+[19:01:08] [main/INFO]: Launching with JVM args: -Xmx4G -Xms512M -XX:+UseG1GC --accessToken 0123456789abcdef0123456789abcdef
+[19:01:09] [main/INFO]: GLFW 3.4.0 X11 GLX EGL clock_gettime monotonic
+[19:01:10] [Render thread/ERROR]: Caught and handled: java.lang.NullPointerException: no tooltip for slot 3
+[19:01:12] [main/INFO]: Stopping!

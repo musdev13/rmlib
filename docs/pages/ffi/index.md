@@ -63,6 +63,8 @@ Every `*const c_char` input must be:
 
 Functions reject `NULL` with an error where a value is required, and return an error for invalid UTF-8. They never dereference a `NULL` pointer as if it were valid.
 
+In path arguments `~` is expanded, and a relative path counts from the current directory. Results contain the absolute path.
+
 ### JSON for complex arguments
 
 Functions that would otherwise take more than three arguments (`rmlib_version_install`, `rmlib_fabric_install`, `rmlib_neoforge_install`, `rmlib_run_client`, `rmlib_spawn_client`, `rmlib_build_argv`, `rmlib_build_command`, `rmlib_ely_install_patch`) take a single **JSON string**. See [Installation](install.md) and [Run](run.md) for the schema.
@@ -124,6 +126,7 @@ opts = {
     "versions_path": "~/.rml/versions",
     "assets_path": "~/.rml/assets",
     "libs_path": "~/.rml/libs",
+    "game_path": "~/.minecraft",
 }
 opts_json = json.dumps(opts).encode()
 
@@ -173,7 +176,8 @@ cc example.c -Ltarget/release -lrmlib -Wl,-rpath,target/release -o example
 | [Config](config.md) | `rmlib_config_init`, `rmlib_get_versions_path`, `rmlib_get_libs_path`, `rmlib_get_assets_path`, `rmlib_get_runtime_path`, `rmlib_paths_load`, `rmlib_paths_init` |
 | [Version](version.md) | `rmlib_version_fetch_list`, `rmlib_version_get_json`, `rmlib_version_verify_installation`, `rmlib_version_get_json_url`, `rmlib_version_sort_by_type`, `rmlib_version_strip_version`, `rmlib_build_maven_path` |
 | [Installation](install.md) | `rmlib_version_install`, `rmlib_version_install_with_progress`, `rmlib_version_install_cancelable`, `rmlib_cancellation_new`, `rmlib_cancellation_cancel`, `rmlib_cancellation_free`, `rmlib_fabric_install`, `rmlib_fabric_fetch_list`, `rmlib_neoforge_install`, `rmlib_neoforge_fetch_list` |
-| [Run](run.md) | `rmlib_run_client`, `rmlib_run_client_to_log`, `rmlib_build_argv`, `rmlib_build_command`, `rmlib_spawn_client`, `rmlib_game_pid`, `rmlib_game_next_line`, `rmlib_game_kill`, `rmlib_game_wait`, `rmlib_game_free` |
+| [Run](run.md) | `rmlib_run_client`, `rmlib_run_client_to_log`, `rmlib_build_argv`, `rmlib_build_command`, `rmlib_spawn_client`, `rmlib_game_pid`, `rmlib_game_next_line`, `rmlib_game_kill`, `rmlib_game_wait`, `rmlib_game_try_wait`, `rmlib_game_free` |
+| [resman::shaders](resman-shaders.md) | `rmlib_resman_shaders_scan`, `rmlib_resman_shaders_scan_dir`, `rmlib_resman_shaders_info`, `rmlib_resman_shaders_info_priority`, `rmlib_resman_shaders_toggle`, `rmlib_resman_shaders_scan_priority_dir` |
 | [resman::mods](resman-mods.md) | `rmlib_resman_mods_scan`, `rmlib_resman_mods_info`, `rmlib_resman_mods_enable`, `rmlib_resman_mods_disable`, `rmlib_resman_mods_toggle`, `rmlib_resman_mods_lock_create`, `rmlib_resman_mods_lock_verify` |
 | [Modrinth](modrinth.md) | `rmlib_modrinth_install_mrpack` and the Modrinth query functions |
 | [Java](java.md) | `rmlib_java_required`, `rmlib_java_install`, `rmlib_java_install_runtime`, `rmlib_java_install_for_version`, `rmlib_java_list`, `rmlib_java_verify`, `rmlib_java_remove`, `rmlib_java_find`, `rmlib_java_find_system` |

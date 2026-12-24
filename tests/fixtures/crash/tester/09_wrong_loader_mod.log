@@ -1,0 +1,4 @@
+[13:05:55] [main/INFO]: Loading Minecraft 1.21.1 with Fabric Loader 0.16.9
+[13:05:56] [main/ERROR]: Exception in thread "main" java.lang.NoClassDefFoundError: net/minecraftforge/fml/common/Mod
+	at java.base/java.lang.ClassLoader.defineClass1(Native Method)
+Caused by: java.lang.ClassNotFoundException: net.minecraftforge.fml.common.Mod

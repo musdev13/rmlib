@@ -12,7 +12,7 @@ pub(crate) fn default_auth_dir() -> Result<PathBuf, ConfigError> {
 
 fn resolve_auth_dir(auth_dir: Option<&Path>) -> Result<PathBuf, ProfileError> {
     match auth_dir {
-        Some(p) => Ok(p.to_path_buf()),
+        Some(p) => Ok(musutils::fs::expand(p)),
         None => Ok(default_auth_dir()?),
     }
 }
@@ -22,7 +22,9 @@ fn validate_username(username: &str) -> Result<(), ProfileError> {
         || username == "."
         || username == ".."
         || username.contains('/')
-        || username.contains('\\');
+        || username.contains('\\')
+        // `a:b` is an alternate stream of the file `a`
+        || (cfg!(windows) && username.contains(':'));
     if bad {
         return Err(ProfileError::Io(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,

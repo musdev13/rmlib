@@ -1,8 +1,8 @@
 use std::process::ExitStatus;
 
 use crate::core::run::GameStream;
-use crate::core::run::LaunchOptions;
-use crate::core::run::game_handle::spawn_client;
+use crate::core::run::game_handle::spawn_client_with;
+use crate::core::run::{LaunchExtras, LaunchOptions, build_argv_with};
 use std::path::Path;
 use tokio::io::AsyncWriteExt;
 
@@ -14,13 +14,21 @@ pub(crate) fn resolve_java_executable<'a>(custom: Option<&'a str>, fallback: &'a
 }
 
 pub async fn run_client(opts: &LaunchOptions) -> Result<ExitStatus, String> {
-    let argv = crate::core::run::build_argv(opts, false)?;
-    print_launch_info(opts, argv.first().map(String::as_str).unwrap_or("java"));
+    run_client_with(opts, &LaunchExtras::default()).await
+}
+
+/// [`run_client`] with [`LaunchExtras`].
+pub async fn run_client_with(
+    opts: &LaunchOptions,
+    extras: &LaunchExtras,
+) -> Result<ExitStatus, String> {
+    let argv = build_argv_with(opts, extras, false)?;
+    print_launch_info(opts, java_of(&argv, extras));
     println!(
         "{}: preparing launch sequence...",
         musutils::types::Status::Task.as_colored_str()
     );
-    let game = spawn_client(opts, false).await?;
+    let game = spawn_client_with(opts, extras, false).await?;
     println!(
         "{}: instance started successfully! Press Ctrl+C to exit.",
         musutils::types::Status::Ok.as_colored_str()
@@ -39,6 +47,16 @@ pub async fn run_client_to_log(
     opts: &LaunchOptions,
     log_path: &Path,
 ) -> Result<ExitStatus, String> {
+    run_client_to_log_with(opts, &LaunchExtras::default(), log_path).await
+}
+
+/// [`run_client_to_log`] with [`LaunchExtras`].
+pub async fn run_client_to_log_with(
+    opts: &LaunchOptions,
+    extras: &LaunchExtras,
+    log_path: &Path,
+) -> Result<ExitStatus, String> {
+    let log_path = musutils::fs::expand(log_path);
     if let Some(parent) = log_path.parent()
         && !parent.as_os_str().is_empty()
     {
@@ -46,12 +64,17 @@ pub async fn run_client_to_log(
             .await
             .map_err(|e| format!("could not create log directory: {e}"))?;
     }
-    let mut log = tokio::fs::File::create(log_path)
-        .await
-        .map_err(|e| format!("could not create log file: {e}"))?;
-    let argv = crate::core::run::build_argv(opts, false)?;
-    print_launch_info(opts, argv.first().map(String::as_str).unwrap_or("java"));
-    let game = spawn_client(opts, true).await?;
+    let argv = build_argv_with(opts, extras, false)?;
+    print_launch_info(opts, java_of(&argv, extras));
+    let game = spawn_client_with(opts, extras, true).await?;
+    let mut log = match tokio::fs::File::create(&log_path).await {
+        Ok(log) => log,
+        Err(error) => {
+            game.kill();
+            let _ = game.wait().await;
+            return Err(format!("could not create log file: {error}"));
+        }
+    };
     while let Some(line) = game.next_line().await {
         let stream = match line.stream {
             GameStream::Stdout => "stdout",
@@ -70,6 +93,12 @@ pub async fn run_client_to_log(
         .await
         .map_err(|e| format!("could not flush game log: {e}"))?;
     game.wait().await
+}
+
+// The wrapper stands before Java
+fn java_of<'a>(argv: &'a [String], extras: &LaunchExtras) -> &'a str {
+    let wrapper = extras.wrapper.as_deref().map_or(0, <[String]>::len);
+    argv.get(wrapper).map_or("java", String::as_str)
 }
 
 fn print_launch_info(opts: &LaunchOptions, java: &str) {

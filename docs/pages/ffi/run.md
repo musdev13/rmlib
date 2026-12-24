@@ -63,7 +63,7 @@ Builds the full `java` argument vector for a launch — same as `core::run::buil
 | `assets_path` | string | — | Assets directory. **Required**. |
 | `libs_path` | string | — | Libraries directory. **Required**. |
 | `native_path` | string | `""` | Natives directory. |
-| `game_path` | string | `""` | Game directory. |
+| `game_path` | string | `""` | Game directory. When empty, the current directory is used and a warning is printed to stderr, unless `logs` is `true`. |
 | `custom_jvm_args` | array of strings | `[]` | Extra JVM args. |
 | `custom_game_args` | array of strings | `[]` | Extra game args. |
 | `java_path` | string or `null` | `null` | Path to a Java executable (e.g. `/usr/lib/jvm/temurin-21/bin/java`). Becomes `argv[0]`; when absent or empty, the Java installed in `runtime_path` is used, then a fitting Java on the system, else `java` from `PATH`. |
@@ -204,6 +204,7 @@ Same as `rmlib_build_argv` (`logs` is ignored), plus:
 
 - Prints `preparing launch sequence...`, `spawn dir - …`, `spawning java process...`, `instance started successfully! Press Ctrl+C to exit.`, then waits for the process and prints the exit status.
 - If the command cannot be assembled (a `build_argv` error) or the Java executable (custom or from `PATH`) cannot be spawned, returns `-1`. Message via `rmlib_last_error`.
+- For versions before 1.6 copies their sounds to `<game_path>/resources` first, about 50 MB. Files that already exist are not replaced. `rmlib_build_argv` does not do this.
 - **Blocks** until the game process exits. This can be hours. Do not call it on a UI thread.
 
 ### Returns
@@ -211,7 +212,7 @@ Same as `rmlib_build_argv` (`logs` is ignored), plus:
 | Value | Meaning |
 |---|---|
 | `0` | The game started and exited. Its own exit status is **not** reported — use `rmlib_spawn_client` and `rmlib_game_wait` if you need it. |
-| `-1` | Missing required JSON keys, JSON parse error, the command could not be assembled, `java` could not be spawned or waited for, or a panic. Message via `rmlib_last_error`. |
+| `-1` | Missing required JSON keys, JSON parse error, the command could not be assembled, sounds could not be copied, `java` could not be spawned or waited for, or a panic. Message via `rmlib_last_error`. |
 
 ### Example (Python)
 
@@ -250,7 +251,7 @@ rc = lib.rmlib_run_client(json.dumps(opts).encode())
 int32_t rmlib_run_client_to_log(const char *opts_json, const char *log_path);
 ```
 
-Like `rmlib_run_client`, but captures the game's stdout and stderr and writes them to `log_path` as `[stdout] ...` / `[stderr] ...` lines. It creates the parent directory when needed and blocks until the game exits. Returns `0` on success and `-1` on launch or log I/O errors; read the message with `rmlib_last_error`.
+Like `rmlib_run_client`, but captures the game's stdout and stderr and writes them to `log_path` as `[stdout] ...` / `[stderr] ...` lines. It expands `~`, creates the parent directory when needed and blocks until the game exits. The file is replaced once the game has started, so a failed launch keeps the previous log. Returns `0` on success and `-1` on launch or log I/O errors; read the message with `rmlib_last_error`.
 
 ## `rmlib_spawn_client`
 
@@ -260,7 +261,7 @@ typedef struct RmlibGame RmlibGame;
 RmlibGame *rmlib_spawn_client(const char *opts_json);
 ```
 
-Assembles the command (same as `rmlib_build_argv`), spawns a Java executable and returns a handle without waiting for the game to exit — same as `core::run::spawn_client`. Prints nothing.
+Assembles the command (same as `rmlib_build_argv`), spawns a Java executable and returns a handle without waiting for the game to exit — same as `core::run::spawn_client`. Prints nothing. For versions before 1.6 copies their sounds first, like `rmlib_run_client`.
 
 ### Options schema
 
@@ -277,7 +278,7 @@ With `"capture_output": true`, read the lines until `NULL`. Output uses a bounde
 | Case | Return value |
 |---|---|
 | Game started | An opaque handle (`RmlibGame *`). Must be freed with `rmlib_game_free`. |
-| The command could not be assembled, or `java` could not be spawned | `NULL`, message via `rmlib_last_error`. |
+| The command could not be assembled, sounds could not be copied, or `java` could not be spawned | `NULL`, message via `rmlib_last_error`. |
 
 ### Example (Python)
 
@@ -375,6 +376,24 @@ int32_t rmlib_game_wait(const RmlibGame *game, int32_t *exit_code);
 | Value | Meaning |
 |---|---|
 | `0` | The game exited. |
+| `-1` | `game` is `NULL`, or waiting for the process failed. Message via `rmlib_last_error`. |
+
+## `rmlib_game_try_wait`
+
+```c
+int32_t rmlib_game_try_wait(const RmlibGame *game, int32_t *exit_code);
+```
+
+Checks whether the game has exited. Returns immediately, so it can be called from a UI thread.
+
+`exit_code` is the same as in `rmlib_game_wait` and is written only when the game has exited.
+
+### Returns
+
+| Value | Meaning |
+|---|---|
+| `1` | The game exited. |
+| `0` | The game is still running. |
 | `-1` | `game` is `NULL`, or waiting for the process failed. Message via `rmlib_last_error`. |
 
 ## `rmlib_game_free`

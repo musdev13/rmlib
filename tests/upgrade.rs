@@ -1,0 +1,580 @@
+#![cfg(all(feature = "instances", feature = "modrinth", feature = "resman-mods"))]
+
+mod common;
+
+use std::collections::HashMap;
+use std::fs;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpListener;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use common::{HomeGuard, TempDir, write_file};
+use rmlib::extra::instances::{
+    InstanceError, Instances, Problem, UpgradeError, UpgradeEvent, UpgradeOptions, UpgradePlan,
+};
+use rmlib::extra::modrinth::{VersionType, hash};
+use rmlib::extra::profiles::InstanceConfig;
+use rmlib::extra::resman::mods::{create_lock, load_lock, save_lock, verify_lock};
+use serde_json::{Value, json};
+
+/// A Modrinth that knows the given versions; `latest` maps old to new ids.
+#[derive(Default)]
+struct Catalog {
+    versions: Vec<Value>,
+    latest: HashMap<String, String>,
+    files: HashMap<String, Vec<u8>>,
+}
+
+impl Catalog {
+    /// `jar` is both the name and the content of the only file.
+    fn version(&mut self, id: &str, project: &str, date: u32, jar: &str, deps: Value) {
+        self.files.insert(format!("/files/{jar}"), jar.into());
+        self.versions.push(json!({
+            "id": id, "project_id": project, "version_number": id,
+            "version_type": "release",
+            "date_published": format!("2024-01-{date:02}T00:00:00Z"),
+            "game_versions": ["1.21.1"], "loaders": ["fabric"],
+            "dependencies": deps,
+            "files": [{
+                "filename": jar, "primary": true, "url": format!("BASE/files/{jar}"),
+                "hashes": {
+                    "sha1": hash::sha1_bytes(jar.as_bytes()),
+                    "sha512": hash::sha512_bytes(jar.as_bytes()),
+                },
+            }],
+        }));
+    }
+
+    fn set(&mut self, id: &str, key: &str, value: Value) {
+        let version = self.versions.iter_mut().find(|v| v["id"] == id).unwrap();
+        version[key] = value;
+    }
+
+    fn by_id(&self, id: &str) -> Option<&Value> {
+        self.versions.iter().find(|v| v["id"] == id)
+    }
+
+    fn answer(&self, path: &str, body: &Value) -> Option<Vec<u8>> {
+        let path = path.split('?').next().unwrap();
+        if let Some(file) = self.files.get(path) {
+            return Some(file.clone());
+        }
+        let by_hashes = |update: bool| {
+            let mut found = serde_json::Map::new();
+            for wanted in body["hashes"].as_array()? {
+                let installed = self
+                    .versions
+                    .iter()
+                    .find(|v| v["files"][0]["hashes"]["sha1"] == *wanted);
+                let Some(version) = installed else {
+                    continue;
+                };
+                let answer = if update {
+                    let id = version["id"].as_str()?;
+                    self.latest
+                        .get(id)
+                        .map_or(Some(version), |id| self.by_id(id))?
+                } else {
+                    version
+                };
+                found.insert(wanted.as_str()?.to_string(), answer.clone());
+            }
+            Some(Value::Object(found))
+        };
+        let value = if path == "/version_files" {
+            by_hashes(false)?
+        } else if path == "/version_files/update" {
+            by_hashes(true)?
+        } else if let Some(id) = path.strip_prefix("/version/") {
+            self.by_id(id)?.clone()
+        } else {
+            let project = path.strip_prefix("/project/")?.strip_suffix("/version")?;
+            let all = self.versions.iter().filter(|v| v["project_id"] == project);
+            Value::Array(all.cloned().collect())
+        };
+        Some(serde_json::to_vec(&value).unwrap())
+    }
+}
+
+fn serve(catalog: Arc<Mutex<Catalog>>) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let url = base.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let catalog = Arc::clone(&catalog);
+            let base = url.clone();
+            std::thread::spawn(move || {
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut request = String::new();
+                reader.read_line(&mut request).unwrap();
+                let mut length = 0;
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap() <= 2 {
+                        break;
+                    }
+                    let line = line.to_ascii_lowercase();
+                    if let Some(value) = line.strip_prefix("content-length:") {
+                        length = value.trim().parse().unwrap();
+                    }
+                }
+                let mut body = vec![0; length];
+                reader.read_exact(&mut body).unwrap();
+                let body = serde_json::from_slice(&body).unwrap_or(Value::Null);
+                let path = request.split(' ').nth(1).unwrap_or_default();
+                let found = catalog.lock().unwrap().answer(path, &body);
+                let status = if found.is_some() { 200 } else { 404 };
+                let mut data = found.unwrap_or_default();
+                if data.first() == Some(&b'{') || data.first() == Some(&b'[') {
+                    data = String::from_utf8(data)
+                        .unwrap()
+                        .replace("BASE", &base)
+                        .into_bytes();
+                }
+                let head = format!(
+                    "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    data.len()
+                );
+                let _ = stream.write_all(head.as_bytes());
+                let _ = stream.write_all(&data);
+            });
+        }
+    });
+    base
+}
+
+struct Fixture {
+    instances: Instances,
+    mods: PathBuf,
+    catalog: Arc<Mutex<Catalog>>,
+    // Holds the environment lock, which also covers the API variable
+    _home: HomeGuard,
+    tmp: TempDir,
+}
+
+/// `a` requires `lib` from its new version on; `b` is disabled.
+fn fixture(name: &str) -> Fixture {
+    let tmp = TempDir::new(name);
+    let home = HomeGuard::new(tmp.path());
+    let mut catalog = Catalog::default();
+    let needs_lib = json!([{"project_id": "L", "dependency_type": "required"}]);
+    catalog.version("a1", "A", 1, "a-1.jar", json!([]));
+    catalog.version("a2", "A", 2, "a-2.jar", needs_lib);
+    catalog.version("b1", "B", 1, "b-1.jar", json!([]));
+    catalog.version("b2", "B", 2, "b-2.jar", json!([]));
+    catalog.version("l1", "L", 1, "lib.jar", json!([]));
+    catalog.latest.insert("a1".into(), "a2".into());
+    catalog.latest.insert("b1".into(), "b2".into());
+    let catalog = Arc::new(Mutex::new(catalog));
+    // SAFETY: every test holds the environment lock of `HomeGuard`
+    unsafe { std::env::set_var("RML_MODRINTH_API", serve(Arc::clone(&catalog))) };
+
+    let instances = Instances::at(tmp.join("instances"));
+    let config = InstanceConfig {
+        version_id: Some("1.21.1".into()),
+        fabric: Some("0.16.0".into()),
+        ..Default::default()
+    };
+    let mods = instances.create("fun", &config).unwrap().dir.join("mods");
+    write_file(&mods.join("a-1.jar"), b"a-1.jar");
+    write_file(&mods.join("b-1.jar.disabled"), b"b-1.jar");
+    write_file(&mods.join("own.jar"), b"own");
+    Fixture {
+        instances,
+        mods,
+        catalog,
+        _home: home,
+        tmp,
+    }
+}
+
+fn block_on<T>(future: impl std::future::Future<Output = T>) -> T {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(future)
+}
+
+impl Fixture {
+    fn plan_with(&self, options: &UpgradeOptions) -> Result<UpgradePlan, UpgradeError> {
+        block_on(self.instances.plan_upgrade("fun", options))
+    }
+
+    fn plan(&self) -> UpgradePlan {
+        self.plan_with(&UpgradeOptions::default()).unwrap()
+    }
+
+    fn files(&self) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(&self.mods)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    fn assert_untouched(&self) {
+        assert_eq!(self.files(), ["a-1.jar", "b-1.jar.disabled", "own.jar"]);
+        assert_eq!(fs::read(self.mods.join("a-1.jar")).unwrap(), b"a-1.jar");
+    }
+
+    fn snapshots(&self) -> usize {
+        let snapshots = self.instances.snapshots("fun").unwrap();
+        assert!(!snapshots.pending());
+        snapshots.list().unwrap().len()
+    }
+}
+
+fn names(plan: &UpgradePlan) -> Vec<(&str, &str)> {
+    plan.upgrades
+        .iter()
+        .map(|u| (u.file.as_str(), u.new_file.as_str()))
+        .collect()
+}
+
+#[test]
+fn upgrades_add_dependencies_and_keep_the_lock() {
+    let f = fixture("up_ok");
+    let lock_file = f.mods.join("rml-mods.lock.json");
+    save_lock(&lock_file, &create_lock(&f.mods).unwrap()).unwrap();
+
+    let plan = f.plan();
+    assert_eq!(
+        (plan.game_version.as_str(), plan.loader.as_str()),
+        ("1.21.1", "fabric")
+    );
+    assert_eq!(
+        names(&plan),
+        [
+            ("a-1.jar", "a-2.jar"),
+            ("b-1.jar.disabled", "b-2.jar.disabled")
+        ]
+    );
+    assert_eq!(plan.added.len(), 1);
+    assert_eq!(plan.added[0].needed_by, "a-2.jar");
+    assert_eq!(plan.unknown, ["own.jar"]);
+    assert!(plan.problems.is_empty());
+
+    fn sendable<T: Send>(future: T) -> T {
+        future
+    }
+    let report = block_on(sendable(f.instances.apply_upgrade(&plan, false, |_| {}))).unwrap();
+    assert_eq!((report.upgraded, report.added), (2, 1));
+    assert_eq!(
+        f.files(),
+        [
+            "a-2.jar",
+            "b-2.jar.disabled",
+            "lib.jar",
+            "own.jar",
+            "rml-mods.lock.json"
+        ]
+    );
+    assert!(
+        verify_lock(&f.mods, &load_lock(&lock_file).unwrap())
+            .unwrap()
+            .is_clean()
+    );
+    let staging = fs::read_dir(f.mods.parent().unwrap().join(".rml")).unwrap();
+    assert_eq!(staging.count(), 1);
+
+    assert!(f.plan().is_empty());
+    let snapshots = f.instances.snapshots("fun").unwrap();
+    snapshots
+        .rollback(report.snapshot.unwrap(), |_| {})
+        .unwrap();
+    assert_eq!(
+        f.files(),
+        [
+            "a-1.jar",
+            "b-1.jar.disabled",
+            "own.jar",
+            "rml-mods.lock.json"
+        ]
+    );
+    assert!(
+        verify_lock(&f.mods, &load_lock(&lock_file).unwrap())
+            .unwrap()
+            .is_clean()
+    );
+}
+
+#[test]
+fn only_the_chosen_files_are_upgraded() {
+    let f = fixture("up_choose");
+    let mut options = UpgradeOptions::default();
+    options.files = vec!["b-1.jar".into()];
+    let plan = f.plan_with(&options).unwrap();
+    assert_eq!(names(&plan), [("b-1.jar.disabled", "b-2.jar.disabled")]);
+    assert!(plan.added.is_empty());
+    options.files = vec!["nope.jar".into()];
+    assert!(matches!(
+        f.plan_with(&options),
+        Err(UpgradeError::NoSuchMod(_))
+    ));
+}
+
+#[test]
+fn channels_and_no_downgrades() {
+    let f = fixture("up_channel");
+    f.catalog
+        .lock()
+        .unwrap()
+        .set("a2", "version_type", json!("beta"));
+    f.catalog
+        .lock()
+        .unwrap()
+        .set("b2", "date_published", json!("2023-01-01T00:00:00Z"));
+    let plan = f.plan();
+    assert!(plan.is_empty(), "{plan:?}");
+    assert_eq!(plan.up_to_date, ["a-1.jar", "b-1.jar.disabled"]);
+
+    let mut options = UpgradeOptions::default();
+    options.channel = VersionType::Beta;
+    let plan = f.plan_with(&options).unwrap();
+    assert_eq!(names(&plan), [("a-1.jar", "a-2.jar")]);
+}
+
+#[test]
+fn incompatibilities_block_unless_ignored() {
+    let f = fixture("up_conflict");
+    f.catalog.lock().unwrap().set(
+        "a2",
+        "dependencies",
+        json!([
+            {"project_id": "B", "dependency_type": "incompatible"},
+            {"project_id": "gone", "dependency_type": "required"},
+        ]),
+    );
+    // A disabled mod conflicts with nothing
+    let plan = f.plan();
+    assert_eq!(plan.problems.len(), 1, "{:?}", plan.problems);
+    assert!(matches!(
+        &plan.problems[0],
+        Problem::MissingDependency { .. }
+    ));
+
+    fs::rename(f.mods.join("b-1.jar.disabled"), f.mods.join("b-1.jar")).unwrap();
+    let plan = f.plan();
+    assert!(plan.problems.contains(&Problem::Incompatible {
+        file: "a-2.jar".into(),
+        other: "b-2.jar".into()
+    }));
+    let error = block_on(f.instances.apply_upgrade(&plan, false, |_| {})).unwrap_err();
+    assert!(matches!(error, UpgradeError::Blocked(_)), "{error}");
+    assert_eq!(f.files(), ["a-1.jar", "b-1.jar", "own.jar"]);
+    assert_eq!(f.snapshots(), 0);
+    block_on(f.instances.apply_upgrade(&plan, true, |_| {})).unwrap();
+    assert_eq!(f.files(), ["a-2.jar", "b-2.jar", "own.jar"]);
+}
+
+#[test]
+fn a_bad_download_changes_nothing() {
+    let f = fixture("up_download");
+    let plan = f.plan();
+    f.catalog
+        .lock()
+        .unwrap()
+        .files
+        .insert("/files/lib.jar".into(), b"tampered".to_vec());
+    let error = block_on(f.instances.apply_upgrade(&plan, false, |_| {})).unwrap_err();
+    assert!(matches!(error, UpgradeError::Modrinth(_)), "{error}");
+    f.assert_untouched();
+    assert_eq!(f.snapshots(), 0);
+}
+
+#[test]
+fn a_stale_plan_changes_nothing() {
+    let f = fixture("up_stale");
+    let plan = f.plan();
+    write_file(&f.mods.join("a-1.jar"), b"replaced by the user");
+    let error = block_on(f.instances.apply_upgrade(&plan, false, |_| {})).unwrap_err();
+    assert!(matches!(error, UpgradeError::Changed(_)), "{error}");
+    assert_eq!(f.files(), ["a-1.jar", "b-1.jar.disabled", "own.jar"]);
+    assert_eq!(f.snapshots(), 0);
+}
+
+#[test]
+fn a_failed_swap_restores_the_previous_state() {
+    let f = fixture("up_fail");
+    let plan = f.plan();
+    let blocker: &Path = &f.mods.join("lib.jar");
+    let error = block_on(f.instances.apply_upgrade(&plan, false, |event| {
+        // The last file cannot be moved in: something is in its place
+        if matches!(&event, UpgradeEvent::Installing(name) if name == "lib.jar") {
+            fs::create_dir_all(blocker.join("full")).unwrap();
+        }
+    }))
+    .unwrap_err();
+    assert!(matches!(error, UpgradeError::RolledBack(_)), "{error}");
+    fs::remove_dir_all(blocker).unwrap();
+    f.assert_untouched();
+    assert_eq!(
+        fs::read(f.mods.join("b-1.jar.disabled")).unwrap(),
+        b"b-1.jar"
+    );
+    assert_eq!(f.snapshots(), 1);
+}
+
+#[test]
+fn a_killed_upgrade_is_recovered() {
+    let f = fixture("up_crash");
+    let plan = f.plan();
+    let crash = catch_unwind(AssertUnwindSafe(|| {
+        block_on(f.instances.apply_upgrade(&plan, false, |event| {
+            let second = matches!(&event, UpgradeEvent::Installing(name) if name != "a-2.jar");
+            assert!(!second, "crash");
+        }))
+    }));
+    assert!(crash.is_err());
+    assert_eq!(f.files(), ["a-2.jar", "own.jar"]);
+    assert!(matches!(
+        f.plan_with(&UpgradeOptions::default()),
+        Err(UpgradeError::Instance(InstanceError::Interrupted(_)))
+    ));
+    let snapshots = f.instances.snapshots("fun").unwrap();
+    assert!(snapshots.recover(|_| {}).unwrap().is_some());
+    f.assert_untouched();
+}
+
+#[test]
+fn instances_it_cannot_upgrade_are_refused() {
+    let f = fixture("up_refused");
+    let mut instance = f.instances.get("fun").unwrap();
+    instance.config.fabric = None;
+    f.instances.save(&instance).unwrap();
+    assert!(matches!(
+        f.plan_with(&UpgradeOptions::default()),
+        Err(UpgradeError::NoLoader(_))
+    ));
+
+    #[cfg(unix)]
+    {
+        instance.config.fabric = Some("0.16.0".into());
+        f.instances.save(&instance).unwrap();
+        let outside = f.tmp.join("outside");
+        fs::rename(&f.mods, &outside).unwrap();
+        std::os::unix::fs::symlink(&outside, &f.mods).unwrap();
+        assert!(matches!(
+            f.plan_with(&UpgradeOptions::default()),
+            Err(UpgradeError::LinkedModsDir(_))
+        ));
+    }
+    let _ = &f.tmp;
+}
+
+#[test]
+fn a_new_mod_comes_with_its_missing_dependencies() {
+    let f = fixture("up_install");
+    f.catalog.lock().unwrap().version(
+        "c1",
+        "C",
+        1,
+        "c.jar",
+        json!([{"project_id": "L", "dependency_type": "required"}]),
+    );
+    let install = |project: &str| {
+        block_on(
+            f.instances
+                .plan_mod_install("fun", project, VersionType::Release),
+        )
+    };
+
+    let plan = install("C").unwrap();
+    assert!(plan.upgrades.is_empty());
+    assert_eq!(
+        plan.added
+            .iter()
+            .map(|m| (m.file.as_str(), m.needed_by.as_str()))
+            .collect::<Vec<_>>(),
+        [("c.jar", ""), ("lib.jar", "c.jar")]
+    );
+    f.assert_untouched();
+    block_on(f.instances.apply_upgrade(&plan, false, |_| {})).unwrap();
+    assert_eq!(
+        f.files(),
+        ["a-1.jar", "b-1.jar.disabled", "c.jar", "lib.jar", "own.jar"]
+    );
+    let snapshots = f.instances.snapshots("fun").unwrap().list().unwrap();
+    assert_eq!(snapshots[0].message.as_deref(), Some("before mod install"));
+
+    let again = install("C").unwrap();
+    assert!(again.is_empty());
+    assert_eq!(again.skipped[0].file, "c.jar");
+    // Installed but disabled still counts
+    assert!(install("B").unwrap().is_empty());
+    assert!(matches!(install("nothing"), Err(UpgradeError::Modrinth(_))));
+}
+
+#[test]
+fn a_chosen_version_is_added_or_replaces_the_installed_one() {
+    let f = fixture("up_chosen");
+    {
+        let mut catalog = f.catalog.lock().unwrap();
+        catalog.version("c1", "C", 1, "c-1.jar", json!([]));
+        catalog.version("c2", "C", 2, "c-2.jar", json!([]));
+        catalog.version("old", "C", 3, "c-old.jar", json!([]));
+        catalog.set("old", "game_versions", json!(["1.20"]));
+        catalog.set("c1", "version_type", json!("beta"));
+    }
+    let plan = |project: &str, version: &str| {
+        block_on(
+            f.instances
+                .plan_mod_version_install("fun", project, version),
+        )
+    };
+    let apply = |plan: &UpgradePlan| {
+        block_on(f.instances.apply_upgrade(plan, false, |_| {})).unwrap();
+    };
+    // Not the newest, and not a release
+    let added = plan("C", "c1").unwrap();
+    assert_eq!(added.added[0].file, "c-1.jar");
+    apply(&added);
+    assert!(plan("C", "c1").unwrap().is_empty());
+
+    apply(&plan("C", "c2").unwrap());
+    let back = plan("C", "c1").unwrap();
+    assert!(back.added.is_empty());
+    assert_eq!(back.upgrades[0].to_version, "c1");
+    apply(&back);
+    assert!(f.files().contains(&"c-1.jar".to_string()));
+    assert!(!f.files().contains(&"c-2.jar".to_string()));
+
+    // It stays disabled, and what the new version needs is added
+    apply(&plan("B", "b2").unwrap());
+    assert!(f.files().contains(&"b-2.jar.disabled".to_string()));
+    let with_lib = plan("A", "a2").unwrap();
+    assert_eq!(with_lib.added[0].file, "lib.jar");
+
+    for (project, version) in [("C", "old"), ("C", "a2"), ("C", "nothing")] {
+        assert!(plan(project, version).is_err(), "{version}");
+    }
+}
+
+#[test]
+fn several_mods_are_added_in_one_plan() {
+    let f = fixture("up_several");
+    {
+        let mut catalog = f.catalog.lock().unwrap();
+        let needs_lib = json!([{"project_id": "L", "dependency_type": "required"}]);
+        catalog.version("c1", "C", 1, "c.jar", needs_lib);
+        catalog.version("d1", "D", 1, "d.jar", json!([]));
+        catalog.version("e1", "E", 1, "e.jar", json!([]));
+        catalog.set("e1", "game_versions", json!(["1.20"]));
+    }
+    // One asked for that another needs is added once
+    let ids = ["C", "D", "E", "A", "L"].map(String::from);
+    let release = VersionType::Release;
+    let plan = block_on(f.instances.plan_mods_install("fun", &ids, release)).unwrap();
+    let added: Vec<&str> = plan.added.iter().map(|m| m.file.as_str()).collect();
+    assert_eq!(added, ["c.jar", "d.jar", "lib.jar"]);
+    let skipped: Vec<&str> = plan.skipped.iter().map(|m| m.file.as_str()).collect();
+    assert_eq!(skipped, ["E", "a-1.jar"]);
+    block_on(f.instances.apply_upgrade(&plan, false, |_| {})).unwrap();
+    assert!(f.files().contains(&"d.jar".to_string()));
+}

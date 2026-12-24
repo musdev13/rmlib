@@ -1,6 +1,6 @@
 [package]
 name = "rmlib"
-version = "0.16.0"
+version = "0.17.0"
 edition = "2024"
 authors = ["Mus <cuteemus@gmail.com>"]
 description = "Rust Minecraft Launcher library"
@@ -27,22 +27,53 @@ reqwest = { version = "0.13.5", features = ["blocking", "json", "form", "query"]
 roxmltree = "=0.18.1"
 toml = "0.8"
 tokio = { version = "1", features = ["time", "rt-multi-thread", "process", "io-util", "sync", "macros"] }
+rusqlite = { version = "0.44", default-features = false, features = ["bundled"], optional = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+aes = { version = "0.9", optional = true }
+cbc = { version = "0.2", features = ["alloc"], optional = true }
+pbkdf2 = { version = "0.13", optional = true }
+secret-service = { version = "6", default-features = false, features = ["rt-tokio", "crypto-rust"], optional = true }
+
+[target.'cfg(unix)'.dependencies]
+libc = { version = "0.2", optional = true }
+
+[target.'cfg(windows)'.dependencies]
+aes-gcm = { version = "0.11", optional = true }
+base64 = { version = "0.23", optional = true }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Security_Cryptography"], optional = true }
 
 [dev-dependencies]
+aes-gcm = "0.11"
+rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
 tokio = { version = "1", features = ["rt", "macros"] }
 serde_json = "1.0.154"
 zip = "9.1"
 musutils = { version = "0.8", path = "../musutils", features = ["fs", "http", "os", "types", "color", "vec"] }
 
 [features]
-default = ["core", "ely", "fabric", "neoforge", "profiles", "modrinth", "resman", "resman-mods", "resman-resourcepacks"]
+default = ["core", "ely", "fabric", "neoforge", "profiles", "modrinth", "instances", "resman", "resman-mods", "resman-resourcepacks", "resman-shaders", "resman-worlds"]
 core = []
-ely = ["core"]
+ely = [
+    "core",
+    "reqwest/multipart",
+    "dep:rusqlite",
+    "dep:aes",
+    "dep:cbc",
+    "dep:pbkdf2",
+    "dep:secret-service",
+    "dep:aes-gcm",
+    "dep:base64",
+    "dep:windows-sys",
+]
 fabric = ["core"]
 neoforge = ["core"]
 profiles = ["core"]
 modrinth = ["core"]
+instances = ["profiles", "dep:libc"]
 resman = ["core"]
 resman-mods = ["resman"]
 resman-resourcepacks = ["resman"]
+resman-shaders = ["resman"]
+resman-worlds = ["resman", "dep:libc"]
 ffi = ["core"]

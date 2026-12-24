@@ -87,3 +87,31 @@ fn ffi_java_remove_accepts_exact_runtime_version() {
     assert_eq!(output["name"], "java-runtime-gamma");
     assert!(!dir.path().join("java-runtime-gamma").exists());
 }
+
+#[test]
+fn ffi_java_install_runtime_takes_the_major_from_the_component() {
+    let dir = crate::common::TempDir::new("ffi_java_major");
+    let exe = if cfg!(windows) { "java.exe" } else { "java" };
+    dir.write(&format!("java-runtime-delta/bin/{exe}"), b"");
+    dir.write("java-runtime-delta/.version", b"21.0.1");
+    dir.write("java-runtime-delta/release", b"JAVA_VERSION=\"21.0.1\"\n");
+    let install = |major: Option<u32>| {
+        let opts = serde_json::json!({
+            "component": "java-runtime-delta",
+            "major": major,
+            "runtime_path": dir.path(),
+        });
+        let opts = CString::new(opts.to_string()).unwrap();
+        unsafe {
+            take_string(rmlib_java_install_runtime(
+                opts.as_ptr(),
+                None,
+                std::ptr::null_mut(),
+            ))
+        }
+    };
+
+    let output: serde_json::Value = serde_json::from_str(&install(None).unwrap()).unwrap();
+    assert_eq!(output["already_installed"], true);
+    assert_eq!(install(Some(17)), None);
+}

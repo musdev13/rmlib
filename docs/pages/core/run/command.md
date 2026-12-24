@@ -64,7 +64,7 @@ Everything `core::config` + `core::run` need to assemble a launch. Taken by [`bu
 | `native_path` | Natives directory. |
 | `game_path` | Game directory. |
 | `spawn_path` | The working directory for the spawned `java` process. `None` uses `game_path`. `~` and `..` are handled by `musutils::fs::expand`. |
-| `java_path` | Path to a Java executable (e.g. `/usr/lib/jvm/temurin-21/bin/java`), used as `argv[0]`. `None` (or an empty string) uses the Java installed in `runtime_path`, then a fitting Java on the system (see [`find_system_java`](../java.md#find_system_java)), else `java` from `PATH`. |
+| `java_path` | Path to a Java executable (e.g. `/usr/lib/jvm/temurin-21/bin/java`), used as `argv[0]`. `~` is expanded. `None` (or an empty string) uses the Java installed in `runtime_path`, then a fitting Java on the system (see [`find_system_java`](../java.md#find_system_java)), else `java` from `PATH`. |
 | `runtime_path` | Java runtimes directory (see [`core::java`](../java.md)). If set and `java_path` is not, the Java of the version installed there is used, else a fitting Java on the system. `None` looks for neither and uses `java` from `PATH`. |
 | `custom_jvm_args` | Extra JVM args appended at the end. |
 | `custom_game_args` | Extra game args appended at the end. |
@@ -133,7 +133,7 @@ Internally:
 ### Returns
 
 - `Ok(Vec<String>)` — `["java", …jvm args…, main_class, …game args…]`, with placeholders already substituted. With `java_path` set, the first element is that path.
-- `Err(String)` — one of the errors from `prepare_paths` (`client json not found at …`) or `load_version_data` (`failed to read client json: …`, `failed to parse client json: …`, `missing mainClass inside json`).
+- `Err(String)` — one of the errors from `prepare_paths` (`client json not found at …`) or `load_version_data` (`failed to read client json: …`, `failed to parse client json: …`, `missing mainClass inside json`, `Fabric … is not installed for …`).
 
 ### Example
 
@@ -200,7 +200,7 @@ Same as [`spawn_client`](#spawn_client) without captured output, followed by [`G
 ### Returns
 
 - `Ok(ExitStatus)` — the game ran and exited. A non-zero status means the game itself failed or crashed.
-- `Err(String)` — the command could not be assembled, or `java` could not be spawned or waited for. These errors are **not** printed; the caller is expected to report them.
+- `Err(String)` — the command could not be assembled, the sounds of a version before 1.6 could not be copied, or `java` could not be spawned or waited for. These errors are **not** printed; the caller is expected to report them.
 
 ### Example
 
@@ -227,6 +227,8 @@ pub async fn spawn_client(opts: &LaunchOptions, capture_output: bool) -> Result<
 
 Assembles the command (exactly as `build_argv` would), spawns a Java executable and returns without waiting for it to exit. Prints nothing.
 
+Versions before 1.6 play sounds only from `<game_path>/resources`, so their assets are copied there before the launch, about 50 MB. Files that already exist are not replaced. If you start the game yourself with the result of `build_argv`, this is not done.
+
 ### Parameters
 
 | Parameter | Meaning |
@@ -234,12 +236,12 @@ Assembles the command (exactly as `build_argv` would), spawns a Java executable 
 | `opts` | The launch to start, see [`LaunchOptions`](#launchoptions). |
 | `capture_output` | If `true`, the game's stdout and stderr are read with [`GameHandle::next_line`](#gamehandlenext_line), stdin is closed, and on Windows no console window opens. If `false`, the game uses the stdin, stdout and stderr of the current process, as in `run_client`. |
 
-With `capture_output = true`, read the lines until `None` — unread lines accumulate in memory.
+With `capture_output = true`, read the lines until `None`. Up to 4096 lines wait in a queue; when it is full, the game stops at its next line of output until the lines are read.
 
 ### Returns
 
 - `Ok(GameHandle)` — the game was started.
-- `Err(String)` — the command could not be assembled, or `java` could not be spawned (`failed to execute java process: <e>`).
+- `Err(String)` — the command could not be assembled, the sounds could not be copied (`could not copy sounds to <path>: <e>`), or `java` could not be spawned (`failed to execute java process: <e>`).
 
 Must be called from within a Tokio runtime.
 
@@ -350,7 +352,7 @@ One line of the game's output. Derives `Debug`, `Clone`, `PartialEq`, `Eq`, `Ser
 
 ## Error handling
 
-`build_argv` / `build_command` return `Err(String)` when the version JSON is missing, unreadable or invalid, or when `mainClass` is absent. They never panic.
+`build_argv` / `build_command` return `Err(String)` when the version JSON is missing, unreadable or invalid, when `mainClass` is absent, or when the profile of the requested Fabric or NeoForge version is not installed. They never panic.
 
 `run_client` returns the same `Err(String)` from `build_argv`, plus spawn and wait errors, and `Ok(ExitStatus)` once the game exits.
 
@@ -360,3 +362,30 @@ One line of the game's output. Derives `Debug`, `Clone`, `PartialEq`, `Eq`, `Ser
 - [Classpath](classpath.md) — `build_classpath`
 - [Arguments](arguments.md) — `build_arguments`, `assemble_argv`
 - [Version installation](../version-install.md) — how to populate `versions/` before calling `run_client`
+
+## Launch extras
+
+`LaunchExtras` adds what `LaunchOptions` does not carry. Start from `LaunchExtras::default()` and set the fields you need:
+
+| Field | Effect |
+|---|---|
+| `quick_play` | `QuickPlay::Multiplayer(ServerAddress)` or `QuickPlay::Singleplayer(world)` |
+| `resolution` | Initial window size |
+| `demo` | Demo mode |
+| `quick_play_log` | `quickPlayPath` for versions that record quick play sessions |
+| `wrapper` | `Option<Vec<String>>`: a command put before Java, such as `gamemoderun`; `None` or empty for none |
+| `env` | Variables added to the environment of the game |
+
+```rust
+use rmlib::core::run::{LaunchExtras, LaunchOptions, QuickPlay, build_argv_with};
+
+let mut extras = LaunchExtras::default();
+extras.quick_play = Some(QuickPlay::Multiplayer("example.org:25565".parse()?));
+let argv = build_argv_with(&LaunchOptions::default(), &extras, false)?;
+```
+
+`build_argv_with`, `build_command_with`, `spawn_client_with`, `run_client_with` and `run_client_to_log_with` take it; the functions without `_with` pass the default, which changes nothing.
+
+Version JSON rules with `features` are matched by `check_rules_with_features`. When a version has no rule for a request, the window size becomes `--width/--height`, a server `--server/--port` and the demo mode `--demo`. Opening a world has no such fallback and is an error before 1.20.
+
+A `wrapper` whose program is not found is an error of every `_with` function, also of `build_argv_with`. `build_command_with` writes the variables before the command, for a POSIX shell. `GameHandle::kill` on Linux also ends the processes a wrapper started. `is_env_name` tells which variable names are accepted: letters, digits and `_`.

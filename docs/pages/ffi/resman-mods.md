@@ -159,7 +159,7 @@ char *rmlib_resman_mods_toggle(const char *path);
 Toggles the state. Returns JSON:
 
 ```json
-{ "path": "./game/mods/sodium.jar.disabled", "enabled": false }
+{ "path": "/home/steve/game/mods/sodium.jar.disabled", "enabled": false }
 ```
 
 ## `rmlib_resman_mods_is_enabled`

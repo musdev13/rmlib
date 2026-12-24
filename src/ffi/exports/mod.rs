@@ -4,6 +4,8 @@ mod cancellation;
 mod config;
 #[cfg(feature = "ely")]
 mod ely;
+#[cfg(feature = "ely")]
+mod ely_skins;
 #[cfg(feature = "fabric")]
 mod fabric;
 #[cfg(feature = "core")]
@@ -23,6 +25,8 @@ mod profiles;
 mod resman_mods;
 #[cfg(feature = "resman-resourcepacks")]
 mod resman_resourcepacks;
+#[cfg(feature = "resman-shaders")]
+mod resman_shaders;
 mod run;
 mod types;
 mod version;
@@ -33,6 +37,8 @@ pub use cancellation::*;
 pub use config::*;
 #[cfg(feature = "ely")]
 pub use ely::*;
+#[cfg(feature = "ely")]
+pub use ely_skins::*;
 #[cfg(feature = "fabric")]
 pub use fabric::*;
 #[cfg(feature = "core")]
@@ -51,6 +57,8 @@ pub use profiles::*;
 pub use resman_mods::*;
 #[cfg(feature = "resman-resourcepacks")]
 pub use resman_resourcepacks::*;
+#[cfg(feature = "resman-shaders")]
+pub use resman_shaders::*;
 pub use run::*;
 pub use types::*;
 pub use version::*;

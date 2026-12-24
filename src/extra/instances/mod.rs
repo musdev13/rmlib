@@ -1,0 +1,53 @@
+//! Named instances: each is a game directory under `instances_path` with its own
+//! settings in `rml.json`. Versions, assets, libraries and Java stay shared.
+//!
+//! Nothing here prints: callers follow progress through callbacks. The loader
+//! installers and the Java installer of `core` do report to the terminal.
+
+mod clean;
+pub mod crash;
+mod error;
+#[cfg(feature = "modrinth")]
+mod export;
+mod install;
+mod launch;
+#[cfg(feature = "modrinth")]
+mod mrpack;
+mod name;
+mod playtime;
+mod prism;
+mod settings;
+mod shortcut;
+pub(crate) mod snapshot;
+mod store;
+#[cfg(all(feature = "modrinth", feature = "resman-mods"))]
+mod upgrade;
+mod world_backup;
+
+pub use clean::{
+    CleanCategory, CleanDirs, CleanError, CleanItem, CleanOptions, CleanPlan, CleanReport, clean,
+    plan_cleanup,
+};
+pub use error::InstanceError;
+#[cfg(feature = "modrinth")]
+pub use export::{ExportError, ExportOptions, ExportReport};
+pub use launch::{
+    LaunchOutput, PlayEvent, PlayOptions, PreparedLaunch, Stop, launch, launch_stoppable,
+};
+#[cfg(feature = "modrinth")]
+pub use mrpack::PackImport;
+pub use name::{sanitize_name, validate_name};
+pub use playtime::Playtime;
+pub use prism::{PrismError, PrismImport, Skipped};
+pub use settings::{LaunchSettings, load_launch_settings};
+pub use shortcut::ShortcutError;
+pub use snapshot::{
+    Change, KEEP_AUTOMATIC, RollbackPlan, RollbackReport, SnapshotError, SnapshotEvent,
+    SnapshotInfo, SnapshotKind, Snapshots,
+};
+pub use store::{Instance, Instances, Loader, PackInfo};
+#[cfg(all(feature = "modrinth", feature = "resman-mods"))]
+pub use upgrade::{
+    ModUpgrade, NewMod, Problem, SkippedMod, UpgradeError, UpgradeEvent, UpgradeOptions,
+    UpgradePlan, UpgradeReport,
+};

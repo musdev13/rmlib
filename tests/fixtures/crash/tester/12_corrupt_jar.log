@@ -1,0 +1,5 @@
+[17:20:41] [main/INFO]: Loading Minecraft 1.20.1 with Fabric Loader 0.15.7
+java.util.zip.ZipException: invalid CEN header (bad signature)
+	at java.base/java.util.zip.ZipFile$Source.zerror(ZipFile.java:1755)
+	at net.fabricmc.loader.impl.discovery.ModCandidateImpl.lambda$findModsInJar$0(ModCandidateImpl.java:112)
+Failed to load mod from mods/fancymenu-3.0.1.jar: the file is corrupt

@@ -3,7 +3,7 @@
 mod common;
 
 use common::{JavaHomeGuard, TempDir, fake_jdk};
-use rmlib::core::java::{find_java, find_system_java, required_java};
+use rmlib::core::java::{find_java, find_system_java, list_system_java, required_java};
 use serde_json::json;
 
 const JAVA: &str = if cfg!(windows) {
@@ -40,14 +40,16 @@ fn find_java_returns_installed_runtime() {
 #[test]
 fn find_java_finds_macos_bundle() {
     let dir = TempDir::new("find_java_bundle");
-    let exe = if cfg!(windows) { "java.exe" } else { "java" };
-    let java = dir.write(
-        &format!("java-runtime-delta/jre.bundle/Contents/Home/bin/{exe}"),
+    let mojang = dir.write(
+        &format!("java-runtime-delta/jre.bundle/Contents/Home/{JAVA}"),
         b"",
     );
     dir.write("java-runtime-delta/.version", b"21.0.1");
+    let temurin = dir.write(&format!("openjdk-21/Contents/Home/{JAVA}"), b"");
+    dir.write("openjdk-21/.version", b"jdk-21.0.5+11");
 
-    assert_eq!(find_java("java-runtime-delta", dir.path()), Some(java));
+    assert_eq!(find_java("java-runtime-delta", dir.path()), Some(mojang));
+    assert_eq!(find_java("openjdk-21", dir.path()), Some(temurin));
 }
 
 #[test]
@@ -76,6 +78,19 @@ fn find_system_java_reads_java_home() {
 
     assert_eq!(find_system_java(99), Some(java));
     assert_eq!(find_system_java(98), None);
+}
+
+#[test]
+fn list_system_java_returns_paths_that_can_be_started() {
+    let dir = TempDir::new("system_java_list");
+    fake_jdk(&dir.join("jdk"), musutils::os::get_arch().as_str());
+    let _env = JavaHomeGuard::new(&dir.join("jdk"), &dir.join("home"));
+
+    let found = list_system_java();
+    let java = found.iter().find(|j| j.name == "system-java-99").unwrap();
+
+    assert!(java.executable.is_file());
+    assert!(!java.executable.to_string_lossy().starts_with(r"\\?\"));
 }
 
 #[test]

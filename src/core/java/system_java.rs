@@ -24,7 +24,7 @@ pub fn list_system_java() -> Vec<SystemJava> {
     let os = musutils::os::get_os();
     let mut homes = candidate_homes(os)
         .into_iter()
-        .map(|home| home.canonicalize().unwrap_or(home))
+        .map(|home| real_path(&home).unwrap_or(home))
         .collect::<Vec<_>>();
     homes.sort();
     homes.dedup();
@@ -108,7 +108,7 @@ fn candidate_homes(os: OS) -> Vec<PathBuf> {
             }
             homes.extend(home_of(&java));
             // /usr/bin/java and the like are links into the real JDK
-            if let Ok(real) = java.canonicalize() {
+            if let Ok(real) = real_path(&java) {
                 homes.extend(home_of(&real));
             }
         }
@@ -159,6 +159,20 @@ fn minecraft_dir(os: OS) -> PathBuf {
         OS::MacOs => musutils::fs::expand("~/Library/Application Support/minecraft"),
         _ => musutils::fs::expand("~/.minecraft"),
     }
+}
+
+// java.exe does not start from a `\\?\` path
+fn real_path(path: &Path) -> std::io::Result<PathBuf> {
+    let real = path.canonicalize()?;
+    if cfg!(windows)
+        && let Some(plain) = real.to_str().and_then(|p| p.strip_prefix(r"\\?\"))
+    {
+        return Ok(match plain.strip_prefix(r"UNC\") {
+            Some(share) => PathBuf::from(format!(r"\\{share}")),
+            None => PathBuf::from(plain),
+        });
+    }
+    Ok(real)
 }
 
 fn home_of(java: &Path) -> Option<PathBuf> {
@@ -245,6 +259,19 @@ mod tests {
         std::fs::write(home.join("bin").join(JAVA_EXE), b"").unwrap();
         std::fs::write(home.join("release"), release).unwrap();
         home
+    }
+
+    #[test]
+    fn real_path_can_be_started() {
+        let dir = temp_dir("real_path");
+        let home = fake_jdk(&dir, "jdk", "");
+
+        let real = real_path(&home.join("bin").join("..")).unwrap();
+
+        assert!(real.is_dir());
+        assert!(!real.to_string_lossy().contains(".."));
+        assert!(!real.to_string_lossy().starts_with(r"\\?\"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -60,6 +60,40 @@ impl InstanceConfig {
             assets, libs, game_path, spawn_path, java, fabric, neoforge, auth_path,
         );
     }
+
+    /// The same settings with relative paths taken from `dir`, the directory of the
+    /// file they were read from, and not from wherever the launcher was started.
+    /// `~` and a bare command name in `java` are left alone.
+    pub fn resolved_in(&self, dir: &Path) -> InstanceConfig {
+        let mut config = self.clone();
+        let java = config
+            .java
+            .as_mut()
+            // `java` is looked up, `./java` is a path
+            .filter(|java| java.components().count() > 1 || java.starts_with("."));
+        for path in [
+            &mut config.versions,
+            &mut config.assets,
+            &mut config.libs,
+            &mut config.game_path,
+            &mut config.spawn_path,
+            &mut config.auth_path,
+        ]
+        .into_iter()
+        .flatten()
+        .chain(java)
+        {
+            if !path.starts_with("~") {
+                // Collected again without `.`, so `./` is `dir` itself
+                *path = dir
+                    .join(&*path)
+                    .components()
+                    .filter(|part| !matches!(part, std::path::Component::CurDir))
+                    .collect();
+            }
+        }
+        config
+    }
 }
 
 pub fn instance_default_path(game_path: &Path) -> PathBuf {

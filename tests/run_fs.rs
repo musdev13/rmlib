@@ -209,13 +209,27 @@ fn load_version_data_fabric_profile_present() {
 }
 
 #[test]
-fn load_version_data_fabric_profile_missing() {
-    let dir = TempDir::new("lvd_fabric_missing");
+fn load_version_data_loader_profile_missing_err() {
+    let dir = TempDir::new("lvd_loader_missing");
     let paths = make_paths_with_json(&dir, minimal_version_json());
 
-    let data = load_version_data("1.20.1", Some("0.99.0"), None, &paths, false).unwrap();
-    assert_eq!(data.main_class, "net.minecraft.client.main.Main");
-    assert!(data.modloader_json.is_none());
+    let fabric = load_version_data("1.20.1", Some("0.99.0"), None, &paths, false)
+        .err()
+        .unwrap();
+    assert!(
+        fabric.contains("Fabric 0.99.0 is not installed"),
+        "got: {fabric}"
+    );
+    assert!(fabric.contains("0.99.0.json"), "got: {fabric}");
+
+    let neoforge = load_version_data("1.20.1", None, Some("47.1.99"), &paths, false)
+        .err()
+        .unwrap();
+    assert!(
+        neoforge.contains("NeoForge 47.1.99 is not installed"),
+        "got: {neoforge}"
+    );
+    assert!(neoforge.contains("47.1.99.json"), "got: {neoforge}");
 }
 
 #[test]
@@ -854,6 +868,54 @@ fn options_for(paths: &rmlib::core::run::LaunchPaths) -> LaunchOptions {
 }
 
 #[test]
+fn build_argv_fills_arguments_of_old_versions() {
+    let dir = TempDir::new("argv_old");
+    let mut version = minimal_version_json();
+    version.as_object_mut().unwrap().remove("arguments");
+    version["minecraftArguments"] =
+        json!("${auth_player_name} ${auth_session} --userProperties ${user_properties}");
+    let paths = make_paths_with_json(&dir, version);
+    let mut opts = options_for(&paths);
+    opts.uuid = "00000000-0000-0000-0000-000000000001".into();
+
+    let argv = build_argv(&opts, false).unwrap();
+
+    assert_eq!(
+        argv[argv.len() - 4..],
+        [
+            "Steve",
+            "token:token:00000000000000000000000000000001",
+            "--userProperties",
+            "{}"
+        ]
+    );
+}
+
+#[test]
+fn build_argv_points_old_versions_to_assets_with_names() {
+    for (index, expected) in [
+        ("legacy", "assets/virtual/legacy"),
+        ("pre-1.6", "assets"),
+        ("1.7.4", "assets"),
+    ] {
+        let dir = TempDir::new("argv_assets");
+        let mut version = minimal_version_json();
+        version.as_object_mut().unwrap().remove("arguments");
+        version["assets"] = json!(index);
+        version["minecraftArguments"] = json!("--assetsDir ${game_assets}");
+        let paths = make_paths_with_json(&dir, version);
+
+        let argv = build_argv(&options_for(&paths), false).unwrap();
+
+        assert_eq!(
+            std::path::Path::new(argv.last().unwrap()),
+            dir.join(expected),
+            "{index}"
+        );
+    }
+}
+
+#[test]
 fn build_argv_end_to_end() {
     let dir = TempDir::new("build_argv");
     let paths = make_paths_with_json(&dir, minimal_version_json());
@@ -1127,6 +1189,29 @@ async fn spawn_client_missing_version_json_errors() {
 }
 
 #[tokio::test]
+async fn spawn_client_puts_sounds_into_the_game_directory() {
+    for (index, copied) in [("pre-1.6", true), ("legacy", false)] {
+        let dir = TempDir::new("spawn_sounds");
+        let mut version = minimal_version_json();
+        version["assets"] = json!(index);
+        version["assetIndex"] = json!({ "id": index });
+        let paths = make_paths_with_json(&dir, version);
+        dir.write(
+            &format!("assets/indexes/{index}.json"),
+            br#"{"objects":{"music/calm1.ogg":{"hash":"aa11"}}}"#,
+        );
+        dir.write("assets/objects/aa/aa11", b"sound");
+        let mut opts = options_for(&paths);
+        opts.java_path = Some(dir.join("no-such-java").to_string_lossy().into_owned());
+
+        assert!(rmlib::core::run::spawn_client(&opts, true).await.is_err());
+
+        let sound = dir.join("game/resources/music/calm1.ogg");
+        assert_eq!(sound.is_file(), copied, "{index}");
+    }
+}
+
+#[tokio::test]
 async fn spawn_client_missing_java_errors() {
     let dir = TempDir::new("spawn_no_java");
     let paths = make_paths_with_json(&dir, minimal_version_json());
@@ -1138,4 +1223,39 @@ async fn spawn_client_missing_java_errors() {
         .err()
         .unwrap();
     assert!(err.contains("failed to execute java process"), "got: {err}");
+}
+
+#[tokio::test]
+async fn run_client_to_log_failed_launch_keeps_the_old_log() {
+    let dir = TempDir::new("log_no_java");
+    let paths = make_paths_with_json(&dir, minimal_version_json());
+    let mut opts = options_for(&paths);
+    opts.java_path = Some(dir.join("no-such-java").to_string_lossy().into_owned());
+    let log = dir.write("latest.log", b"last game");
+
+    let err = rmlib::core::run::run_client_to_log(&opts, &log)
+        .await
+        .unwrap_err();
+
+    assert!(err.contains("failed to execute java process"), "got: {err}");
+    assert_eq!(fs::read(&log).unwrap(), b"last game");
+}
+
+#[tokio::test]
+async fn run_client_to_log_expands_the_home_directory() {
+    let dir = TempDir::new("log_home");
+    let paths = make_paths_with_json(&dir, minimal_version_json());
+    let mut opts = options_for(&paths);
+    opts.java_path = Some(dir.join("no-such-java").to_string_lossy().into_owned());
+    let _home = common::HomeGuard::new(&dir.join("home"));
+
+    let log = std::path::Path::new("~/logs/latest.log");
+    assert!(
+        rmlib::core::run::run_client_to_log(&opts, log)
+            .await
+            .is_err()
+    );
+
+    assert!(dir.join("home/logs").is_dir());
+    assert!(!std::path::Path::new("~").exists());
 }

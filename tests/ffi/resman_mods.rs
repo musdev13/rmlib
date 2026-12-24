@@ -142,3 +142,15 @@ fn ffi_mods_scan_priority_dir_works() {
     assert_eq!(v.as_array().unwrap().len(), 1);
     assert_eq!(v[0]["id"], "alpha");
 }
+
+#[test]
+fn ffi_mods_scan_expands_tilde() {
+    let home = TempDir::new("ffi_rm_tilde");
+    let _guard = HomeGuard::new(home.path());
+    fabric_jar(&home.join("game").join("mods").join("a.jar"), "alpha");
+
+    let gp = CString::new("~/game").unwrap();
+    let raw = unsafe { take_string(rmlib_resman_mods_scan(gp.as_ptr())) }.unwrap();
+    let v: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(v.as_array().unwrap().len(), 1);
+}

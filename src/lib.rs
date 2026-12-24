@@ -57,6 +57,9 @@ pub fn available_modules() -> Vec<ModuleInfo> {
     #[cfg(feature = "modrinth")]
     out.push(ModuleInfo { name: "modrinth" });
 
+    #[cfg(feature = "instances")]
+    out.push(ModuleInfo { name: "instances" });
+
     #[cfg(feature = "resman")]
     out.push(ModuleInfo { name: "resman" });
 
@@ -68,6 +71,16 @@ pub fn available_modules() -> Vec<ModuleInfo> {
     #[cfg(feature = "resman-resourcepacks")]
     out.push(ModuleInfo {
         name: "resman-resourcepacks",
+    });
+
+    #[cfg(feature = "resman-shaders")]
+    out.push(ModuleInfo {
+        name: "resman-shaders",
+    });
+
+    #[cfg(feature = "resman-worlds")]
+    out.push(ModuleInfo {
+        name: "resman-worlds",
     });
 
     out

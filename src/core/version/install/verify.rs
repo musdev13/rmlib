@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use super::{InstallEvent, InstallOptions, install_with};
 use crate::core::run::dto::LaunchContext;
+use crate::core::run::legacy_assets::LegacyAssets;
 use crate::core::run::{resolve_environment, verify_libraries::artifacts};
 use crate::core::version::ErrorType;
 
@@ -15,7 +16,7 @@ pub struct InstallVerification {
     pub repaired: bool,
 }
 
-fn sha1_file(path: &Path) -> Result<String, ErrorType> {
+pub(crate) fn sha1_file(path: &Path) -> Result<String, ErrorType> {
     use std::io::Read;
     let mut file = std::fs::File::open(path).map_err(crate::core::version::with_path(path))?;
     let mut hasher = Sha1::new();
@@ -100,6 +101,8 @@ fn diagnose(
         let objects = index["objects"]
             .as_object()
             .ok_or_else(|| ErrorType::InvalidData("asset index has no objects map".into()))?;
+        let named_copies = LegacyAssets::of(json) == Some(LegacyAssets::Virtual);
+        let named_dir = assets.join("virtual").join("legacy");
         for (name, object) in objects {
             let hash = object
                 .get("hash")
@@ -115,6 +118,14 @@ fn diagnose(
                 Some(hash),
                 &mut report,
             );
+            if named_copies {
+                if !crate::core::safe_relative(name) {
+                    return Err(ErrorType::InvalidData(format!(
+                        "asset {name} has an unsafe name"
+                    )));
+                }
+                check_file(&named_dir.join(name), Some(hash), &mut report);
+            }
         }
     }
     report.missing.sort();
@@ -262,5 +273,57 @@ mod tests {
             report.corrupt,
             vec![version_dir.join("test.jar").display().to_string()]
         );
+    }
+    #[tokio::test]
+    async fn named_copies_of_legacy_assets_are_checked_and_repaired() {
+        let temp = tempfile::tempdir().unwrap();
+        let [versions, libs, assets] =
+            ["versions", "libs", "assets"].map(|name| temp.path().join(name));
+        let write = |path: PathBuf, data: &[u8]| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, data).unwrap();
+        };
+        let hash = sha1(b"asset");
+        write(
+            assets.join("objects").join(&hash[..2]).join(&hash),
+            b"asset",
+        );
+        let index = serde_json::json!({"objects":{"a.ogg":{"hash":hash},"b.ogg":{"hash":hash}}});
+        for id in ["legacy", "pre-1.6"] {
+            let version = serde_json::json!({
+                "id":id,"assets":id,"assetIndex":{"id":id},"libraries":[]
+            });
+            write(
+                assets.join(format!("indexes/{id}.json")),
+                index.to_string().as_bytes(),
+            );
+            write(
+                versions.join(id).join(format!("{id}.json")),
+                version.to_string().as_bytes(),
+            );
+            write(versions.join(id).join(format!("{id}.jar")), b"client");
+        }
+        let named = assets.join("virtual").join("legacy");
+        write(named.join("a.ogg"), b"wrong");
+
+        let report = verify_installation("pre-1.6", &versions, &libs, &assets, false)
+            .await
+            .unwrap();
+        assert!(report.missing.is_empty() && report.corrupt.is_empty());
+
+        let report = verify_installation("legacy", &versions, &libs, &assets, false)
+            .await
+            .unwrap();
+        let path = |name: &str| vec![named.join(name).display().to_string()];
+        assert_eq!(report.corrupt, path("a.ogg"));
+        assert_eq!(report.missing, path("b.ogg"));
+
+        let report = verify_installation("legacy", &versions, &libs, &assets, true)
+            .await
+            .unwrap();
+        assert!(report.repaired && report.missing.is_empty() && report.corrupt.is_empty());
+        for name in ["a.ogg", "b.ogg"] {
+            assert_eq!(std::fs::read(named.join(name)).unwrap(), b"asset");
+        }
     }
 }

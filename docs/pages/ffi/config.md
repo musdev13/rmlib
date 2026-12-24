@@ -72,7 +72,7 @@ NUL-terminated UTF-8 string (e.g. `"~/rml/versions"`). The value is the **raw** 
 
 ### Errors
 
-Returns `NULL` and sets `rmlib_last_error` if the configuration cannot be loaded. The underlying Rust helper `get_versions_path()` panics on failure; the panic is caught by the FFI wrapper and reported as a `"panic: …"` message.
+Returns `NULL` and sets `rmlib_last_error` if the configuration cannot be loaded.
 
 ### Example (Python)
 
@@ -124,7 +124,7 @@ Same return / error semantics as `rmlib_get_versions_path`. On a config created 
 char *rmlib_get_runtime_path(void);
 ```
 
-Returns `core::config::get_runtime_path()` — the `runtime_path` string from `paths.json`, where Java runtimes are installed.
+Returns `core::config::try_get_runtime_path()` — the `runtime_path` string from `paths.json`, where Java runtimes are installed.
 
 Same return / error semantics as `rmlib_get_versions_path`. On a config created before `runtime_path` existed, `Paths::load` soft-migrates the value to `"~/rml/runtime"`.
 

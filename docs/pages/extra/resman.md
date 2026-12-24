@@ -8,8 +8,10 @@ Resource manager for locally installed Minecraft content.
 |---|---|---|
 | `resman::mods` | `resman-mods` | Scan, inspect and toggle mods. |
 | `resman::resourcepacks` | `resman-resourcepacks` | Scan and inspect resource packs. |
+| `resman::shaders` | `resman-shaders` | Scan, inspect and toggle ZIP or folder shader packs; Modrinth lookup is optional. |
+| `resman::worlds` | `resman-worlds` | List, back up and restore the worlds of a game directory. |
 
-Both features imply `resman`, which implies `core`. The `resman` module exists only when at least one of them is enabled.
+All submodule features imply `resman`, which implies `core`. The `resman` module exists only when at least one of them is enabled.
 
 ## Enable
 
@@ -18,20 +20,21 @@ Both features imply `resman`, which implies `core`. The `resman` module exists o
 rmlib = { git = "https://github.com/musdev13/rmlib", default-features = false, features = ["resman", "resman-mods"] }
 # or
 rmlib = { git = "https://github.com/musdev13/rmlib", default-features = false, features = ["resman", "resman-resourcepacks"] }
-# or both
-rmlib = { git = "https://github.com/musdev13/rmlib", default-features = false, features = ["resman", "resman-mods", "resman-resourcepacks"] }
+# or shaders
+rmlib = { git = "https://github.com/musdev13/rmlib", default-features = false, features = ["resman", "resman-shaders"] }
 ```
 
 ```rust
 use rmlib::extra::resman::mods;
 use rmlib::extra::resman::resourcepacks;
+use rmlib::extra::resman::shaders;
 ```
 
 ## Layout
 
 ```text
 src/extra/resman/
-├── mod.rs                 # gate only: pub mod mods / pub mod resourcepacks
+├── mod.rs                 # feature gates for the submodules
 ├── mods/                  # feature = "resman-mods"
 │   ├── dto.rs             # ModInfo, ModDependency, ModLoader
 │   ├── error.rs           # ModError
@@ -45,39 +48,40 @@ src/extra/resman/
 │   ├── scan_priority.rs   # scan_priority (async)
 │   ├── source.rs          # Source, Priority, FallbackPolicy, Field
 │   └── toggle.rs          # enable / disable / toggle / is_enabled
-└── resourcepacks/         # feature = "resman-resourcepacks"
-    ├── dto.rs             # ResourcepackInfo
-    ├── error.rs           # RpError
-    ├── fields.rs
-    ├── format.rs
-    ├── icon.rs
-    ├── info.rs
-    ├── info_priority.rs
-    ├── parse.rs           # pack.mcmeta parsing, pack_format → MC
+├── resourcepacks/         # feature = "resman-resourcepacks"
+│   └── ...
+└── shaders/               # feature = "resman-shaders"
+    ├── dto.rs             # ShaderInfo
+    ├── info.rs            # info_from_path
+    ├── info_priority.rs   # optional Modrinth lookup and fallback
     ├── scan.rs
     ├── scan_priority.rs
-    └── source.rs
+    ├── source.rs          # Source, Priority, FallbackPolicy
+    └── toggle.rs          # enable / disable / toggle
 ```
 
-The two submodules are independent: they have their own `Source`, `Priority`, `FallbackPolicy`, `Field` and error types.
+The submodules are independent: each has its own source, priority, fallback and error types.
 
 ## Common behaviour
 
-Both submodules:
+All submodules:
 
-- Discover content from a game directory (`<game>/mods/`, `<game>/resourcepacks/`) or from an explicit directory.
-- Treat `<name>.jar.disabled` / `<name>.zip.disabled` as disabled content.
+- Discover content from a game directory (`<game>/mods/`, `<game>/resourcepacks/`, `<game>/shaderpacks/`) or from an explicit directory.
+- Treat `.disabled` suffixes as disabled content.
 - Extract icons into the OS temp directory: `std::env::temp_dir()/rmlib_icons/<key>.png`.
 - Support a `Priority` list of information sources (`local`, `modrinth`) and a `FallbackPolicy` used when no source resolves a file.
-- Offer field selection and three output formats (`json`, `table`, `plain`) for both listing and single-file info.
+- Mods and resource packs offer field selection and three output formats (`json`, `table`, `plain`). Shader data can be rendered as JSON, table or plain text.
 
 See the submodule pages for the full API:
 
 - [resman::mods](resman-mods.md)
 - [resman::resourcepacks](resman-resourcepacks.md)
+- [resman::shaders](resman-shaders.md)
+- [resman::worlds](resman-worlds.md)
 
 ## See also
 
 - [Config](../core/config.md) — `game_path` and other paths.
 - [FFI — resman::mods](../ffi/resman-mods.md)
 - [FFI — resman::resourcepacks](../ffi/resman-resourcepacks.md)
+- [FFI — resman::shaders](../ffi/resman-shaders.md)

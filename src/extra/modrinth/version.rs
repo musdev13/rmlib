@@ -21,7 +21,7 @@ pub async fn get_version_by_hash(hash: &str) -> Result<Version, ModrinthError> {
 pub async fn versions_from_hashes(
     hashes: &[&str],
 ) -> Result<std::collections::HashMap<String, Version>, ModrinthError> {
-    use super::client::{API_BASE, client, parse_response};
+    use super::client::{api_base, client, parse_response};
     if hashes
         .iter()
         .any(|h| h.len() != 40 || !h.bytes().all(|b| b.is_ascii_hexdigit()))
@@ -29,7 +29,7 @@ pub async fn versions_from_hashes(
         return Err(ModrinthError::InvalidArgument("invalid SHA-1".into()));
     }
     let response = client()
-        .post(format!("{API_BASE}/version_files"))
+        .post(format!("{}/version_files", api_base()))
         .json(&serde_json::json!({"hashes":hashes,"algorithm":"sha1"}))
         .send()
         .await?;

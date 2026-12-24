@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use musutils::http::{get_file, get_json_str};
+use musutils::http::get_json_str;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -34,7 +34,7 @@ pub(crate) async fn install(
         .and_then(Value::as_str)
         .unwrap_or_default();
     if soft && is_installed(dir, name) {
-        println!(
+        eprintln!(
             "{}: Java {} is already installed",
             musutils::types::Status::Ok.as_colored_str(),
             name
@@ -50,8 +50,7 @@ pub(crate) async fn install(
     };
     let (link, checksum) = (field("link")?, field("checksum")?);
 
-    forget_version(dir);
-    let bytes = get_file(link).await?;
+    let bytes = download_archive(link, dir).await?;
     on_event(InstallEvent::Progress {
         stage: InstallStage::Java,
         done: 1,
@@ -65,6 +64,7 @@ pub(crate) async fn install(
     if !actual.eq_ignore_ascii_case(checksum) {
         return Err(ErrorType::Java(format!("SHA-256 mismatch for {link}")));
     }
+    forget_version(dir);
     // Unpacking takes a second or two, too long for a runtime thread
     let target = dir.to_path_buf();
     let zip_archive = link
@@ -81,6 +81,16 @@ pub(crate) async fn install(
     .await
     .map_err(|e| ErrorType::Java(format!("unpacking Temurin {name} failed: {e}")))??;
     write_version(dir, name)
+}
+
+// Through a file, so that a slow link is not cut off by a total time limit
+async fn download_archive(link: &str, dir: &Path) -> Result<Vec<u8>, ErrorType> {
+    let parent = dir.parent().unwrap_or_else(|| Path::new("."));
+    musutils::fs::create_dir_all(parent).map_err(with_path(parent))?;
+    let temp = tempfile::tempdir_in(parent).map_err(with_path(parent))?;
+    let archive = temp.path().join("runtime-archive");
+    crate::core::download::to_file(link.to_string(), archive.clone(), None).await?;
+    std::fs::read(&archive).map_err(with_path(&archive))
 }
 
 fn extract_zip(bytes: &[u8], dir: &Path) -> Result<(), ErrorType> {

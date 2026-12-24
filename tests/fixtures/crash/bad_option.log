@@ -1,0 +1,3 @@
+[stderr] Unrecognized VM option 'UseShenandoahGCC'
+[stderr] Did you mean '(+/-)UseShenandoahGC'?
+[stderr] Error: Could not create the Java Virtual Machine.

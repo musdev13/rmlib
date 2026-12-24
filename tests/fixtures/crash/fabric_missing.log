@@ -1,0 +1,9 @@
+[stdout] [18:11:02] [main/INFO]: Loading Minecraft 1.21.1 with Fabric Loader 0.16.9
+[stdout] [18:11:03] [main/ERROR]: Incompatible mods found!
+[stdout] net.fabricmc.loader.impl.FormattedException: Some of your mods are incompatible with the game or each other!
+[stdout] A potential solution has been determined, this may resolve your problem:
+[stdout] 	 - Install fabric-api, any version.
+[stdout] More details:
+[stdout] 	 - Mod 'Mod Menu' (modmenu) 11.0.3 requires any version of fabric-api, which is missing!
+[stdout] 	 - Mod 'Sodium Extra' (sodium-extra) 0.6.0 requires version 0.6.0 or later of mod 'Sodium' (sodium), which is missing!
+[stdout] 	at net.fabricmc.loader.impl.FormattedException.ofLocalized(FormattedException.java:51)
