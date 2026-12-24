@@ -83,5 +83,10 @@ pub fn available_modules() -> Vec<ModuleInfo> {
         name: "resman-worlds",
     });
 
+    #[cfg(feature = "resman-screenshots")]
+    out.push(ModuleInfo {
+        name: "resman-screenshots",
+    });
+
     out
 }

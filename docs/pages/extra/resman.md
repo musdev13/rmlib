@@ -10,6 +10,7 @@ Resource manager for locally installed Minecraft content.
 | `resman::resourcepacks` | `resman-resourcepacks` | Scan and inspect resource packs. |
 | `resman::shaders` | `resman-shaders` | Scan, inspect and toggle ZIP or folder shader packs; Modrinth lookup is optional. |
 | `resman::worlds` | `resman-worlds` | List, back up and restore the worlds of a game directory. |
+| `resman::screenshots` | `resman-screenshots` | List and delete the screenshots of a game directory. |
 
 All submodule features imply `resman`, which implies `core`. The `resman` module exists only when at least one of them is enabled.
 
