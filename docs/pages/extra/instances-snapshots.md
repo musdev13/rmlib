@@ -62,7 +62,7 @@ if plan.problems.is_empty() {
 }
 ```
 
-`plan_upgrade` changes nothing. It identifies the `.jar` and `.jar.disabled` files of `mods` by SHA-1 and asks Modrinth for newer versions for the instance's Minecraft version and loader. `UpgradeOptions::channel` is the least stable release type to take (default `Release`); `files` limits the upgrade to some jars.
+`plan_upgrade` changes nothing. It identifies the `.jar` and `.jar.disabled` files of `mods` by SHA-1 and asks Modrinth for newer versions for the instance's Minecraft version and loader. `UpgradeOptions::channel` is the least stable release type to take (default `Release`); `files` limits the upgrade to some files; `kind` chooses what to upgrade, see [Resource packs and shaders](#resource-packs-and-shaders).
 
 | `UpgradePlan` field | Meaning |
 |---|---|
@@ -79,3 +79,22 @@ A version published before the installed one is never chosen. Dependencies are f
 `plan_mod_install(name, project_id, channel)` plans a new mod with the required dependencies that are not installed yet, for the same `apply_upgrade`. The requested mod is the first entry of `added` and has an empty `needed_by`; an already installed project gives an empty plan naming the file in `skipped`.
 
 `plan_mod_version_install(name, project_id, version_id)` does the same with a chosen version. If another version of the mod is installed, it is replaced, also by an older one, and is the only entry of `upgrades`. `plan_mods_install(name, project_ids, channel)` adds several projects in one plan; those without a fitting version are listed in `skipped`.
+
+### Resource packs and shaders
+
+With `UpgradeOptions::kind` set to `UpgradeKind::ResourcePacks` or `UpgradeKind::Shaders` the same two functions upgrade the `.zip` and `.zip.disabled` files of `resourcepacks` or `shaderpacks`. This needs `modrinth` and any of `resman-mods`, `resman-resourcepacks` and `resman-shaders`; upgrading mods needs `resman-mods` (`UpgradeError::Unsupported` without it).
+
+```rust
+use rmlib::extra::instances::{UpgradeKind, UpgradeOptions};
+
+let mut options = UpgradeOptions::default();
+options.kind = UpgradeKind::ResourcePacks;
+let plan = instances.plan_upgrade("fun", &options).await?;
+```
+
+- The instance needs a Minecraft version but no mod loader. Resource packs take versions for `minecraft`, shaders those that share a loader (Iris, OptiFine...) with the installed version.
+- Unpacked folders, links and files that are not the main file of their version (another variant of the pack) are listed in `skipped`.
+- Dependencies are not followed, since they are mostly mods: `added` and `problems` stay empty.
+- When a file gets another name, `apply_upgrade` changes the settings that name it: `resourcePacks` and `incompatibleResourcePacks` in `options.txt`, and `shaderPack` in `optionsshaders.txt`, `config/iris.properties` and `config/oculus.properties`. The options of a shader, `<pack>.zip.txt`, get the new name unless a file of that name exists. All of this is part of the snapshot and is restored on failure.
+- A settings file that has to change but is a symbolic link is refused, as its target would not be restored.
+- While a game started by rmlib runs in the instance, `apply_upgrade` returns `UpgradeError::Running`: the game would write the old names back.

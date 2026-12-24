@@ -3,18 +3,58 @@ use std::fmt;
 use crate::extra::instances::SnapshotEvent;
 use crate::extra::modrinth::VersionType;
 
+/// What an upgrade is about: one folder of the instance.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum UpgradeKind {
+    #[default]
+    Mods,
+    ResourcePacks,
+    Shaders,
+}
+
+impl UpgradeKind {
+    /// The folder inside the instance.
+    pub fn directory(self) -> &'static str {
+        match self {
+            UpgradeKind::Mods => "mods",
+            UpgradeKind::ResourcePacks => "resourcepacks",
+            UpgradeKind::Shaders => "shaderpacks",
+        }
+    }
+
+    pub(super) fn extension(self) -> &'static str {
+        match self {
+            UpgradeKind::Mods => "jar",
+            UpgradeKind::ResourcePacks | UpgradeKind::Shaders => "zip",
+        }
+    }
+}
+
+impl fmt::Display for UpgradeKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            UpgradeKind::Mods => "mods",
+            UpgradeKind::ResourcePacks => "resource packs",
+            UpgradeKind::Shaders => "shaders",
+        })
+    }
+}
+
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct UpgradeOptions {
+    pub kind: UpgradeKind,
     /// The least stable releases to consider: `Beta` also takes releases.
     pub channel: VersionType,
-    /// File names in `mods`, with or without `.disabled`; empty means all.
+    /// File names in the folder of `kind`, with or without `.disabled`; empty means all.
     pub files: Vec<String>,
 }
 
 impl Default for UpgradeOptions {
     fn default() -> Self {
         Self {
+            kind: UpgradeKind::Mods,
             channel: VersionType::Release,
             files: Vec::new(),
         }
@@ -94,20 +134,29 @@ impl fmt::Display for Problem {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct UpgradePlan {
+    pub kind: UpgradeKind,
     pub instance: String,
     pub game_version: String,
+    /// `minecraft` for resource packs; for shaders the loaders of the installed
+    /// ones, separated by commas, or empty if there are none.
     pub loader: String,
     pub upgrades: Vec<ModUpgrade>,
     pub added: Vec<NewMod>,
-    /// Jars Modrinth does not know; they are left alone.
+    /// Files Modrinth does not know; they are left alone.
     pub unknown: Vec<String>,
     pub up_to_date: Vec<String>,
-    /// Known jars left as they are, and why.
+    /// Other files left as they are, and why.
     pub skipped: Vec<SkippedMod>,
     pub problems: Vec<Problem>,
 }
 
 impl UpgradePlan {
+    /// What the files have to fit, for people: `Minecraft 1.21.1, fabric`.
+    pub fn target(&self) -> String {
+        let separator = if self.loader.is_empty() { "" } else { ", " };
+        format!("Minecraft {}{separator}{}", self.game_version, self.loader)
+    }
+
     /// Whether applying would change nothing.
     pub fn is_empty(&self) -> bool {
         self.upgrades.is_empty() && self.added.is_empty()
@@ -122,7 +171,7 @@ pub enum UpgradeEvent {
         done: usize,
         total: usize,
     },
-    /// A downloaded file is about to be put into `mods`.
+    /// A downloaded file is about to be put into its folder.
     Installing(String),
     Snapshot(SnapshotEvent),
 }

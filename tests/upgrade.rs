@@ -12,7 +12,8 @@ use std::sync::{Arc, Mutex};
 
 use common::{HomeGuard, TempDir, write_file};
 use rmlib::extra::instances::{
-    InstanceError, Instances, Problem, UpgradeError, UpgradeEvent, UpgradeOptions, UpgradePlan,
+    InstanceError, Instances, Problem, UpgradeError, UpgradeEvent, UpgradeKind, UpgradeOptions,
+    UpgradePlan,
 };
 use rmlib::extra::modrinth::{VersionType, hash};
 use rmlib::extra::profiles::InstanceConfig;
@@ -577,4 +578,223 @@ fn several_mods_are_added_in_one_plan() {
     assert_eq!(skipped, ["E", "a-1.jar"]);
     block_on(f.instances.apply_upgrade(&plan, false, |_| {})).unwrap();
     assert!(f.files().contains(&"d.jar".to_string()));
+}
+
+const OPTIONS: &str =
+    "fov:0.5\r\nresourcePacks:[\"vanilla\",\"file/p-1.zip\",\"file/own.zip\"]\r\nlang:en_us\r\n";
+const IRIS: &str = "#comment\nenableShaders=true\nshaderPack=s-1.zip\n";
+
+/// An instance without a loader, with a resource pack and a shader to upgrade.
+fn packs(name: &str) -> Fixture {
+    let f = fixture(name);
+    let mut instance = f.instances.get("fun").unwrap();
+    instance.config.fabric = None;
+    f.instances.save(&instance).unwrap();
+    {
+        let mut catalog = f.catalog.lock().unwrap();
+        let needs_mod = json!([{"project_id": "A", "dependency_type": "required"}]);
+        for (id, project, date, loaders) in [
+            ("p-1", "P", 1, json!(["minecraft"])),
+            ("p-2", "P", 2, json!(["minecraft"])),
+            ("q-1", "Q", 1, json!(["minecraft"])),
+            ("q-2", "Q", 2, json!(["minecraft"])),
+            ("s-1", "S", 1, json!(["iris", "optifine"])),
+            ("s-2", "S", 2, json!(["iris"])),
+            ("s-3", "S", 3, json!(["canvas"])),
+            ("t-1", "T", 1, json!(["canvas"])),
+        ] {
+            catalog.version(id, project, date, &format!("{id}.zip"), needs_mod.clone());
+            catalog.set(id, "loaders", loaders);
+        }
+        for (old, new) in [("p-1", "p-2"), ("q-1", "q-2"), ("s-1", "s-3")] {
+            catalog.latest.insert(old.into(), new.into());
+        }
+    }
+    let dir = f.dir();
+    for name in ["p-1.zip", "q-1.zip.disabled", "own.zip"] {
+        let content = name.trim_end_matches(".disabled");
+        write_file(&dir.join("resourcepacks").join(name), content.as_bytes());
+    }
+    for name in ["s-1.zip", "t-1.zip"] {
+        write_file(&dir.join("shaderpacks").join(name), name.as_bytes());
+    }
+    write_file(&dir.join("resourcepacks/folder/pack.mcmeta"), b"{}");
+    write_file(&dir.join("shaderpacks/s-1.zip.txt"), b"SHADOWS=off");
+    write_file(&dir.join("options.txt"), OPTIONS.as_bytes());
+    write_file(&dir.join("optionsshaders.txt"), b"shaderPack=s-1.zip\n");
+    write_file(&dir.join("config/iris.properties"), IRIS.as_bytes());
+    f
+}
+
+/// Every file with its content, without what rml keeps for itself.
+fn tree(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut found = Vec::new();
+    for entry in fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.ends_with(".rml") || path.ends_with("rml-playtime") {
+            continue;
+        }
+        if path.is_dir() {
+            found.extend(tree(&path));
+        } else {
+            let content = fs::read(&path).unwrap();
+            found.push((path, content));
+        }
+    }
+    found.sort();
+    found
+}
+
+impl Fixture {
+    fn dir(&self) -> &Path {
+        self.mods.parent().unwrap()
+    }
+
+    fn plan_kind(&self, kind: UpgradeKind) -> UpgradePlan {
+        let mut options = UpgradeOptions::default();
+        options.kind = kind;
+        self.plan_with(&options).unwrap()
+    }
+
+    fn apply(&self, plan: &UpgradePlan) -> Result<u64, UpgradeError> {
+        block_on(self.instances.apply_upgrade(plan, false, |_| {})).map(|r| r.snapshot.unwrap())
+    }
+
+    fn read(&self, file: &str) -> String {
+        fs::read_to_string(self.dir().join(file)).unwrap()
+    }
+}
+
+#[test]
+fn resource_packs_are_upgraded_and_stay_chosen() {
+    let f = packs("up_packs");
+    let before = tree(f.dir());
+    let plan = f.plan_kind(UpgradeKind::ResourcePacks);
+    assert_eq!(plan.target(), "Minecraft 1.21.1, minecraft");
+    assert_eq!(
+        names(&plan),
+        [
+            ("p-1.zip", "p-2.zip"),
+            ("q-1.zip.disabled", "q-2.zip.disabled")
+        ]
+    );
+    // What a pack needs is a mod
+    assert!(plan.added.is_empty() && plan.problems.is_empty());
+    assert_eq!(plan.unknown, ["own.zip"]);
+    assert_eq!(plan.skipped[0].file, "folder");
+
+    let snapshot = f.apply(&plan).unwrap();
+    assert_eq!(f.read("resourcepacks/p-2.zip"), "p-2.zip");
+    assert_eq!(f.read("resourcepacks/q-2.zip.disabled"), "q-2.zip");
+    assert!(!f.dir().join("resourcepacks/p-1.zip").exists());
+    assert_eq!(f.read("options.txt"), OPTIONS.replace("p-1", "p-2"));
+    let snapshots = f.instances.snapshots("fun").unwrap();
+    assert_eq!(
+        snapshots.list().unwrap()[0].message.as_deref(),
+        Some("before resource packs upgrade")
+    );
+    snapshots.rollback(snapshot, |_| {}).unwrap();
+    assert_eq!(tree(f.dir()), before);
+
+    let mut options = UpgradeOptions::default();
+    options.kind = UpgradeKind::ResourcePacks;
+    options.files = vec!["folder".into()];
+    assert!(matches!(
+        f.plan_with(&options),
+        Err(UpgradeError::NoSuchPack(_))
+    ));
+}
+
+#[test]
+fn shaders_keep_their_loader_choice_and_options() {
+    let f = packs("up_shaders");
+    // The newest is for another loader, so the one before it is taken
+    let plan = f.plan_kind(UpgradeKind::Shaders);
+    assert_eq!(plan.loader, "canvas, iris, optifine");
+    assert_eq!(names(&plan), [("s-1.zip", "s-2.zip")]);
+    assert_eq!(plan.up_to_date, ["t-1.zip"]);
+    f.apply(&plan).unwrap();
+    assert_eq!(f.read("shaderpacks/s-2.zip"), "s-2.zip");
+    assert_eq!(f.read("shaderpacks/s-2.zip.txt"), "SHADOWS=off");
+    assert!(!f.dir().join("shaderpacks/s-1.zip.txt").exists());
+    assert_eq!(f.read("optionsshaders.txt"), "shaderPack=s-2.zip\n");
+    assert_eq!(f.read("config/iris.properties"), IRIS.replace("s-1", "s-2"));
+}
+
+#[test]
+fn existing_shader_options_are_not_overwritten() {
+    let f = packs("up_shader_options");
+    write_file(&f.dir().join("shaderpacks/s-2.zip.txt"), b"SHADOWS=on");
+    f.apply(&f.plan_kind(UpgradeKind::Shaders)).unwrap();
+    assert_eq!(f.read("shaderpacks/s-1.zip.txt"), "SHADOWS=off");
+    assert_eq!(f.read("shaderpacks/s-2.zip.txt"), "SHADOWS=on");
+}
+
+#[test]
+fn a_failed_pack_upgrade_restores_the_choice_too() {
+    for (kind, new) in [
+        (UpgradeKind::ResourcePacks, "resourcepacks/q-2.zip.disabled"),
+        (UpgradeKind::Shaders, "shaderpacks/s-2.zip"),
+    ] {
+        let f = packs("up_packs_fail");
+        let before = tree(f.dir());
+        let plan = f.plan_kind(kind);
+        let blocker = f.dir().join(new);
+        let error = block_on(f.instances.apply_upgrade(&plan, false, |event| {
+            if matches!(&event, UpgradeEvent::Installing(name) if new.ends_with(name.as_str())) {
+                // The settings were changed by now
+                assert_ne!(tree(f.dir()), before);
+                fs::create_dir_all(blocker.join("full")).unwrap();
+            }
+        }))
+        .unwrap_err();
+        assert!(matches!(error, UpgradeError::RolledBack(_)), "{error}");
+        fs::remove_dir_all(&blocker).unwrap();
+        assert_eq!(tree(f.dir()), before);
+    }
+}
+
+#[test]
+fn another_variant_of_a_pack_is_left_alone() {
+    let f = packs("up_variant");
+    let mut files = f.catalog.lock().unwrap().by_id("p-1").unwrap()["files"].clone();
+    files[0]["primary"] = json!(false);
+    let mut main = files[0].clone();
+    main["primary"] = json!(true);
+    main["hashes"]["sha1"] = json!(hash::sha1_bytes(b"main"));
+    files.as_array_mut().unwrap().push(main);
+    f.catalog.lock().unwrap().set("p-1", "files", files);
+    let plan = f.plan_kind(UpgradeKind::ResourcePacks);
+    assert_eq!(names(&plan), [("q-1.zip.disabled", "q-2.zip.disabled")]);
+    assert!(plan.skipped.iter().any(|s| s.file == "p-1.zip"));
+}
+
+#[test]
+fn packs_are_not_upgraded_while_the_game_runs() {
+    let f = packs("up_running");
+    let plan = f.plan_kind(UpgradeKind::ResourcePacks);
+    let session = f.dir().join("rml-playtime/sessions/1.lock");
+    write_file(&session, b"");
+    let lock = fs::File::options().write(true).open(&session).unwrap();
+    lock.lock().unwrap();
+    let error = f.apply(&plan).unwrap_err();
+    assert!(matches!(error, UpgradeError::Running(_)), "{error}");
+    assert_eq!(f.snapshots(), 0);
+    drop(lock);
+    f.apply(&plan).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn settings_outside_the_instance_are_not_changed() {
+    let f = packs("up_linked_options");
+    let plan = f.plan_kind(UpgradeKind::ResourcePacks);
+    let shared = f.tmp.join("options.txt");
+    let options = f.dir().join("options.txt");
+    fs::rename(&options, &shared).unwrap();
+    std::os::unix::fs::symlink(&shared, &options).unwrap();
+    let error = f.apply(&plan).unwrap_err();
+    assert!(matches!(error, UpgradeError::LinkedModsDir(_)), "{error}");
+    assert_eq!(fs::read_to_string(&shared).unwrap(), OPTIONS);
+    assert!(f.dir().join("resourcepacks/p-1.zip").is_file());
 }
