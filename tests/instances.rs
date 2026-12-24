@@ -439,6 +439,151 @@ fn launch_logs_the_output_without_the_token() {
     );
 }
 
+#[cfg(feature = "fabric")]
+fn prepare_with(
+    instances: &Instances,
+    name: &str,
+    options: &PlayOptions,
+) -> Result<PreparedLaunch, InstanceError> {
+    block_on(instances.prepare(name, options, |_: PlayEvent| {}))
+}
+
+#[cfg(feature = "fabric")]
+#[test]
+fn overrides_change_one_launch_and_never_rml_json() {
+    let tmp = TempDir::new("inst_overrides");
+    let _home = HomeGuard::new(tmp.path());
+    let instances = Instances::at(tmp.join("instances"));
+    let mut wanted = installed(&tmp);
+    wanted.username = Some("Alex".into());
+    wanted.ram = Some("2G".into());
+    wanted.neoforge = Some("1.0".into());
+    let fun = instances.create("fun", &wanted).unwrap();
+    let file = fun.dir.join("rml.json");
+    let before = fs::read(&file).unwrap();
+    tmp.write(
+        "versions/other/other.json",
+        br#"{"id":"other","mainClass":"Main","libraries":[],"arguments":{"jvm":[],"game":[]}}"#,
+    );
+    tmp.write("versions/other/other.jar", b"");
+    // An installed Fabric profile, so that nothing is fetched
+    tmp.write("versions/modloaders/fabric/other/0.1.json", b"{}");
+
+    let mut options = PlayOptions::default();
+    options.offline = true;
+    options.overrides = InstanceConfig {
+        version_id: Some("other".into()),
+        ram: Some("6G".into()),
+        username: Some("Steve".into()),
+        fabric: Some("0.1".into()),
+        jvm_args: Some("-Dx".into()),
+        ..Default::default()
+    };
+    options.uuid = Some("u2".into());
+    options.token = Some("very-private-access-token".into());
+    options.xuid = Some("x2".into());
+    let debug = format!("{options:?}");
+    assert!(
+        debug.contains("<token>") && !debug.contains("very-private"),
+        "{debug}"
+    );
+
+    let launch = prepare_with(&instances, "fun", &options).unwrap().options;
+    assert_eq!(launch.version_id, "other");
+    assert_eq!(launch.ram_count, "6G");
+    assert_eq!(launch.username, "Steve");
+    assert_eq!(launch.custom_jvm_args, ["-Dx"]);
+    assert_eq!(launch.fabric_version.as_deref(), Some("0.1"));
+    assert_eq!(launch.neoforge_version, None);
+    assert_eq!(
+        (&*launch.uuid, &*launch.token, &*launch.xuid),
+        ("u2", "very-private-access-token", "x2")
+    );
+    assert_eq!(fs::read(&file).unwrap(), before);
+
+    options.overrides.fabric = Some("latest".into());
+    assert!(matches!(
+        prepare_with(&instances, "fun", &options),
+        Err(InstanceError::NotInstalled(_))
+    ));
+    assert_eq!(fs::read(&file).unwrap(), before);
+
+    // As in rml.json: a profile that is asked for must exist
+    options.overrides = InstanceConfig {
+        profile: Some(true),
+        ely: Some(true),
+        username: Some("Nobody".into()),
+        neoforge: None,
+        ..Default::default()
+    };
+    assert!(matches!(
+        prepare_with(&instances, "fun", &options),
+        Err(InstanceError::ProfileMissing { ref username, .. }) if username == "Nobody"
+    ));
+
+    options.overrides = InstanceConfig {
+        game_path: Some(tmp.join("elsewhere")),
+        ..Default::default()
+    };
+    assert!(matches!(
+        prepare_with(&instances, "fun", &options),
+        Err(InstanceError::InvalidSettings(_))
+    ));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_shortcut_names_an_instances_directory_that_is_not_configured() {
+    let tmp = TempDir::new("inst_shortcut");
+    let _home = HomeGuard::new(tmp.path());
+    // HomeGuard holds the lock for the environment
+    let saved = std::env::var_os("XDG_DATA_HOME");
+    unsafe { std::env::set_var("XDG_DATA_HOME", tmp.join("data")) };
+    let exec = |instances: &Instances| {
+        instances.create("fun", &config("1.21")).unwrap();
+        let launcher = Path::new("/usr/bin/rml");
+        let written = instances.create_shortcut("fun", launcher, false).unwrap();
+        let text = fs::read_to_string(&written[0]).unwrap();
+        // The entry is still known as ours
+        assert_eq!(instances.remove_shortcut("fun").unwrap(), written);
+        text.lines()
+            .find(|l| l.starts_with("Exec="))
+            .unwrap()
+            .to_string()
+    };
+    let configured = exec(&Instances::load().unwrap());
+    let other = exec(&Instances::at(tmp.join("other")));
+    unsafe {
+        match saved {
+            Some(value) => std::env::set_var("XDG_DATA_HOME", value),
+            None => std::env::remove_var("XDG_DATA_HOME"),
+        }
+    }
+    assert_eq!(configured, "Exec=/usr/bin/rml run --instance-name fun");
+    assert_eq!(
+        other,
+        format!(
+            "Exec=/usr/bin/rml run --instance-name fun --instances {}",
+            tmp.join("other").display()
+        )
+    );
+}
+
+#[cfg(not(feature = "resman-worlds"))]
+#[test]
+fn a_world_backup_setting_stops_a_build_without_worlds() {
+    let tmp = TempDir::new("inst_no_worlds");
+    let _home = HomeGuard::new(tmp.path());
+    let instances = Instances::at(tmp.join("instances"));
+    instances.create("fun", &installed(&tmp)).unwrap();
+    instances.set_world_backup_keep("fun", Some(1)).unwrap();
+    let (result, _) = prepare(&instances, "fun", true);
+    assert!(
+        matches!(result, Err(InstanceError::InvalidSettings(ref m)) if m.contains("resman-worlds")),
+        "{result:?}"
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn a_launch_can_be_stopped() {

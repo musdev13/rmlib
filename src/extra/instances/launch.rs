@@ -20,7 +20,8 @@ use crate::core::run::{
 };
 use crate::core::version::install::InstallEvent;
 use crate::extra::profiles::{
-    Account, AccountWarning, DEFAULT_INSTANCE_FILE, DEFAULT_USERNAME, ProfileKind, find_profile,
+    Account, AccountWarning, DEFAULT_INSTANCE_FILE, DEFAULT_USERNAME, InstanceConfig, ProfileKind,
+    find_profile,
 };
 
 const DEFAULT_RAM: &str = "4G";
@@ -53,12 +54,32 @@ pub enum PlayEvent {
     ElyPatchMissing(PathBuf),
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 #[non_exhaustive]
 pub struct PlayOptions {
     /// Neither refresh tokens nor install anything.
     pub offline: bool,
     pub extras: LaunchExtras,
+    /// Settings of this launch only, over those of `rml.json`, which never gets them.
+    /// A loader replaces that of the instance; `game_path` is not accepted.
+    pub overrides: InstanceConfig,
+    /// Account values of this launch, over those of the profile.
+    pub uuid: Option<String>,
+    pub token: Option<String>,
+    pub xuid: Option<String>,
+}
+
+impl std::fmt::Debug for PlayOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PlayOptions")
+            .field("offline", &self.offline)
+            .field("extras", &self.extras)
+            .field("overrides", &self.overrides)
+            .field("uuid", &self.uuid)
+            .field("token", &self.token.as_ref().map(|_| "<token>"))
+            .field("xuid", &self.xuid)
+            .finish()
+    }
 }
 
 /// Everything needed to start an installed instance, also usable with
@@ -76,7 +97,8 @@ pub struct PreparedLaunch {
 impl Instances {
     /// Resolves the account, installs what is missing and returns the launch settings.
     /// Needs no network when everything is installed and the token is fresh.
-    /// A `latest` loader is replaced in `rml.json` by the release that was chosen.
+    /// A `latest` loader of the instance is replaced in `rml.json` by the release that
+    /// was chosen; [`PlayOptions::overrides`] are never written.
     pub async fn prepare(
         &self,
         name: &str,
@@ -88,7 +110,23 @@ impl Instances {
         if self.snapshots(name).is_ok_and(|s| s.pending()) {
             return Err(InstanceError::Interrupted(name.to_string()));
         }
-        let config = instance.config.clone();
+        if play.overrides.game_path.is_some() {
+            return Err(InstanceError::InvalidSettings(
+                "an instance is played in its own directory: game_path cannot be overridden".into(),
+            ));
+        }
+        #[cfg(not(feature = "resman-worlds"))]
+        super::world_backup::check_supported(&instance.dir)?;
+        let mut own = instance.config.clone();
+        // One loader per instance: an overriding one takes the place of the other
+        if play.overrides.fabric.is_some() {
+            own.neoforge = None;
+        }
+        if play.overrides.neoforge.is_some() {
+            own.fabric = None;
+        }
+        let mut config = play.overrides.clone();
+        config.merge_missing_from(&own);
         let version = config.version_id.clone().ok_or_else(|| {
             InstanceError::InvalidSettings("the instance has no Minecraft version".into())
         })?;
@@ -142,7 +180,13 @@ impl Instances {
         } else {
             None
         };
-        let account = Account::resolve(config.username.clone(), None, None, None, profile.as_ref());
+        let account = Account::resolve(
+            config.username.clone(),
+            play.uuid.clone(),
+            play.token.clone(),
+            play.xuid.clone(),
+            profile.as_ref(),
+        );
 
         let configured = |own: &Option<PathBuf>, read: fn(&Paths) -> PathBuf| match own {
             Some(path) => Ok::<_, InstanceError>(musutils::fs::expand(path)),
@@ -172,10 +216,12 @@ impl Instances {
             })
             .transpose()?;
 
+        let mut fabric = config.fabric.clone();
+        let mut neoforge = config.neoforge.clone();
         for loader in [Loader::Fabric, Loader::NeoForge] {
             let wanted = match loader {
-                Loader::Fabric => &mut instance.config.fabric,
-                Loader::NeoForge => &mut instance.config.neoforge,
+                Loader::Fabric => &mut fabric,
+                Loader::NeoForge => &mut neoforge,
             };
             if wanted.as_deref() != Some(LATEST) {
                 continue;
@@ -186,11 +232,18 @@ impl Instances {
                 )));
             }
             events(PlayEvent::ResolvingLoader(loader));
-            *wanted = Some(latest_release(loader, &version).await?);
-            self.save(&instance)?;
+            let release = latest_release(loader, &version).await?;
+            *wanted = Some(release.clone());
+            if record_release(
+                &mut instance.config,
+                &play.overrides,
+                loader,
+                &version,
+                release,
+            ) {
+                self.save(&instance)?;
+            }
         }
-        let fabric = instance.config.fabric.clone();
-        let neoforge = instance.config.neoforge.clone();
 
         // `clean` must not remove what is being checked and installed
         let _lock = crate::core::dir_lock::shared(&[
@@ -274,6 +327,29 @@ impl Instances {
     }
 }
 
+/// Puts the release chosen for `latest` into the stored settings, only if it is
+/// they that asked for it, and for the version they name.
+fn record_release(
+    stored: &mut InstanceConfig,
+    overrides: &InstanceConfig,
+    loader: Loader,
+    minecraft: &str,
+    release: String,
+) -> bool {
+    let (wanted, overridden) = match loader {
+        Loader::Fabric => (&mut stored.fabric, &overrides.fabric),
+        Loader::NeoForge => (&mut stored.neoforge, &overrides.neoforge),
+    };
+    if overridden.is_some()
+        || stored.version_id.as_deref() != Some(minecraft)
+        || wanted.as_deref() != Some(LATEST)
+    {
+        return false;
+    }
+    *wanted = Some(release);
+    true
+}
+
 fn log_path(instance: &Instance) -> PathBuf {
     instance.dir.join(LATEST_LOG)
 }
@@ -309,9 +385,11 @@ pub enum LaunchOutput<'a> {
         error: &'a std::io::Error,
     },
     /// A world was backed up before the game started.
-    WorldBackedUp(&'a super::worlds::BackupInfo),
+    #[cfg(feature = "resman-worlds")]
+    WorldBackedUp(&'a crate::extra::resman::worlds::BackupInfo),
     /// Leftovers of an interrupted world operation were dealt with.
-    WorldsRecovered(&'a super::worlds::Recovery),
+    #[cfg(feature = "resman-worlds")]
+    WorldsRecovered(&'a crate::extra::resman::worlds::Recovery),
 }
 
 fn open_log(path: &Path) -> std::io::Result<std::fs::File> {
@@ -403,13 +481,18 @@ pub async fn launch_stoppable(
 ) -> Result<ExitStatus, InstanceError> {
     // Short values such as "null" are no secrets and would mangle the text
     let token = Some(prepared.options.token.as_str()).filter(|t| t.len() >= 16);
-    // Both callbacks report through `on_output`
-    let output = std::cell::RefCell::new(&mut on_output);
-    super::worlds::before_launch(
-        Path::new(&prepared.options.game_path),
-        |backup| (output.borrow_mut())(LaunchOutput::WorldBackedUp(backup)),
-        |recovery| (output.borrow_mut())(LaunchOutput::WorldsRecovered(recovery)),
-    )?;
+    #[cfg(feature = "resman-worlds")]
+    {
+        // Both callbacks report through `on_output`
+        let output = std::cell::RefCell::new(&mut on_output);
+        super::world_backup::before_launch(
+            Path::new(&prepared.options.game_path),
+            |backup| (output.borrow_mut())(LaunchOutput::WorldBackedUp(backup)),
+            |recovery| (output.borrow_mut())(LaunchOutput::WorldsRecovered(recovery)),
+        )?;
+    }
+    #[cfg(not(feature = "resman-worlds"))]
+    super::world_backup::check_supported(Path::new(&prepared.options.game_path))?;
     if stops.try_recv().is_ok() {
         return Err(InstanceError::Stopped);
     }
@@ -507,4 +590,39 @@ pub async fn launch_stoppable(
         }
     }
     Ok(status)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_an_instances_own_latest_is_stored() {
+        let stored = InstanceConfig {
+            version_id: Some("1.21".into()),
+            fabric: Some(LATEST.into()),
+            ..Default::default()
+        };
+        let record = |overrides: InstanceConfig, minecraft: &str| {
+            let mut config = stored.clone();
+            let saved = record_release(
+                &mut config,
+                &overrides,
+                Loader::Fabric,
+                minecraft,
+                "9".into(),
+            );
+            assert_eq!(saved, config != stored);
+            config.fabric
+        };
+        let none = InstanceConfig::default;
+        assert_eq!(record(none(), "1.21").as_deref(), Some("9"));
+        // Another version was asked for, or the loader by this launch
+        assert_eq!(record(none(), "1.20").as_deref(), Some(LATEST));
+        let own = InstanceConfig {
+            fabric: Some(LATEST.into()),
+            ..none()
+        };
+        assert_eq!(record(own, "1.21").as_deref(), Some(LATEST));
+    }
 }

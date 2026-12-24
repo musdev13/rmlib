@@ -8,8 +8,8 @@ use std::path::PathBuf;
 use common::{HomeGuard, TempDir};
 use musutils::fs::config::ConfigError;
 use rmlib::core::config::{
-    DEFAULT_PATHS_CONFIG, Paths, check_config, get_assets_path, get_auth_path, get_libs_path,
-    get_runtime_path, get_versions_path, init, try_get_runtime_path,
+    DEFAULT_PATHS_CONFIG, PATH_KEYS, Paths, check_config, get_assets_path, get_auth_path,
+    get_libs_path, get_runtime_path, get_versions_path, init, set_path, try_get_runtime_path,
 };
 
 fn default_str(field: &str) -> String {
@@ -522,4 +522,50 @@ fn runtime_path_getters_return_the_configured_value() {
 
     assert_eq!(get_runtime_path(), "/r");
     assert_eq!(try_get_runtime_path().unwrap(), "/r");
+}
+
+#[test]
+fn set_path_writes_and_resets_one_key() {
+    let home = TempDir::new("cfg_set_path");
+    let _guard = HomeGuard::new(home.path());
+    let file = cfg_file(&home);
+    let read = || -> serde_json::Value {
+        serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap()
+    };
+
+    // Created with the defaults
+    set_path("instances_path", Some("~/mc")).unwrap();
+    assert_eq!(read()["instances_path"], "~/mc");
+    assert_eq!(read()["versions_path"], default_str("versions_path"));
+
+    let mut object = read();
+    object["mine"] = serde_json::json!({"kept": 1});
+    fs::write(&file, object.to_string()).unwrap();
+    for key in PATH_KEYS {
+        set_path(key, Some("/x y")).unwrap();
+        assert_eq!(read()[key], "/x y");
+        set_path(key, None).unwrap();
+        assert_eq!(read()[key], default_str(key));
+    }
+    assert_eq!(read()["mine"]["kept"], 1);
+}
+
+#[test]
+fn set_path_refuses_what_it_cannot_store() {
+    let home = TempDir::new("cfg_set_path_bad");
+    let _guard = HomeGuard::new(home.path());
+    let file = cfg_file(&home);
+    assert!(matches!(
+        set_path("versions", Some("/x")),
+        Err(ConfigError::InvalidKeyPath(_))
+    ));
+    for empty in ["", "  "] {
+        assert!(set_path("versions_path", Some(empty)).is_err());
+    }
+    assert!(!file.exists());
+
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, "[1]").unwrap();
+    assert!(set_path("versions_path", Some("/x")).is_err());
+    assert_eq!(fs::read_to_string(&file).unwrap(), "[1]");
 }

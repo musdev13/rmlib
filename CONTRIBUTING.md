@@ -20,10 +20,10 @@ Thanks for your interest in the project!
 - `extra/neoforge` (feature `neoforge`) — NeoForge: version listing and installation.
 - `extra/profiles` (feature `profiles`) — saved account profiles for Ely.by and Microsoft accounts.
 - `extra/modrinth` (feature `modrinth`) — Modrinth API client: search, metadata, installation.
-- `extra/instances` (feature `instances`, implies `profiles`) — named instances: management, install-on-demand, launch, world backups (`worlds/`), crash analysis (`crash/`).
-- `extra/resman` (features `resman`, `resman-mods`, `resman-resourcepacks`, `resman-shaders`) — local content manager for installed mods, resource packs and shader packs.
+- `extra/instances` (feature `instances`, implies `profiles`) — named instances: management, install-on-demand, launch, crash analysis (`crash/`).
+- `extra/resman` (features `resman`, `resman-mods`, `resman-resourcepacks`, `resman-shaders`, `resman-worlds`) — local content manager for installed mods, resource packs, shader packs and worlds.
 
-`default = ["core", "ely", "fabric", "neoforge", "profiles", "modrinth", "instances", "resman", "resman-mods", "resman-resourcepacks", "resman-shaders"]` — all currently available features are on by default. Each `extra` area feature implies `core` (`ely = ["core"]`, `fabric = ["core"]`, `neoforge = ["core"]`, `profiles = ["core"]`).
+`default = ["core", "ely", "fabric", "neoforge", "profiles", "modrinth", "instances", "resman", "resman-mods", "resman-resourcepacks", "resman-shaders", "resman-worlds"]` — all currently available features are on by default. Each `extra` area feature implies `core` (`ely = ["core"]`, `fabric = ["core"]`, `neoforge = ["core"]`, `profiles = ["core"]`).
 
 ```
 src/
@@ -148,6 +148,7 @@ Makefile                # make test / lint / check / docs-check / build-ffi / di
     | `extra::resman` | `docs/pages/extra/resman.md` |
     | `extra::resman::mods` | `docs/pages/extra/resman-mods.md` |
     | `extra::resman::resourcepacks` | `docs/pages/extra/resman-resourcepacks.md` |
+    | `extra::resman::worlds` | `docs/pages/extra/resman-worlds.md` |
     | `extra::resman::shaders` | `docs/pages/extra/resman-shaders.md` |
     | FFI overview / conventions | `docs/pages/ffi/index.md` |
     | FFI exports by area | `docs/pages/ffi/{lib,error,auth,config,version,install,run,ely,profiles,modrinth,resman-mods,resman-resourcepacks,resman-shaders}.md` |
@@ -260,9 +261,9 @@ Questions and suggestions — in Issues.
 - `extra/profiles` (фича `profiles`) — сохранённые профили аккаунтов Ely.by и Microsoft.
 - `extra/instances` (фича `instances`, подразумевает `profiles`) — именованные сборки: управление, доустановка, запуск.
 - `extra/modrinth` (фича `modrinth`) — клиент Modrinth API: поиск, метаданные, установка.
-- `extra/resman` (фичи `resman`, `resman-mods`, `resman-resourcepacks`, `resman-shaders`) — локальный менеджер модов, ресурспаков и шейдеров.
+- `extra/resman` (фичи `resman`, `resman-mods`, `resman-resourcepacks`, `resman-shaders`, `resman-worlds`) — локальный менеджер модов, ресурспаков, шейдеров и миров.
 
-`default = ["core", "ely", "fabric", "neoforge", "profiles", "modrinth", "instances", "resman", "resman-mods", "resman-resourcepacks", "resman-shaders"]` — все текущие фичи включены по умолчанию. Каждая фича-область в `extra` подразумевает `core` (`ely = ["core"]`, `fabric = ["core"]`, `neoforge = ["core"]`, `profiles = ["core"]`).
+`default = ["core", "ely", "fabric", "neoforge", "profiles", "modrinth", "instances", "resman", "resman-mods", "resman-resourcepacks", "resman-shaders", "resman-worlds"]` — все текущие фичи включены по умолчанию. Каждая фича-область в `extra` подразумевает `core` (`ely = ["core"]`, `fabric = ["core"]`, `neoforge = ["core"]`, `profiles = ["core"]`).
 
 ```
 src/
@@ -386,6 +387,7 @@ Makefile                # make test / lint / check / docs-check / build-ffi / di
     | `extra::resman` | `docs/pages/extra/resman.md` |
     | `extra::resman::mods` | `docs/pages/extra/resman-mods.md` |
     | `extra::resman::resourcepacks` | `docs/pages/extra/resman-resourcepacks.md` |
+    | `extra::resman::worlds` | `docs/pages/extra/resman-worlds.md` |
     | `extra::resman::shaders` | `docs/pages/extra/resman-shaders.md` |
     | Обзор FFI / конвенции | `docs/pages/ffi/index.md` |
     | FFI-экспорты по областям | `docs/pages/ffi/{lib,error,auth,config,version,install,run,ely,profiles,modrinth,resman-mods,resman-resourcepacks,resman-shaders}.md` |

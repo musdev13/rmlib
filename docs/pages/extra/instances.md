@@ -57,13 +57,15 @@ Export, Prism import, wrappers, shortcuts, playtime and cleaning are in [sharing
 2. Installs what is absent: the version (and the versions it inherits from), the loader, and Java unless `java` is set or a fitting one is found. Presence is checked, not hashes — use `verify_installation` for that. With everything installed and a fresh token no network is used.
 3. Returns `PreparedLaunch` with `LaunchOptions` and `LaunchExtras`.
 
+`PlayOptions::overrides` is an `InstanceConfig` for one launch: what it sets wins over `rml.json` and is never written there. A loader replaces the other loader of the instance, and `game_path` is `InstanceError::InvalidSettings`. `uuid`, `token` and `xuid` win over the profile. A `latest` loader is saved only if `rml.json` asks for it and the version is the instance's own.
+
 `PlayOptions::offline` skips the token refresh and every installation. A missing version or loader is then `InstanceError::NotInstalled`; other missing files are reported with `PlayEvent::MissingFiles`.
 
 `launch` runs the game and writes its output to `<instance>/logs/rml-latest.log` (and to an extra file if given), with the access token masked. The same lines are passed to the callback unchanged.
 
-If `rml.json` has `world_backup_keep`, `launch` first backs up the changed [worlds](instances-worlds.md) and reports each with `LaunchOutput::WorldBackedUp`; a failure is `InstanceError::WorldBackup` and the game is not started. When the game exits with a failure, a line `[rml] game process exited with status: …` is added to the log files, for [crash analysis](instances-crash.md).
+If `rml.json` has `world_backup_keep`, `launch` first backs up the changed [worlds](resman-worlds.md) and reports each with `LaunchOutput::WorldBackedUp`; a failure is `InstanceError::WorldBackup` and the game is not started. This needs the feature `resman-worlds`; without it, an instance with the setting gives `InstanceError::InvalidSettings`. When the game exits with a failure, a line `[rml] game process exited with status: …` is added to the log files, for [crash analysis](instances-crash.md).
 
-`launch_stoppable` is `launch` with a `tokio::sync::mpsc` receiver of `Stop::Terminate` (`SIGTERM` to the game; Unix only) and `Stop::Kill`. It still waits for the game and records the playtime exactly; a stop sent before the game starts gives `InstanceError::Stopped`. A launcher should handle its signals this way, as `rml play` does: one that dies of them loses the time since the last save.
+`launch_stoppable` is `launch` with a `tokio::sync::mpsc` receiver of `Stop::Terminate` (`SIGTERM` to the game; Unix only) and `Stop::Kill`. It still waits for the game and records the playtime exactly; a stop sent before the game starts gives `InstanceError::Stopped`. A launcher should handle its signals this way, as `rml run` does: one that dies of them loses the time since the last save.
 
 Errors are the `InstanceError` enum. `prepare` and `launch` write nothing to stdout: progress arrives as events, Java installer messages go to stderr, and the NeoForge installer output is captured, with its last lines in the error if it fails. When passing the result to `build_command_with`, set `logs` to `true` to keep it that way.
 

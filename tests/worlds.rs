@@ -1,4 +1,4 @@
-#![cfg(feature = "instances")]
+#![cfg(feature = "resman-worlds")]
 
 mod common;
 
@@ -7,11 +7,13 @@ use std::io::Write;
 use std::path::Path;
 
 use common::TempDir;
+#[cfg(feature = "instances")]
 use rmlib::extra::instances::Instances;
-use rmlib::extra::instances::worlds::{
+#[cfg(feature = "instances")]
+use rmlib::extra::profiles::InstanceConfig;
+use rmlib::extra::resman::worlds::{
     BackupOptions, BackupReason, RestoreOptions, WorldError, Worlds,
 };
-use rmlib::extra::profiles::InstanceConfig;
 
 fn world(tmp: &TempDir, name: &str) {
     tmp.write(&format!("saves/{name}/level.dat"), b"level one");
@@ -358,6 +360,7 @@ fn a_world_in_use_needs_force() {
     worlds.backup("w", &manual()).unwrap();
 }
 
+#[cfg(feature = "instances")]
 #[test]
 fn the_setting_is_an_extra_key_of_rml_json() {
     let tmp = TempDir::new("w_setting");

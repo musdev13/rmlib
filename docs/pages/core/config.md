@@ -31,6 +31,7 @@ rmlib = { git = "https://github.com/musdev13/rmlib", default-features = false, f
 
 ```rust
 use rmlib::core::config::{init, Paths, check_config, get_versions_path, get_libs_path, get_assets_path, get_auth_path, get_runtime_path, try_get_runtime_path};
+use rmlib::core::config::{configured_instances_path, path_overrides, set_path, set_path_overrides, PathOverrides, PATH_KEYS};
 ```
 
 ## `DEFAULT_PATHS_CONFIG`
@@ -59,6 +60,33 @@ use rmlib::core::config::DEFAULT_PATHS_CONFIG;
 
 let pretty = serde_json::to_string_pretty(&*DEFAULT_PATHS_CONFIG).unwrap();
 ```
+
+## Path overrides
+
+```rust
+pub struct PathOverrides {
+    pub versions: Option<PathBuf>,
+    pub libs: Option<PathBuf>,
+    pub assets: Option<PathBuf>,
+    pub auth: Option<PathBuf>,
+    pub runtime: Option<PathBuf>,
+    pub instances: Option<PathBuf>,
+}
+
+pub fn set_path_overrides(overrides: PathOverrides)
+pub fn path_overrides() -> PathOverrides
+```
+
+Directories used instead of those in `paths.json` by the whole process, without changing the file. Empty by default. `Paths::load`, `get_instances_path` and everything built on them apply them; `Paths::configured()` and `configured_instances_path()` return the values of the file alone. Directories set in an instance's `rml.json` still win. `rmlib` reads no environment variables for this.
+
+## `set_path`
+
+```rust
+pub const PATH_KEYS: [&str; 6] // versions_path, assets_path, libs_path, auth_path, runtime_path, instances_path
+pub fn set_path(key: &str, value: Option<&str>) -> Result<(), ConfigError>
+```
+
+Writes one key of `paths.json` atomically; `None` puts the default back. The file is created with the defaults if absent, and unknown keys are kept. A key not in `PATH_KEYS` is `ConfigError::InvalidKeyPath`; an empty value, or a file that is not a JSON object, is `ConfigError::TypeMismatch`. No files are moved.
 
 ## `get_instances_path`
 
@@ -321,7 +349,7 @@ Functions that can fail return `musutils::fs::config::ConfigError`:
 | `ConfigError::Parse(_)` | The file is not valid JSON, or `DEFAULT_PATHS_CONFIG` failed to serialize (should not happen). |
 | `ConfigError::KeyNotFound(_)` | A required field is missing. `Paths::load` soft-migrates a missing `auth_path` and `runtime_path`; `check_config` reports a missing `auth_path`. |
 | `ConfigError::TypeMismatch { .. }` | A field exists but is not a string. |
-| `ConfigError::InvalidKeyPath(_)` | Not expected from this module. |
+| `ConfigError::InvalidKeyPath(_)` | `set_path` was given an unknown key. |
 
 ## See also
 

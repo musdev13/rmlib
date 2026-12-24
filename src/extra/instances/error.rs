@@ -47,7 +47,8 @@ pub enum InstanceError {
     /// A stop was asked for before the game was started.
     Stopped,
     /// The backup of worlds before a launch failed: the game was not started.
-    WorldBackup(super::worlds::WorldError),
+    #[cfg(feature = "resman-worlds")]
+    WorldBackup(crate::extra::resman::worlds::WorldError),
     Pack(String),
     /// A rollback or an upgrade did not finish; see [`super::Snapshots::recover`].
     Interrupted(String),
@@ -94,6 +95,7 @@ impl fmt::Display for InstanceError {
             InstanceError::Java(msg) => write!(f, "java: {msg}"),
             InstanceError::Launch(msg) => f.write_str(msg),
             InstanceError::Stopped => f.write_str("stopped before the game was started"),
+            #[cfg(feature = "resman-worlds")]
             InstanceError::WorldBackup(e) => write!(f, "backup of worlds before launch: {e}"),
             InstanceError::Pack(msg) => write!(f, "modpack: {msg}"),
             InstanceError::Interrupted(name) => write!(
@@ -114,6 +116,7 @@ impl std::error::Error for InstanceError {
             InstanceError::Config(e) => Some(e),
             InstanceError::Profile(e) => Some(e),
             InstanceError::Version(e) => Some(e),
+            #[cfg(feature = "resman-worlds")]
             InstanceError::WorldBackup(e) => Some(e),
             #[cfg(feature = "modrinth")]
             InstanceError::Modrinth(e) => Some(e),

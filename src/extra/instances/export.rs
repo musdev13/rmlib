@@ -181,7 +181,7 @@ fn dependencies(instance: &Instance) -> Result<BTreeMap<&'static str, String>, E
         let Some(loader) = loader else { continue };
         if loader == "latest" {
             return version(format!(
-                "no {key} release is chosen yet: run `rml play` once or set an exact version"
+                "no {key} release is chosen yet: run `rml run` once or set an exact version"
             ));
         }
         // NeoForge releases for 1.20.1 carry the game version in their name

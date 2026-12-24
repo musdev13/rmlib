@@ -56,26 +56,19 @@ impl InstanceRefs {
 
     pub(super) fn read(instances: &Instances) -> Self {
         let mut refs = Self::default();
-        let root = instances.root();
-        let listing = match std::fs::read_dir(root) {
-            Ok(listing) => listing.collect::<Result<Vec<_>, _>>(),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-            Err(e) => Err(e),
-        };
-        let listing = match listing {
-            Ok(listing) => listing,
-            Err(e) => {
-                refs.unreadable.push(format!("{}: {e}", root.display()));
-                return refs;
+        let mut files = Vec::new();
+        refs.list(instances.root(), &mut files);
+        // With another directory for this run, the configured instances still
+        // need their files
+        match crate::core::config::configured_instances_path() {
+            Ok(path) => {
+                let configured = musutils::fs::expand(path);
+                if configured != instances.root() {
+                    refs.list(&configured, &mut files);
+                }
             }
-        };
-        let mut files: Vec<PathBuf> = listing
-            .iter()
-            // Instances being made or deleted have hidden names
-            .filter(|entry| !entry.file_name().to_string_lossy().starts_with(".rml-"))
-            .map(|entry| entry.path().join(DEFAULT_INSTANCE_FILE))
-            .filter(|file| file.symlink_metadata().is_ok())
-            .collect();
+            Err(e) => refs.unreadable.push(format!("paths.json: {e}")),
+        }
         // `rml run --instance-output` saves here by default
         let vanilla = musutils::fs::expand("~/.minecraft").join(DEFAULT_INSTANCE_FILE);
         if vanilla.symlink_metadata().is_ok() {
@@ -88,6 +81,30 @@ impl InstanceRefs {
             }
         }
         refs
+    }
+
+    /// Adds the `rml.json` of every instance of `root` to `files`.
+    fn list(&mut self, root: &Path, files: &mut Vec<PathBuf>) {
+        let listing = match std::fs::read_dir(root) {
+            Ok(listing) => listing.collect::<Result<Vec<_>, _>>(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+            Err(e) => Err(e),
+        };
+        let listing = match listing {
+            Ok(listing) => listing,
+            Err(e) => {
+                self.unreadable.push(format!("{}: {e}", root.display()));
+                return;
+            }
+        };
+        files.extend(
+            listing
+                .iter()
+                // Instances being made or deleted have hidden names
+                .filter(|entry| !entry.file_name().to_string_lossy().starts_with(".rml-"))
+                .map(|entry| entry.path().join(DEFAULT_INSTANCE_FILE))
+                .filter(|file| file.symlink_metadata().is_ok()),
+        );
     }
 }
 

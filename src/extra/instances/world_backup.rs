@@ -5,10 +5,11 @@ use std::path::Path;
 
 use serde_json::{Map, Value};
 
-use super::backup::{BackupInfo, BackupOptions, BackupReason, Worlds};
-use super::recover::Recovery;
-use crate::extra::instances::{InstanceError, Instances};
+use super::error::InstanceError;
+use super::store::Instances;
 use crate::extra::profiles::DEFAULT_INSTANCE_FILE;
+#[cfg(feature = "resman-worlds")]
+use crate::extra::resman::worlds::{BackupInfo, BackupOptions, BackupReason, Recovery, Worlds};
 
 const KEY: &str = "world_backup_keep";
 
@@ -65,8 +66,28 @@ impl Instances {
     }
 }
 
+/// The `world_backup_keep` of a game directory; one without rml.json has no settings.
+fn keep_in(game_dir: &Path) -> Result<Option<u32>, InstanceError> {
+    if !game_dir.join(DEFAULT_INSTANCE_FILE).is_file() {
+        return Ok(None);
+    }
+    keep_of(&read(game_dir)?)
+}
+
+/// A build without world backups must not start a game that asks for them.
+#[cfg(not(feature = "resman-worlds"))]
+pub(super) fn check_supported(game_dir: &Path) -> Result<(), InstanceError> {
+    if keep_in(game_dir)?.is_some() {
+        return Err(InstanceError::InvalidSettings(format!(
+            "{KEY} is set in rml.json, but this build cannot back up worlds (feature resman-worlds): use a build with it or turn the setting off"
+        )));
+    }
+    Ok(())
+}
+
 /// Backs up the changed worlds of `game_dir`, if its `rml.json` asks for that.
-pub(in crate::extra::instances) fn before_launch(
+#[cfg(feature = "resman-worlds")]
+pub(super) fn before_launch(
     game_dir: &Path,
     mut made: impl FnMut(&BackupInfo),
     mut recovered: impl FnMut(&Recovery),
@@ -76,11 +97,7 @@ pub(in crate::extra::instances) fn before_launch(
     if !recovery.is_empty() {
         recovered(&recovery);
     }
-    // A game directory without rml.json has no settings
-    if !game_dir.join(DEFAULT_INSTANCE_FILE).is_file() {
-        return Ok(());
-    }
-    let Some(keep) = keep_of(&read(game_dir)?)? else {
+    let Some(keep) = keep_in(game_dir)? else {
         return Ok(());
     };
     let worlds = Worlds::at(game_dir);

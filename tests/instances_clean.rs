@@ -469,3 +469,18 @@ fn versions_that_are_left_alone_keep_what_they_need() {
         assert!(tree.has(path), "{path}");
     }
 }
+
+#[test]
+fn configured_instances_keep_their_files_when_another_directory_is_cleaned_for() {
+    let tree = Tree::new("clean_configured");
+    let _home = HomeGuard::new(&tree.tmp.join("home"));
+    assert!(tree.planned(true).contains(&jar("two")));
+
+    let configured = Instances::at(tree.tmp.join("home/rml/instances"));
+    let config = InstanceConfig {
+        version_id: Some("1.7.10".into()),
+        ..Default::default()
+    };
+    configured.create("mine", &config).unwrap();
+    assert!(!tree.planned(true).contains(&jar("two")));
+}

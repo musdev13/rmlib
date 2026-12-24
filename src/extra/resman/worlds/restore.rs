@@ -8,7 +8,7 @@ use super::backup::{BackupInfo, BackupOptions, BackupReason, Worlds, check_name}
 use super::error::WorldError;
 use super::in_use::in_use;
 use super::recover::{ASIDE, SAVES_LOCK, STAGING, busy};
-use crate::extra::instances::validate_name;
+use crate::extra::dir_name;
 
 #[derive(Debug, Clone, Default)]
 #[non_exhaustive]
@@ -64,7 +64,9 @@ impl Worlds {
         check_name(world)?;
         let name = match &options.as_name {
             Some(new) => {
-                validate_name(new).map_err(|_| WorldError::InvalidName(new.clone()))?;
+                if dir_name::problem(new).is_some() {
+                    return Err(WorldError::InvalidName(new.clone()));
+                }
                 check_name(new)?;
                 new.as_str()
             }

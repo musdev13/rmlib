@@ -14,6 +14,9 @@ pub struct License {
 pub struct GalleryItem {
     #[serde(default)]
     pub url: String,
+    /// The picture as it was uploaded; `url` can be a small copy of it.
+    #[serde(default)]
+    pub raw_url: Option<String>,
     #[serde(default)]
     pub featured: bool,
     #[serde(default)]

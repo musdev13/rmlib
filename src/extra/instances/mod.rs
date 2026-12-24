@@ -22,7 +22,7 @@ pub(crate) mod snapshot;
 mod store;
 #[cfg(all(feature = "modrinth", feature = "resman-mods"))]
 mod upgrade;
-pub mod worlds;
+mod world_backup;
 
 pub use clean::{
     CleanCategory, CleanDirs, CleanError, CleanItem, CleanOptions, CleanPlan, CleanReport, clean,

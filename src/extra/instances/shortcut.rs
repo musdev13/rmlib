@@ -168,8 +168,17 @@ fn value(text: &str) -> String {
     text.replace('\\', "\\\\")
 }
 
-fn entry(name: &str, dir: &str, launcher: &str) -> String {
-    let exec = [launcher, "play", name].map(exec_argument).join(" ");
+/// `root` is given when it is not the configured instances directory.
+fn entry(name: &str, dir: &str, launcher: &str, root: Option<&str>) -> String {
+    let mut command = vec![launcher, "run", "--instance-name", name];
+    if let Some(root) = root {
+        command.extend(["--instances", root]);
+    }
+    let exec = command
+        .into_iter()
+        .map(exec_argument)
+        .collect::<Vec<_>>()
+        .join(" ");
     format!(
         "[Desktop Entry]\nType=Application\nName={}\nComment={}\nExec={}\nIcon=applications-games\n\
          Terminal=false\nCategories=Game;\n{INSTANCE_KEY}{}\n{DIR_KEY}{}\n",
@@ -179,6 +188,13 @@ fn entry(name: &str, dir: &str, launcher: &str) -> String {
         value(name),
         value(dir),
     )
+}
+
+/// The text of `path` if a desktop entry can carry it as the launcher or its argument.
+fn exec_path(path: &Path) -> Result<&str, ShortcutError> {
+    path.to_str()
+        .filter(|p| path.is_absolute() && !p.contains('=') && !p.contains(char::is_control))
+        .ok_or_else(|| ShortcutError::Launcher(path.to_path_buf()))
 }
 
 /// Whether the entry at `path` was made for the instance `name` in `dir`.
@@ -221,7 +237,8 @@ pub(super) fn forget(name: &str, dir: &Path) {
 
 impl Instances {
     /// Adds the instance to the application menu, and with `desktop` to the desktop.
-    /// `launcher` is the absolute path of the `rml` program. Returns the written files.
+    /// `launcher` is the absolute path of the `rml` program. An instances directory other
+    /// than the one of `paths.json` is named in the entry. Returns the written files.
     pub fn create_shortcut(
         &self,
         name: &str,
@@ -232,10 +249,11 @@ impl Instances {
             return Err(ShortcutError::Unsupported);
         }
         let instance = self.get(name)?;
-        let program = launcher
-            .to_str()
-            .filter(|p| launcher.is_absolute() && !p.contains('=') && !p.contains(char::is_control))
-            .ok_or_else(|| ShortcutError::Launcher(launcher.to_path_buf()))?;
+        let program = exec_path(launcher)?;
+        // The launcher finds a configured directory by itself
+        let configured = crate::core::config::configured_instances_path()
+            .is_ok_and(|path| musutils::fs::expand(path) == self.root());
+        let root = (!configured).then(|| exec_path(self.root())).transpose()?;
         let dir = instance
             .dir
             .to_str()
@@ -258,7 +276,7 @@ impl Instances {
         {
             return Err(ShortcutError::Foreign(path.clone()));
         }
-        let text = entry(name, dir, program);
+        let text = entry(name, dir, program, root);
         for path in &targets {
             if let Some(parent) = path.parent() {
                 std::fs::create_dir_all(parent).map_err(io(parent))?;
@@ -310,6 +328,21 @@ mod tests {
         let other = format!("{}a", "ы".repeat(63));
         assert!(file_name(&long).len() <= 255);
         assert_ne!(file_name(&long), file_name(&other));
+    }
+
+    #[test]
+    fn entries_start_the_instance_with_run() {
+        let exec = |name, root| {
+            entry(name, "/i/x", "/usr/bin/rml", root)
+                .lines()
+                .find_map(|l| l.strip_prefix("Exec=").map(str::to_string))
+                .unwrap()
+        };
+        assert_eq!(exec("fun", None), "/usr/bin/rml run --instance-name fun");
+        assert_eq!(
+            exec("my pack", Some("/mnt/my games")),
+            "/usr/bin/rml run --instance-name \"my pack\" --instances \"/mnt/my games\""
+        );
     }
 
     #[test]

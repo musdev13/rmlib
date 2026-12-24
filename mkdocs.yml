@@ -54,13 +54,13 @@ nav:
       - Instances: pages/extra/instances.md
       - Snapshots and upgrades: pages/extra/instances-snapshots.md
       - Instance sharing and upkeep: pages/extra/instances-tools.md
-      - instances::worlds: pages/extra/instances-worlds.md
       - instances::crash: pages/extra/instances-crash.md
       - Modrinth: pages/extra/modrinth.md
       - resman: pages/extra/resman.md
       - resman::mods: pages/extra/resman-mods.md
       - resman::resourcepacks: pages/extra/resman-resourcepacks.md
       - resman::shaders: pages/extra/resman-shaders.md
+      - resman::worlds: pages/extra/resman-worlds.md
   - FFI:
       - Overview: pages/ffi/index.md
       - Library Info: pages/ffi/lib.md

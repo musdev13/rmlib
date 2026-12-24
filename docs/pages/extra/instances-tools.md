@@ -36,13 +36,15 @@ let report = instances
 
 ## Shortcuts
 
-`Instances::create_shortcut(name, launcher, desktop)` writes a desktop entry that runs `<launcher> play <name>`; `remove_shortcut(name)` removes it, and `delete` does so too. Files not made for the instance give `ShortcutError::Foreign`. Other systems than Linux and BSD give `ShortcutError::Unsupported`.
+`Instances::create_shortcut(name, launcher, desktop)` writes a desktop entry that runs `<launcher> run --instance-name <name>`, with `--instances <root>` added when the root is not the one in `paths.json`; `remove_shortcut(name)` removes it, and `delete` does so too. Files not made for the instance give `ShortcutError::Foreign`. Other systems than Linux and BSD give `ShortcutError::Unsupported`.
 
 ## Playtime
 
 `instances::launch` records each session of a game directory that has an `rml.json`. `Instances::playtime(name)` returns `Playtime { launches, total_seconds, last_session_seconds, last_played }`. A session saves its time every 30 seconds; a lock tells whether its launcher lives, so a killed one is counted with what it saved.
 
 ## Cleaning
+
+Files used by the instances of the given root and of the one in `paths.json` are kept.
 
 ```rust
 use rmlib::extra::instances::{CleanDirs, CleanOptions, Instances, clean, plan_cleanup};

@@ -1071,7 +1071,7 @@ impl<'a> Rules<'a> {
             .context
             .instance
             .as_ref()
-            .map(|name| format!("rml world list {}", quote(name)));
+            .map(|name| format!("rml resman worlds list --instance-name {}", quote(name)));
         self.add(
             CrashCause::CorruptWorld,
             if level {
@@ -1082,7 +1082,7 @@ impl<'a> Rules<'a> {
             line,
             "world data cannot be read",
             Vec::new(),
-            "keep a copy of the world, then restore an earlier backup (`rml world backups`, `rml world restore`)",
+            "keep a copy of the world, then restore an earlier backup (`rml resman worlds backups`, `rml resman worlds restore`)",
             command,
         );
     }

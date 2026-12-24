@@ -100,12 +100,12 @@ fn every_cause_is_recognised() {
         (
             "corrupt_world.log",
             CorruptWorld,
-            Some("rml world list fun"),
+            Some("rml resman worlds list --instance-name fun"),
         ),
         (
             "corrupt_chunk.log",
             CorruptWorld,
-            Some("rml world list fun"),
+            Some("rml resman worlds list --instance-name fun"),
         ),
         ("auth.log", Authentication, Some("rml login ms refresh")),
         ("hs_err_driver.log", NativeCrash, None),

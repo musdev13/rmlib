@@ -9,6 +9,7 @@ use super::archive::{self, Manifest, Tree};
 use super::error::WorldError;
 use super::in_use::in_use;
 use super::recover::{BACKUPS_LOCK, PARTIAL, busy};
+#[cfg(feature = "instances")]
 use crate::extra::instances::Instance;
 
 const BACKUPS: &str = "rml-backups/worlds";
@@ -151,6 +152,7 @@ impl Worlds {
         }
     }
 
+    #[cfg(feature = "instances")]
     pub fn of(instance: &Instance) -> Self {
         Self::at(&instance.dir)
     }
