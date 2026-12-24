@@ -2,7 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
-use serde_json::Value;
+use musutils::http::HttpError;
+use serde_json::{Value, json};
 
 use crate::core::version::install::InstallOptions;
 use crate::core::version::{ErrorType, with_path};
@@ -23,6 +24,30 @@ impl MetaLoader {
         self.parse_list(&musutils::http::get_json_str(url).await?)
     }
 
+    /// The profile JSON of a loader version.
+    async fn fetch_profile(
+        &self,
+        version_id: &str,
+        loader_version: &str,
+    ) -> Result<String, ErrorType> {
+        let url = format!("{}/versions/loader/{version_id}/{loader_version}", self.api);
+        let missing = match musutils::http::get_json_str(format!("{url}/profile/json")).await {
+            Err(e @ HttpError::Status(404)) => e,
+            other => return Ok(other?),
+        };
+        // The server of Quilt lacks the profiles of some versions that it lists,
+        // but not what they are made of
+        let profile = match musutils::http::get_json_str(url).await {
+            Ok(entry) => make_profile(&serde_json::from_str(&entry)?, version_id),
+            Err(HttpError::Status(404)) => None,
+            Err(e) => return Err(e.into()),
+        };
+        match profile {
+            Some(profile) => Ok(serde_json::to_string_pretty(&profile)?),
+            None => Err(missing.into()),
+        }
+    }
+
     pub(crate) fn parse_list(&self, response_str: &str) -> Result<Vec<String>, ErrorType> {
         let response: Value = serde_json::from_str(response_str)?;
 
@@ -35,6 +60,42 @@ impl MetaLoader {
             .filter_map(|item| item["loader"]["version"].as_str().map(|s| s.to_string()))
             .collect())
     }
+}
+
+/// What the server of Quilt makes of a loader version, for the client.
+fn make_profile(entry: &Value, version_id: &str) -> Option<Value> {
+    const QUILT_MAVEN: &str = "https://maven.quiltmc.org/repository/release/";
+    const FABRIC_MAVEN: &str = "https://maven.fabricmc.net/";
+
+    let release = entry["loader"]["version"].as_str()?;
+    let library = |of: &str, maven: &str| {
+        let name = entry[of]["maven"].as_str()?;
+        Some(json!({"name": name, "url": maven}))
+    };
+    let meta = &entry["launcherMeta"];
+    let mut libraries = meta["libraries"]["common"].as_array()?.clone();
+    libraries.extend(
+        meta["libraries"]["client"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .cloned(),
+    );
+    libraries.push(library("loader", QUILT_MAVEN)?);
+    // Minecraft is not obfuscated since 26.1 and has no mappings
+    libraries.extend(library("hashed", QUILT_MAVEN));
+    libraries.extend(library("intermediary", FABRIC_MAVEN));
+    Some(json!({
+        "id": format!("quilt-loader-{release}-{version_id}"),
+        "inheritsFrom": version_id,
+        "type": "release",
+        "mainClass": meta["mainClass"]["client"].as_str()?,
+        "arguments": {
+            "game": [],
+            "jvm": ["-XX:+UnlockDiagnosticVMOptions", "-XX:-UseBASE64Intrinsics"],
+        },
+        "libraries": libraries,
+    }))
 }
 
 pub(crate) async fn install(
@@ -137,12 +198,7 @@ pub(crate) async fn install_loader(
 
     musutils::fs::create_dir_all(&loader_libs_dir).map_err(with_path(&loader_libs_dir))?;
 
-    let url = format!(
-        "{}/versions/loader/{version_id}/{loader_version}/profile/json",
-        loader.api
-    );
-
-    let json_str = musutils::http::get_json_str(url).await?;
+    let json_str = loader.fetch_profile(version_id, loader_version).await?;
 
     let json_file_path = profile_dir.join(format!("{loader_version}.json"));
 
@@ -162,8 +218,13 @@ pub(crate) async fn install_loader(
 mod tests {
     use std::io::{BufRead, BufReader, Write};
 
-    use super::{MetaLoader, install_loader};
-    use crate::core::version::ErrorType;
+    use super::*;
+
+    /// A version without a profile, as the server describes it, made shorter.
+    const LISTED: &str = r#"{"loader":{"maven":"org.quiltmc:quilt-loader:0.30.2","version":"0.30.2"},
+        "launcherMeta":{"version":2,"libraries":{"client":[],"common":[
+        {"name":"org.quiltmc:quilt-config:1.3.3","url":"https://maven.quiltmc.org/repository/release/"}]},
+        "mainClass":{"client":"org.quiltmc.loader.impl.launch.knot.KnotClient"}}}"#;
 
     /// Answers with the profile, and with `jar` for everything else.
     fn serve(profile: String) -> String {
@@ -179,6 +240,7 @@ mod tests {
                 let path = request.split(' ').nth(1).unwrap_or_default();
                 let (status, body) = match path {
                     "/v3/versions/loader/1.20.1/0.26.4/profile/json" => (200, profile.as_str()),
+                    "/v3/versions/loader/26.4.1/0.30.2" => (200, LISTED),
                     path if path.ends_with(".jar") => (200, "jar"),
                     _ => (404, ""),
                 };
@@ -225,6 +287,44 @@ mod tests {
                 .is_err()
         );
         assert!(!versions.join("modloaders/quilt/1.20.1/0.1.json").exists());
+    }
+
+    #[tokio::test]
+    async fn a_missing_profile_is_made_from_the_listed_version() {
+        let loader = MetaLoader {
+            dir: "quilt",
+            title: "Quilt",
+            api: Box::leak(format!("{}/v3", serve(String::new())).into_boxed_str()),
+        };
+        let profile = loader.fetch_profile("26.4.1", "0.30.2").await.unwrap();
+        let profile: Value = serde_json::from_str(&profile).unwrap();
+        assert_eq!(profile["id"], "quilt-loader-0.30.2-26.4.1");
+        assert_eq!(profile["inheritsFrom"], "26.4.1");
+        assert_eq!(
+            profile["mainClass"],
+            "org.quiltmc.loader.impl.launch.knot.KnotClient"
+        );
+        let libraries = profile["libraries"].as_array().unwrap();
+        let names: Vec<&str> = libraries
+            .iter()
+            .filter_map(|l| l["name"].as_str())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "org.quiltmc:quilt-config:1.3.3",
+                "org.quiltmc:quilt-loader:0.30.2"
+            ]
+        );
+
+        let mut mapped: Value = serde_json::from_str(LISTED).unwrap();
+        mapped["hashed"] = json!({"maven": "org.quiltmc:hashed:1.21.11"});
+        mapped["intermediary"] = json!({"maven": "net.fabricmc:intermediary:1.21.11"});
+        let profile = make_profile(&mapped, "1.21.11").unwrap();
+        assert_eq!(profile["libraries"].as_array().unwrap().len(), 4);
+
+        let missing = loader.fetch_profile("26.4.1", "9.9").await.unwrap_err();
+        assert!(matches!(missing, ErrorType::Http(HttpError::Status(404))));
     }
 
     #[test]
