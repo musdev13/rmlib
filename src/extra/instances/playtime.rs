@@ -33,7 +33,15 @@ pub struct Playtime {
     pub last_session_seconds: u64,
     /// When the game was last started, in seconds since 1970.
     pub last_played: Option<u64>,
+    /// How often it was started lately, to order instances by: thousandths of a
+    /// launch, where a launch counts half as much for every week that passed.
+    pub recent: u64,
 }
+
+/// In how many seconds a launch loses half its weight in [`Playtime::recent`].
+const HALF_LIFE: f64 = 7.0 * 24.0 * 3600.0;
+/// For totals from before launches were weighted: more would outweigh new ones.
+const OLD_LAUNCHES: u64 = 10;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -44,6 +52,9 @@ struct Totals {
     last_played: Option<u64>,
     /// The number of the launch `last_session_seconds` belongs to.
     last_session: u64,
+    /// The weighted launches as they were at `last_played`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    recent: Option<f64>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -53,6 +64,24 @@ struct Record {
 }
 
 impl Totals {
+    /// The weighted launches at `now`, in seconds since 1970.
+    fn recent(&self, now: u64) -> f64 {
+        let Some(last) = self.last_played else {
+            return 0.0;
+        };
+        let then = self
+            .recent
+            .filter(|r| r.is_finite() && *r >= 0.0)
+            .unwrap_or(self.launches.min(OLD_LAUNCHES) as f64);
+        then * 0.5_f64.powf(now.saturating_sub(last) as f64 / HALF_LIFE)
+    }
+
+    fn launched(&mut self, now: u64) {
+        self.recent = Some(self.recent(now) + 1.0);
+        self.launches = self.launches.saturating_add(1);
+        self.last_played = Some(now);
+    }
+
     fn add(&mut self, record: Record) {
         self.total_seconds = self.total_seconds.saturating_add(record.seconds);
         // Sessions may end in another order than they started
@@ -176,8 +205,7 @@ impl Session {
             let held = lock_file(&lock)?;
             // Where locks do not work the record stays until this session ends
             let _ = held.try_lock();
-            totals.launches = totals.launches.saturating_add(1);
-            totals.last_played = Some(now.as_secs());
+            totals.launched(now.as_secs());
             let record = Record {
                 launch: totals.launches,
                 seconds: 0,
@@ -241,7 +269,11 @@ impl Instances {
         for (_, _, record) in records(&dir) {
             totals.add(record);
         }
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default();
         Ok(Playtime {
+            recent: (totals.recent(now.as_secs()) * 1000.0) as u64,
             launches: totals.launches,
             total_seconds: totals.total_seconds,
             last_session_seconds: totals.last_session_seconds,
@@ -256,6 +288,28 @@ mod tests {
 
     fn totals(game: &Path) -> Totals {
         read_totals(&game.join(DIRECTORY)).unwrap()
+    }
+
+    #[test]
+    fn launches_of_lately_weigh_more() {
+        const DAY: u64 = 24 * 3600;
+        let played = |days: &[u64]| {
+            let mut totals = Totals::default();
+            days.iter().for_each(|day| totals.launched(day * DAY));
+            totals.recent(100 * DAY)
+        };
+        let once_a_week = played(&[72, 79, 86, 93, 100]);
+        assert!((1.9..2.0).contains(&once_a_week), "{once_a_week}");
+        // Twice today beats many times two months ago
+        assert!(played(&[100, 100]) > played(&[40; 100]));
+        assert_eq!(played(&[]), 0.0);
+        // Totals of an older version, and a clock that went back
+        let old = Totals {
+            launches: 500,
+            last_played: Some(200 * DAY),
+            ..Totals::default()
+        };
+        assert_eq!(old.recent(100 * DAY), 10.0);
     }
 
     #[test]

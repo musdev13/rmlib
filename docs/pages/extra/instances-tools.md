@@ -40,7 +40,7 @@ let report = instances
 
 ## Playtime
 
-`instances::launch` records each session of a game directory that has an `rml.json`. `Instances::playtime(name)` returns `Playtime { launches, total_seconds, last_session_seconds, last_played }`. A session saves its time every 30 seconds; a lock tells whether its launcher lives, so a killed one is counted with what it saved.
+`instances::launch` records each session of a game directory that has an `rml.json`. `Instances::playtime(name)` returns `Playtime { launches, total_seconds, last_session_seconds, last_played, recent }`. `recent` tells how often it was started lately, to sort by: thousandths of a launch, each losing half its weight in a week. A session saves its time every 30 seconds; a lock tells whether its launcher lives, so a killed one is counted with what it saved.
 
 ## Cleaning
 

@@ -36,7 +36,7 @@ pub(super) fn is_covered(relative: &str) -> bool {
 fn private_dirs(dir: &Path) -> Vec<PathBuf> {
     let own = load_instance(&dir.join(DEFAULT_INSTANCE_FILE))
         .ok()
-        .and_then(|config| config.auth_path);
+        .and_then(|config| config.resolved_in(dir).auth_path);
     let shared = Paths::load().ok().map(|paths| paths.auth_pathbuf());
     let Ok(root) = dir.canonicalize() else {
         return Vec::new();

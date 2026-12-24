@@ -353,6 +353,35 @@ fn offline_reports_what_is_missing() {
 }
 
 #[test]
+fn relative_paths_of_an_instance_start_at_its_directory() {
+    let tmp = TempDir::new("instances-relative");
+    let _home = HomeGuard::new(tmp.path());
+    let instances = Instances::at(tmp.join("instances"));
+    let fun = instances.create("fun", &installed(&tmp)).unwrap();
+    // Written by hand, or by `rml run --instance-output`
+    let spawned = |spawn: &str| {
+        let file = fun.dir.join("rml.json");
+        let mut config: serde_json::Value =
+            serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        config["game_path"] = "./".into();
+        config["spawn_path"] = spawn.into();
+        fs::write(&file, config.to_string()).unwrap();
+        let prepared = prepare(&instances, "fun", true).0.unwrap();
+        // It is not rewritten
+        let after: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        assert_eq!(after, config);
+        std::path::PathBuf::from(prepared.options.spawn_dir())
+    };
+    assert_eq!(spawned("./"), fun.dir);
+    assert_eq!(spawned("run/x"), fun.dir.join("run/x"));
+
+    spawned("./");
+    let copy = instances.clone_instance("fun", "copy").unwrap();
+    let prepared = prepare(&instances, "copy", true).0.unwrap();
+    assert_eq!(std::path::Path::new(prepared.options.spawn_dir()), copy.dir);
+}
+
+#[test]
 fn prepare_downloads_only_what_is_missing() {
     let tmp = TempDir::new("inst_install");
     let _home = HomeGuard::new(tmp.path());

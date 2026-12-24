@@ -117,7 +117,7 @@ impl Instances {
         }
         #[cfg(not(feature = "resman-worlds"))]
         super::world_backup::check_supported(&instance.dir)?;
-        let mut own = instance.config.clone();
+        let mut own = instance.config.resolved_in(&instance.dir);
         // One loader per instance: an overriding one takes the place of the other
         if play.overrides.fabric.is_some() {
             own.neoforge = None;
@@ -312,7 +312,7 @@ impl Instances {
                 config
                     .spawn_path
                     .as_deref()
-                    .map_or_else(|| text(&instance.dir), text),
+                    .map_or_else(|| text(&instance.dir), |p| text(&musutils::fs::expand(p))),
             ),
             java_path: java_path.as_deref().map(text),
             runtime_path: Some(text(&shared.runtime)),

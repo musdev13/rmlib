@@ -189,6 +189,28 @@ struct Final {
     version: Version,
 }
 
+/// The known mods as they are after the upgrades.
+fn finals(
+    jars: &[Jar],
+    current: &HashMap<String, Version>,
+    upgrades: &[(ModUpgrade, Version)],
+) -> Vec<Final> {
+    let after = |jar: &Jar| {
+        let upgrade = upgrades.iter().find(|(u, _)| u.file == jar.name);
+        let (file, version) = match upgrade {
+            Some((u, new)) => (u.new_file.clone(), new.clone()),
+            None => (jar.name.clone(), current.get(&jar.sha1)?.clone()),
+        };
+        Some(Final {
+            file,
+            enabled: jar.enabled,
+            changed: upgrade.is_some(),
+            version,
+        })
+    };
+    jars.iter().filter_map(after).collect()
+}
+
 fn incompatibilities(mods: &[Final]) -> Vec<Problem> {
     let mut problems = Vec::new();
     let mut seen = HashSet::new();
@@ -471,22 +493,7 @@ impl Instances {
         }
 
         let mut taken = drop_collisions(&dir, &mut upgrades, &mut skipped)?;
-        let mut mods: Vec<Final> = jars
-            .iter()
-            .filter_map(|jar| {
-                let upgrade = upgrades.iter().find(|(u, _)| u.file == jar.name);
-                let (file, version) = match upgrade {
-                    Some((u, new)) => (u.new_file.clone(), new.clone()),
-                    None => (jar.name.clone(), current.get(&jar.sha1)?.clone()),
-                };
-                Some(Final {
-                    file,
-                    enabled: jar.enabled,
-                    changed: upgrade.is_some(),
-                    version,
-                })
-            })
-            .collect();
+        let mut mods = finals(&jars, &current, &upgrades);
         let mut problems = Vec::new();
         let added = add_dependencies(&target, &mut mods, &mut taken, &mut problems).await?;
         problems.extend(incompatibilities(&mods));
@@ -519,6 +526,50 @@ impl Instances {
         project_id: &str,
         channel: VersionType,
     ) -> Result<UpgradePlan, UpgradeError> {
+        let wanted = vec![(project_id.to_string(), None)];
+        self.plan_install(name, wanted, channel).await
+    }
+
+    /// Like [`Instances::plan_mod_install`] for several projects at once. One
+    /// without a fitting version is named in `skipped` by its ID.
+    pub async fn plan_mods_install(
+        &self,
+        name: &str,
+        project_ids: &[String],
+        channel: VersionType,
+    ) -> Result<UpgradePlan, UpgradeError> {
+        let wanted = project_ids.iter().map(|id| (id.clone(), None)).collect();
+        self.plan_install(name, wanted, channel).await
+    }
+
+    /// Like [`Instances::plan_mod_install`], with the version `version_id` instead
+    /// of the newest release. It has to fit the instance.
+    ///
+    /// Another installed version of the project is replaced, also by an older one:
+    /// then the mod is the only one of `upgrades`.
+    pub async fn plan_mod_version_install(
+        &self,
+        name: &str,
+        project_id: &str,
+        version_id: &str,
+    ) -> Result<UpgradePlan, UpgradeError> {
+        let version = get_version(version_id).await?;
+        // What an unfinished version needs may be unfinished as well
+        let channel = match version.version_type.as_str() {
+            "alpha" => VersionType::Alpha,
+            "beta" => VersionType::Beta,
+            _ => VersionType::Release,
+        };
+        let wanted = vec![(project_id.to_string(), Some(version))];
+        self.plan_install(name, wanted, channel).await
+    }
+
+    async fn plan_install(
+        &self,
+        name: &str,
+        wanted: Vec<(String, Option<Version>)>,
+        channel: VersionType,
+    ) -> Result<UpgradePlan, UpgradeError> {
         let (instance, target) = self.target(name, channel)?;
         let dir = mods_dir(&instance.dir)?;
         let (jars, _) = jars(&dir)?;
@@ -548,58 +599,89 @@ impl Instances {
             skipped: Vec::new(),
             problems: Vec::new(),
         };
-        if let Some(jar) = jars.iter().find(|jar| {
-            current
-                .get(&jar.sha1)
-                .is_some_and(|v| v.project_id == project_id)
-        }) {
-            plan.skipped.push(SkippedMod {
-                file: jar.name.clone(),
-                reason: "already installed".into(),
-            });
-            return Ok(plan);
-        }
-
-        let none = || {
-            ModrinthError::NoCompatibleVersion(format!(
-                "no version for Minecraft {} with {}",
-                target.game_version, target.loader
-            ))
-        };
-        let version = target.newest(project_id).await?.ok_or_else(none)?;
-        let (file, download) = download_of(&version).ok_or_else(none)?;
-        let mut taken = drop_collisions(&dir, &mut Vec::new(), &mut Vec::new())?;
-        if !taken.insert(key(&file)) {
-            plan.skipped.push(SkippedMod {
-                reason: "a file of this name already exists".into(),
-                file,
-            });
-            return Ok(plan);
-        }
-        let mut mods: Vec<Final> = jars
-            .iter()
-            .filter_map(|jar| {
-                Some(Final {
+        let several = wanted.len() > 1;
+        let mut upgrades = Vec::new();
+        let mut new = Vec::new();
+        for (project_id, chosen) in wanted {
+            let known = |jar: &Jar| current.get(&jar.sha1);
+            let installed = |jar: &&Jar| known(jar).is_some_and(|v| v.project_id == project_id);
+            let same = |jar: &&Jar| match &chosen {
+                Some(version) => known(jar).is_some_and(|v| v.id == version.id),
+                None => installed(jar),
+            };
+            if let Some(jar) = jars.iter().find(same) {
+                plan.skipped.push(SkippedMod {
                     file: jar.name.clone(),
+                    reason: "already installed".into(),
+                });
+                continue;
+            }
+            let version = match chosen {
+                Some(version) => {
+                    Some(version).filter(|v| v.project_id == project_id && target.compatible(v))
+                }
+                None => target.newest(&project_id).await?,
+            };
+            let found = version.and_then(|v| download_of(&v).map(|(file, d)| (v, file, d)));
+            let Some((version, file, download)) = found else {
+                let reason = format!(
+                    "no version for Minecraft {} with {}",
+                    target.game_version, target.loader
+                );
+                if !several {
+                    return Err(ModrinthError::NoCompatibleVersion(reason).into());
+                }
+                plan.skipped.push(SkippedMod {
+                    file: project_id,
+                    reason,
+                });
+                continue;
+            };
+            let Some(jar) = jars.iter().find(installed) else {
+                let add = NewMod {
+                    file,
+                    project_id,
+                    version: version.version_number.clone(),
+                    needed_by: String::new(),
+                    download,
+                };
+                new.push((add, version));
+                continue;
+            };
+            let ending = if jar.enabled { "" } else { DISABLED };
+            upgrades.push((
+                ModUpgrade {
+                    file: jar.name.clone(),
+                    new_file: format!("{file}{ending}"),
                     enabled: jar.enabled,
-                    changed: false,
-                    version: current.get(&jar.sha1)?.clone(),
-                })
-            })
-            .collect();
-        plan.added.push(NewMod {
-            file: file.clone(),
-            project_id: project_id.to_string(),
-            version: version.version_number.clone(),
-            needed_by: String::new(),
-            download,
-        });
-        mods.push(Final {
-            file,
-            enabled: true,
-            changed: true,
-            version,
-        });
+                    from_version: current[&jar.sha1].version_number.clone(),
+                    project_id,
+                    to_version: version.version_number.clone(),
+                    old_sha1: jar.sha1.clone(),
+                    download,
+                },
+                version,
+            ));
+        }
+        let mut taken = drop_collisions(&dir, &mut upgrades, &mut plan.skipped)?;
+        let mut mods = finals(&jars, &current, &upgrades);
+        plan.upgrades = upgrades.into_iter().map(|(u, _)| u).collect();
+        for (add, version) in new {
+            if !taken.insert(key(&add.file)) {
+                plan.skipped.push(SkippedMod {
+                    file: add.file,
+                    reason: "a file of this name already exists".into(),
+                });
+                continue;
+            }
+            mods.push(Final {
+                file: add.file.clone(),
+                enabled: true,
+                changed: true,
+                version,
+            });
+            plan.added.push(add);
+        }
         let dependencies =
             add_dependencies(&target, &mut mods, &mut taken, &mut plan.problems).await?;
         plan.added.extend(dependencies);

@@ -75,12 +75,25 @@ pub async fn install_version(
     let proj = project::get_project(&ver.project_id).await?;
     let project_type = content_type(&proj, &ver);
     let target_dir = resolve_install_dir(project_type, params)?;
-    let installed = install_version_files(&ver, &target_dir, params).await?;
+    let mut installed = install_version_files(&ver, &target_dir, params).await?;
+    let mut skipped = Vec::new();
+    if params.install_required_dependencies {
+        let mut visited = HashSet::from([proj.id.clone()]);
+        collect_dependencies(
+            &ver,
+            project_type,
+            params,
+            &mut visited,
+            &mut installed,
+            &mut skipped,
+        )
+        .await?;
+    }
     Ok(InstallResult {
         source: InstallSource::Version,
         project_type: Some(project_type),
         installed,
-        skipped: Vec::new(),
+        skipped,
     })
 }
 

@@ -412,7 +412,9 @@ impl Instances {
 
         let mut config = source.config.clone();
         config.game_path = None;
+        // A relative one means the same place in the copy
         if let Some(spawn) = &config.spawn_path
+            && (spawn.is_absolute() || spawn.starts_with("~"))
             && let Ok(inside) = musutils::fs::expand(spawn).strip_prefix(&source.dir)
         {
             config.spawn_path = Some(staging.target().join(inside));

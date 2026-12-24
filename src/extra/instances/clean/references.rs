@@ -27,6 +27,7 @@ pub(super) struct InstanceRefs {
 
 impl InstanceRefs {
     fn add(&mut self, path: &Path, config: InstanceConfig) {
+        let config = config.resolved_in(path.parent().unwrap_or(path));
         if let Some(dir) = &config.versions {
             let dir = musutils::fs::expand(dir);
             if dir.is_absolute() && dir.is_dir() {

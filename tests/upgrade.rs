@@ -510,3 +510,71 @@ fn a_new_mod_comes_with_its_missing_dependencies() {
     assert!(install("B").unwrap().is_empty());
     assert!(matches!(install("nothing"), Err(UpgradeError::Modrinth(_))));
 }
+
+#[test]
+fn a_chosen_version_is_added_or_replaces_the_installed_one() {
+    let f = fixture("up_chosen");
+    {
+        let mut catalog = f.catalog.lock().unwrap();
+        catalog.version("c1", "C", 1, "c-1.jar", json!([]));
+        catalog.version("c2", "C", 2, "c-2.jar", json!([]));
+        catalog.version("old", "C", 3, "c-old.jar", json!([]));
+        catalog.set("old", "game_versions", json!(["1.20"]));
+        catalog.set("c1", "version_type", json!("beta"));
+    }
+    let plan = |project: &str, version: &str| {
+        block_on(
+            f.instances
+                .plan_mod_version_install("fun", project, version),
+        )
+    };
+    let apply = |plan: &UpgradePlan| {
+        block_on(f.instances.apply_upgrade(plan, false, |_| {})).unwrap();
+    };
+    // Not the newest, and not a release
+    let added = plan("C", "c1").unwrap();
+    assert_eq!(added.added[0].file, "c-1.jar");
+    apply(&added);
+    assert!(plan("C", "c1").unwrap().is_empty());
+
+    apply(&plan("C", "c2").unwrap());
+    let back = plan("C", "c1").unwrap();
+    assert!(back.added.is_empty());
+    assert_eq!(back.upgrades[0].to_version, "c1");
+    apply(&back);
+    assert!(f.files().contains(&"c-1.jar".to_string()));
+    assert!(!f.files().contains(&"c-2.jar".to_string()));
+
+    // It stays disabled, and what the new version needs is added
+    apply(&plan("B", "b2").unwrap());
+    assert!(f.files().contains(&"b-2.jar.disabled".to_string()));
+    let with_lib = plan("A", "a2").unwrap();
+    assert_eq!(with_lib.added[0].file, "lib.jar");
+
+    for (project, version) in [("C", "old"), ("C", "a2"), ("C", "nothing")] {
+        assert!(plan(project, version).is_err(), "{version}");
+    }
+}
+
+#[test]
+fn several_mods_are_added_in_one_plan() {
+    let f = fixture("up_several");
+    {
+        let mut catalog = f.catalog.lock().unwrap();
+        let needs_lib = json!([{"project_id": "L", "dependency_type": "required"}]);
+        catalog.version("c1", "C", 1, "c.jar", needs_lib);
+        catalog.version("d1", "D", 1, "d.jar", json!([]));
+        catalog.version("e1", "E", 1, "e.jar", json!([]));
+        catalog.set("e1", "game_versions", json!(["1.20"]));
+    }
+    // One asked for that another needs is added once
+    let ids = ["C", "D", "E", "A", "L"].map(String::from);
+    let release = VersionType::Release;
+    let plan = block_on(f.instances.plan_mods_install("fun", &ids, release)).unwrap();
+    let added: Vec<&str> = plan.added.iter().map(|m| m.file.as_str()).collect();
+    assert_eq!(added, ["c.jar", "d.jar", "lib.jar"]);
+    let skipped: Vec<&str> = plan.skipped.iter().map(|m| m.file.as_str()).collect();
+    assert_eq!(skipped, ["E", "a-1.jar"]);
+    block_on(f.instances.apply_upgrade(&plan, false, |_| {})).unwrap();
+    assert!(f.files().contains(&"d.jar".to_string()));
+}

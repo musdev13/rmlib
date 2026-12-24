@@ -153,7 +153,7 @@ fn io(path: &Path) -> impl FnOnce(std::io::Error) -> ExportError {
 
 /// The `dependencies` of the manifest.
 fn dependencies(instance: &Instance) -> Result<BTreeMap<&'static str, String>, ExportError> {
-    let config = &instance.config;
+    let config = &instance.config.resolved_in(&instance.dir);
     let version = |text: String| Err(ExportError::Version(text));
     let Some(minecraft) = &config.version_id else {
         return version("the instance has no Minecraft version".into());
@@ -200,7 +200,7 @@ struct Entry {
 
 /// Account directories that lie inside the instance.
 fn private_dirs(instance: &Instance) -> Vec<PathBuf> {
-    let own = instance.config.auth_path.clone();
+    let own = instance.config.resolved_in(&instance.dir).auth_path;
     let shared = Paths::load().ok().map(|paths| paths.auth_pathbuf());
     let Ok(root) = instance.dir.canonicalize() else {
         return Vec::new();

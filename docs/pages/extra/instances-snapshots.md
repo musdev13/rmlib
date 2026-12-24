@@ -77,3 +77,5 @@ A version published before the installed one is never chosen. Dependencies are f
 `apply_upgrade` refuses a plan with problems (`UpgradeError::Blocked`) unless told to ignore them. It downloads and verifies every file into `<instance>/.rml`, checks that nothing changed since the plan, takes an automatic snapshot and swaps the files. A failure restores the snapshot. An existing `mods/rml-mods.lock.json` is updated for the files it lists and for added mods. A `mods` directory that is a symbolic link is refused.
 
 `plan_mod_install(name, project_id, channel)` plans a new mod with the required dependencies that are not installed yet, for the same `apply_upgrade`. The requested mod is the first entry of `added` and has an empty `needed_by`; an already installed project gives an empty plan naming the file in `skipped`.
+
+`plan_mod_version_install(name, project_id, version_id)` does the same with a chosen version. If another version of the mod is installed, it is replaced, also by an older one, and is the only entry of `upgrades`. `plan_mods_install(name, project_ids, channel)` adds several projects in one plan; those without a fitting version are listed in `skipped`.
