@@ -319,8 +319,13 @@ fn given_files_apply_to_one_launch_of_an_instance() {
         br#"{"id":"custom","mainClass":"Other","libraries":[]}"#,
     );
     let mut options = PlayOptions::default();
-    options.client_jar = Some(jar.to_string_lossy().into_owned());
-    options.version_json = Some(json.to_string_lossy().into_owned());
+    // With the separators of the system
+    let text = |path| {
+        let path = std::path::absolute(path).unwrap();
+        Some(path.to_string_lossy().into_owned())
+    };
+    options.client_jar = text(jar);
+    options.version_json = text(json);
     let prepare = |options: &PlayOptions| {
         block_on(instances.prepare("fun", options, |_: PlayEvent| {})).map(|p| p.options)
     };

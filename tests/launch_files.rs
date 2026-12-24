@@ -5,7 +5,9 @@ use std::path::Path;
 use common::TempDir;
 use rmlib::core::run::{LaunchOptions, build_argv, launch_files, missing_libraries};
 
+/// With the separators of the system, as the library gives them.
 fn text(path: &Path) -> String {
+    let path = std::path::absolute(path).unwrap();
     path.to_string_lossy().into_owned()
 }
 
