@@ -7,6 +7,7 @@ use serde_json::Value;
 
 use super::files::{entries, name};
 use crate::core::types::build_maven_path;
+use crate::core::version::install::sha1_file;
 use crate::extra::instances::Instances;
 use crate::extra::profiles::{DEFAULT_INSTANCE_FILE, InstanceConfig, load_instance};
 
@@ -98,11 +99,24 @@ pub(super) struct Version {
 }
 
 impl Version {
-    /// Whether it can be downloaded again, so that removing it loses nothing.
+    /// Whether it can be downloaded again, so that removing it loses nothing. A
+    /// client that is not the described one, such as a patched jar, cannot.
     pub(super) fn official(&self) -> bool {
-        self.json["inheritsFrom"].is_null()
-            && self.json["jar"].is_null()
-            && self.json["downloads"]["client"]["url"].is_string()
+        let client = &self.json["downloads"]["client"];
+        let Some(dir) = &self.own else { return false };
+        if self.json["id"] != self.id.as_str()
+            || !self.json["inheritsFrom"].is_null()
+            || !self.json["jar"].is_null()
+            || !client["url"].is_string()
+        {
+            return false;
+        }
+        let jar = dir.join(format!("{}.jar", self.id));
+        jar.symlink_metadata().is_err()
+            || client["sha1"].as_str().is_some_and(|expected| {
+                jar.is_file()
+                    && sha1_file(&jar).is_ok_and(|actual| actual.eq_ignore_ascii_case(expected))
+            })
     }
 
     pub(super) fn parents(&self) -> impl Iterator<Item = &str> {

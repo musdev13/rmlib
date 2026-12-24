@@ -56,6 +56,8 @@ const PRIVATE_NAMES: [&str; 8] = [
     "session.lock",
     DEFAULT_INSTANCE_FILE,
 ];
+/// Lines of the game options that say where the player plays or what hardware they use.
+const PRIVATE_OPTIONS: [&[u8]; 2] = [b"lastServer:", b"soundDevice:"];
 const LOOKUP_BATCH: usize = 500;
 const DEFAULT_VERSION: &str = "1.0.0";
 
@@ -336,6 +338,24 @@ fn collect(instance: &Instance, include: &[PathBuf]) -> Result<Walk<'static>, Ex
     })
 }
 
+/// Whether a file of the pack holds game options, wherever it is.
+fn is_options(name: &str) -> bool {
+    let file = name.rsplit('/').next().unwrap_or(name).to_ascii_lowercase();
+    file.starts_with("options") && file.ends_with(".txt")
+}
+
+/// The options without the private lines; everything else stays byte for byte.
+fn public_options(text: &[u8]) -> Vec<u8> {
+    text.split_inclusive(|byte| *byte == b'\n')
+        .filter(|line| {
+            let line = line.strip_prefix(b"\xef\xbb\xbf").unwrap_or(line);
+            !PRIVATE_OPTIONS.iter().any(|key| line.starts_with(key))
+        })
+        .flatten()
+        .copied()
+        .collect()
+}
+
 fn is_jar(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
     let name = name.strip_suffix(".disabled").unwrap_or(&name);
@@ -377,7 +397,8 @@ impl Instances {
     /// Writes the instance `name` to the `.mrpack` file `output`, replacing it at once
     /// when the whole pack is written. Jars in `mods` that Modrinth knows are listed
     /// with their download address; everything else is stored in the pack. A disabled
-    /// mod keeps its `.disabled` name. Needs the network if there are mods.
+    /// mod keeps its `.disabled` name. The stored copy of the game options leaves out
+    /// the last server and the sound device. Needs the network if there are mods.
     pub async fn export_mrpack(
         &self,
         name: &str,
@@ -464,6 +485,15 @@ impl Instances {
         zip.write_all(manifest.to_string().as_bytes())
             .map_err(io(&output))?;
         for entry in &stored {
+            if is_options(&entry.name) {
+                let text = std::fs::read(&entry.path).map_err(io(&entry.path))?;
+                zip.start_file(
+                    format!("overrides/{}", entry.name),
+                    SimpleFileOptions::default(),
+                )?;
+                zip.write_all(&public_options(&text)).map_err(io(&output))?;
+                continue;
+            }
             let mut file = File::open(&entry.path).map_err(io(&entry.path))?;
             let size = file.metadata().map_err(io(&entry.path))?.len();
             let large = size >= u64::from(u32::MAX);

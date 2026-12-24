@@ -1,14 +1,16 @@
 //! Removing shared files that no installed version or instance needs.
 //!
 //! The rule is to keep whatever cannot be proven unused: a version or instance that
-//! cannot be read refuses the categories it could say something about, and only
-//! files with the shape of the launcher's own are ever removed. Versions and loader
+//! cannot be read refuses the categories it could say something about, only files
+//! with the shape and in the place of the launcher's own are ever removed, and a
+//! directory that seems to belong to another launcher is left alone. Versions and loader
 //! profiles can be in use through `rml run` without any instance, so they go only
 //! when asked for. Instances, worlds, accounts, snapshots and a `~/.minecraft` are
 //! never touched, and links are never followed below the shared directories.
 
 mod files;
 mod plan;
+mod proof;
 mod references;
 
 use std::fmt;
