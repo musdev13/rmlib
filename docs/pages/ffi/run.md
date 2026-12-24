@@ -63,7 +63,7 @@ Builds the full `java` argument vector for a launch — same as `core::run::buil
 | `assets_path` | string | — | Assets directory. **Required**. |
 | `libs_path` | string | — | Libraries directory. **Required**. |
 | `native_path` | string | `""` | Natives directory. |
-| `game_path` | string | `""` | Game directory. |
+| `game_path` | string | `""` | Game directory. When empty, the current directory is used and a warning is printed to stderr, unless `logs` is `true`. |
 | `custom_jvm_args` | array of strings | `[]` | Extra JVM args. |
 | `custom_game_args` | array of strings | `[]` | Extra game args. |
 | `java_path` | string or `null` | `null` | Path to a Java executable (e.g. `/usr/lib/jvm/temurin-21/bin/java`). Becomes `argv[0]`; when absent or empty, the Java installed in `runtime_path` is used, then a fitting Java on the system, else `java` from `PATH`. |
@@ -376,6 +376,24 @@ int32_t rmlib_game_wait(const RmlibGame *game, int32_t *exit_code);
 | Value | Meaning |
 |---|---|
 | `0` | The game exited. |
+| `-1` | `game` is `NULL`, or waiting for the process failed. Message via `rmlib_last_error`. |
+
+## `rmlib_game_try_wait`
+
+```c
+int32_t rmlib_game_try_wait(const RmlibGame *game, int32_t *exit_code);
+```
+
+Checks whether the game has exited. Returns immediately, so it can be called from a UI thread.
+
+`exit_code` is the same as in `rmlib_game_wait` and is written only when the game has exited.
+
+### Returns
+
+| Value | Meaning |
+|---|---|
+| `1` | The game exited. |
+| `0` | The game is still running. |
 | `-1` | `game` is `NULL`, or waiting for the process failed. Message via `rmlib_last_error`. |
 
 ## `rmlib_game_free`

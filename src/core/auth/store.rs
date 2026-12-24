@@ -14,7 +14,7 @@ pub(crate) fn default_auth_dir() -> Result<PathBuf, ConfigError> {
 
 fn resolve_dir(dir: Option<&Path>) -> Result<PathBuf, AuthError> {
     match dir {
-        Some(p) => Ok(p.to_path_buf()),
+        Some(p) => Ok(musutils::fs::expand(p)),
         None => Ok(default_auth_dir()?),
     }
 }

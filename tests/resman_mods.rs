@@ -401,3 +401,27 @@ fn scan_priority_dir_missing_dir_empty() {
         .unwrap();
     assert!(list.is_empty());
 }
+
+#[test]
+fn oversized_entries_do_not_hide_the_mod() {
+    let home = TempDir::new("mods_oversized");
+    let _guard = HomeGuard::new(home.path());
+    let mods = home.join("mods");
+    let big = vec![b' '; 9 * 1024 * 1024];
+    let meta =
+        br#"{"schemaVersion":1,"id":"icon","version":"1.0","name":"Icon","icon":"icon.png"}"#;
+    write_zip(
+        &mods.join("a-icon.jar"),
+        &[("fabric.mod.json", meta), ("icon.png", &big)],
+    );
+    let mut big_meta = meta.to_vec();
+    big_meta.extend_from_slice(&big);
+    write_zip(&mods.join("b-meta.jar"), &[("fabric.mod.json", &big_meta)]);
+
+    let list = scan_dir(&mods).unwrap();
+    assert_eq!(list.len(), 2);
+    assert_eq!(list[0].name.as_deref(), Some("Icon"));
+    assert!(list[0].icon.is_none());
+    assert_eq!(list[1].filename, "b-meta.jar");
+    assert!(list[1].name.is_none());
+}

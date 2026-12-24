@@ -6,21 +6,21 @@ use std::ffi::c_int;
 pub unsafe extern "C" fn rmlib_resman_shaders_scan(game_path: *const c_char) -> *mut c_char {
     catch_cstr(|| {
         let p = unsafe { cstr_to_string(game_path) }?;
-        json_out(&sh::scan(std::path::Path::new(&p)).map_err(|e| e.to_string())?)
+        json_out(&sh::scan(&musutils::fs::expand(&p)).map_err(|e| e.to_string())?)
     })
 }
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rmlib_resman_shaders_scan_dir(dir: *const c_char) -> *mut c_char {
     catch_cstr(|| {
         let p = unsafe { cstr_to_string(dir) }?;
-        json_out(&sh::scan_dir(std::path::Path::new(&p)).map_err(|e| e.to_string())?)
+        json_out(&sh::scan_dir(&musutils::fs::expand(&p)).map_err(|e| e.to_string())?)
     })
 }
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rmlib_resman_shaders_info(path: *const c_char) -> *mut c_char {
     catch_cstr(|| {
         let p = unsafe { cstr_to_string(path) }?;
-        json_out(&sh::info_from_path(std::path::Path::new(&p)).map_err(|e| e.to_string())?)
+        json_out(&sh::info_from_path(&musutils::fs::expand(&p)).map_err(|e| e.to_string())?)
     })
 }
 #[unsafe(no_mangle)]
@@ -40,7 +40,7 @@ pub unsafe extern "C" fn rmlib_resman_shaders_info_priority(
         } else {
             Default::default()
         };
-        match block_on(sh::info_priority(std::path::Path::new(&p), &pr, &fallback))
+        match block_on(sh::info_priority(&musutils::fs::expand(&p), &pr, &fallback))
             .map_err(|e| e.to_string())?
         {
             Some(i) => json_out(&i),
@@ -52,7 +52,7 @@ pub unsafe extern "C" fn rmlib_resman_shaders_info_priority(
 pub unsafe extern "C" fn rmlib_resman_shaders_toggle(path: *const c_char) -> *mut c_char {
     catch_cstr(|| {
         let p = unsafe { cstr_to_string(path) }?;
-        let (p, e) = sh::toggle(std::path::Path::new(&p)).map_err(|e| e.to_string())?;
+        let (p, e) = sh::toggle(&musutils::fs::expand(&p)).map_err(|e| e.to_string())?;
         json_out(&serde_json::json!({"path":p,"enabled":e}))
     })
 }
@@ -73,7 +73,7 @@ pub unsafe extern "C" fn rmlib_resman_shaders_scan_priority_dir(
         } else {
             Default::default()
         };
-        let v = block_on(sh::scan_priority_dir(std::path::Path::new(&d), &p, &f))
+        let v = block_on(sh::scan_priority_dir(&musutils::fs::expand(&d), &p, &f))
             .map_err(|e| e.to_string())?;
         json_out(&v)
     })

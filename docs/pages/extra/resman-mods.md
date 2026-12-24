@@ -56,7 +56,7 @@ pub fn scan_dir(mods_dir: &Path) -> Result<Vec<ModInfo>, ModError>
 
 `scan` reads `<game_path>/mods/`; `scan_dir` reads an explicit directory.
 
-Both list `.jar` and `.jar.disabled` files, include disabled mods (`enabled: false`), sort by file name, and fall back to a minimal `ModInfo` (path/filename/enabled/size only) when a JAR cannot be parsed.
+Both list `.jar` and `.jar.disabled` files, include disabled mods (`enabled: false`), sort by file name, and fall back to a minimal `ModInfo` (path/filename/enabled/size only) when a JAR cannot be parsed. An entry larger than 8 MiB inside a JAR is not read: an oversized `fabric.mod.json` or `mods.toml` gives that minimal `ModInfo` (`NotFound` from the `info_*` functions), an oversized icon leaves `icon` as `None`.
 
 ```rust
 let mods = mods::scan(std::path::Path::new("./game"))?;

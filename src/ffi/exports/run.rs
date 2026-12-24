@@ -6,6 +6,14 @@ use crate::core::run::LaunchOptions;
 
 #[cfg(feature = "core")]
 pub(super) fn parse_run_options(v: &Value) -> Result<(LaunchOptions, bool), String> {
+    let logs = get_bool_field(v, "logs", false);
+    let game_path = get_str_field(v, "game_path").unwrap_or_default();
+    if game_path.is_empty() && !logs {
+        eprintln!(
+            "{}: game_path is empty, using the current directory",
+            musutils::types::Status::Warn.as_colored_str()
+        );
+    }
     let opts = LaunchOptions {
         version_id: get_str_field(v, "version_id").ok_or("missing version_id")?,
         fabric_version: get_str_field(v, "fabric_version"),
@@ -22,14 +30,14 @@ pub(super) fn parse_run_options(v: &Value) -> Result<(LaunchOptions, bool), Stri
         assets_path: get_str_field(v, "assets_path").ok_or("missing assets_path")?,
         libs_path: get_str_field(v, "libs_path").ok_or("missing libs_path")?,
         native_path: get_str_field(v, "native_path").unwrap_or_default(),
-        game_path: get_str_field(v, "game_path").unwrap_or_default(),
+        game_path,
         spawn_path: get_str_field(v, "spawn_path").filter(|s| !s.is_empty()),
         java_path: get_str_field(v, "java_path"),
         runtime_path: get_str_field(v, "runtime_path"),
         custom_jvm_args: get_string_list_field(v, "custom_jvm_args"),
         custom_game_args: get_string_list_field(v, "custom_game_args"),
     };
-    Ok((opts, get_bool_field(v, "logs", false)))
+    Ok((opts, logs))
 }
 
 #[cfg(feature = "core")]
@@ -55,7 +63,7 @@ pub unsafe extern "C" fn rmlib_run_client_to_log(
         let log_path = unsafe { cstr_to_string(log_path) }?;
         block_on(crate::core::run::run_client_to_log(
             &opts,
-            std::path::Path::new(&log_path),
+            &musutils::fs::expand(&log_path),
         ))?;
         Ok(())
     })

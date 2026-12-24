@@ -91,3 +91,14 @@ fn ffi_ms_auth_refresh_at_custom_dir_reports_no_tokens() {
         "unexpected error: {err}"
     );
 }
+
+#[test]
+fn ffi_ms_auth_dir_expands_tilde() {
+    let home = TempDir::new("ffi_ms_tilde");
+    let _guard = HomeGuard::new(home.path());
+
+    let tokens = home.write("accounts/ms.json", b"{}");
+    let dir = CString::new("~/accounts").unwrap();
+    assert_eq!(unsafe { rmlib_ms_auth_clear_at(dir.as_ptr()) }, 0);
+    assert!(!tokens.exists());
+}

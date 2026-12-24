@@ -6,6 +6,7 @@ use serde_json::Value;
 use super::dto::{ModDependency, ModInfo, ModLoader};
 use super::error::ModError;
 use super::icon::save_icon;
+use crate::extra::resman::archive::read_entry;
 
 const BUILTIN_FABRIC_DEPS: [&str; 4] = ["minecraft", "fabricloader", "fabric-loader", "java"];
 const BUILTIN_NEOFORGE_DEPS: [&str; 7] = [
@@ -17,16 +18,6 @@ const BUILTIN_NEOFORGE_DEPS: [&str; 7] = [
     "fml",
     "mcp",
 ];
-
-pub(crate) fn read_file_from_zip<R: Read + std::io::Seek>(
-    zip: &mut zip::ZipArchive<R>,
-    name: &str,
-) -> Option<Vec<u8>> {
-    let mut f = zip.by_name(name).ok()?;
-    let mut buf = Vec::new();
-    f.read_to_end(&mut buf).ok()?;
-    Some(buf)
-}
 
 pub(crate) fn analyze_jar(path: &Path) -> Result<ModInfo, ModError> {
     let file = std::fs::File::open(path)?;
@@ -64,7 +55,7 @@ pub(crate) fn analyze_jar(path: &Path) -> Result<ModInfo, ModError> {
     // Detect a decoy fabric.mod.json (JourneyMap-style) up front so a real
     // NeoForge mod is not reported as "universal" by mistake.
     let fabric_is_decoy = if has_fabric {
-        let bytes = read_file_from_zip(&mut zip, "fabric.mod.json")
+        let bytes = read_entry(&mut zip, "fabric.mod.json")
             .ok_or_else(|| ModError::NotFound("fabric.mod.json".to_string()))?;
         let fmj: Value = serde_json::from_slice(&bytes)?;
         is_fabric_decoy(&fmj)
@@ -75,7 +66,7 @@ pub(crate) fn analyze_jar(path: &Path) -> Result<ModInfo, ModError> {
     let fabric_valid = has_fabric && !fabric_is_decoy;
 
     if let Some(sentinel) = neoforge_sentinel {
-        let bytes = read_file_from_zip(&mut zip, sentinel)
+        let bytes = read_entry(&mut zip, sentinel)
             .ok_or_else(|| ModError::NotFound(sentinel.to_string()))?;
         let text = String::from_utf8_lossy(&bytes);
         let toml: toml::Value = toml::from_str(&text)?;
@@ -87,7 +78,7 @@ pub(crate) fn analyze_jar(path: &Path) -> Result<ModInfo, ModError> {
     }
 
     if fabric_valid {
-        let bytes = read_file_from_zip(&mut zip, "fabric.mod.json")
+        let bytes = read_entry(&mut zip, "fabric.mod.json")
             .ok_or_else(|| ModError::NotFound("fabric.mod.json".to_string()))?;
         let fmj: Value = serde_json::from_slice(&bytes)?;
         fill_fabric(&mut info, &fmj, &mut zip, path)?;
@@ -248,7 +239,7 @@ fn fill_fabric<R: Read + std::io::Seek>(
             _ => None,
         };
         if let Some(p) = icon_path
-            && let Some(bytes) = read_file_from_zip(zip, &p)
+            && let Some(bytes) = read_entry(zip, &p)
         {
             let key = info.id.clone().unwrap_or_else(|| info.filename.clone());
             info.icon = Some(save_icon(&key, &bytes)?);
@@ -344,7 +335,7 @@ fn fill_neoforge<R: Read + std::io::Seek>(
         .or_else(|| first.get("iconFile").and_then(|v| v.as_str()))
         .or_else(|| first.get("bannerFile").and_then(|v| v.as_str()));
     if let Some(p) = icon_name
-        && let Some(bytes) = read_file_from_zip(zip, p)
+        && let Some(bytes) = read_entry(zip, p)
     {
         let key = info.id.clone().unwrap_or_else(|| info.filename.clone());
         info.icon = Some(save_icon(&key, &bytes)?);

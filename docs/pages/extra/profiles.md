@@ -17,7 +17,7 @@ Instance files live wherever the caller puts them; by default `<game_path>/rml.j
 
 `auth_path` comes from `core::config` (`~/rml/auth` by default). Every profile function has an `_at` variant taking `Option<&Path>`:
 
-- `Some(dir)` — use `dir` as the auth directory instead of the configured `auth_path`.
+- `Some(dir)` — use `dir` as the auth directory instead of the configured `auth_path`; `~` is expanded.
 - `None` — resolve `auth_path` from `paths.json`.
 
 ## Choosing launch credentials

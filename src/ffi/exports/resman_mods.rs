@@ -44,7 +44,7 @@ fn parse_fallback(json: Option<String>) -> Result<mods::FallbackPolicy, String> 
 pub unsafe extern "C" fn rmlib_resman_mods_scan(game_path: *const c_char) -> *mut c_char {
     catch_cstr(|| {
         let gp = unsafe { cstr_to_string(game_path) }?;
-        let list = mods::scan(std::path::Path::new(&gp)).map_err(|e| e.to_string())?;
+        let list = mods::scan(&musutils::fs::expand(&gp)).map_err(|e| e.to_string())?;
         json_out(&list)
     })
 }
@@ -53,7 +53,7 @@ pub unsafe extern "C" fn rmlib_resman_mods_scan(game_path: *const c_char) -> *mu
 pub unsafe extern "C" fn rmlib_resman_mods_scan_dir(dir: *const c_char) -> *mut c_char {
     catch_cstr(|| {
         let d = unsafe { cstr_to_string(dir) }?;
-        let list = mods::scan_dir(std::path::Path::new(&d)).map_err(|e| e.to_string())?;
+        let list = mods::scan_dir(&musutils::fs::expand(&d)).map_err(|e| e.to_string())?;
         json_out(&list)
     })
 }
@@ -66,8 +66,8 @@ pub unsafe extern "C" fn rmlib_resman_mods_lock_create(
     catch_i32(|| {
         let dir = unsafe { cstr_to_string(mods_dir) }?;
         let path = unsafe { cstr_to_string(lock_path) }?;
-        let lock = mods::create_lock(std::path::Path::new(&dir)).map_err(|e| e.to_string())?;
-        mods::save_lock(std::path::Path::new(&path), &lock).map_err(|e| e.to_string())?;
+        let lock = mods::create_lock(&musutils::fs::expand(&dir)).map_err(|e| e.to_string())?;
+        mods::save_lock(&musutils::fs::expand(&path), &lock).map_err(|e| e.to_string())?;
         Ok(())
     })
 }
@@ -80,9 +80,9 @@ pub unsafe extern "C" fn rmlib_resman_mods_lock_verify(
     catch_cstr(|| {
         let dir = unsafe { cstr_to_string(mods_dir) }?;
         let path = unsafe { cstr_to_string(lock_path) }?;
-        let lock = mods::load_lock(std::path::Path::new(&path)).map_err(|e| e.to_string())?;
+        let lock = mods::load_lock(&musutils::fs::expand(&path)).map_err(|e| e.to_string())?;
         let report =
-            mods::verify_lock(std::path::Path::new(&dir), &lock).map_err(|e| e.to_string())?;
+            mods::verify_lock(&musutils::fs::expand(&dir), &lock).map_err(|e| e.to_string())?;
         json_out(&report)
     })
 }
@@ -97,7 +97,7 @@ pub unsafe extern "C" fn rmlib_resman_mods_scan_priority(
         let gp = unsafe { cstr_to_string(game_path) }?;
         let pr = parse_priority(unsafe { opt_cstr_to_string(priority) }?)?;
         let fb = parse_fallback(unsafe { opt_cstr_to_string(fallback_json) }?)?;
-        let list = block_on(mods::scan_priority(std::path::Path::new(&gp), &pr, &fb))
+        let list = block_on(mods::scan_priority(&musutils::fs::expand(&gp), &pr, &fb))
             .map_err(|e| e.to_string())?;
         json_out(&list)
     })
@@ -113,7 +113,7 @@ pub unsafe extern "C" fn rmlib_resman_mods_scan_priority_dir(
         let d = unsafe { cstr_to_string(dir) }?;
         let pr = parse_priority(unsafe { opt_cstr_to_string(priority) }?)?;
         let fb = parse_fallback(unsafe { opt_cstr_to_string(fallback_json) }?)?;
-        let list = block_on(mods::scan_priority_dir(std::path::Path::new(&d), &pr, &fb))
+        let list = block_on(mods::scan_priority_dir(&musutils::fs::expand(&d), &pr, &fb))
             .map_err(|e| e.to_string())?;
         json_out(&list)
     })
@@ -123,7 +123,7 @@ pub unsafe extern "C" fn rmlib_resman_mods_scan_priority_dir(
 pub unsafe extern "C" fn rmlib_resman_mods_info(path: *const c_char) -> *mut c_char {
     catch_cstr(|| {
         let p = unsafe { cstr_to_string(path) }?;
-        let info = mods::info_from_file(std::path::Path::new(&p)).map_err(|e| e.to_string())?;
+        let info = mods::info_from_file(&musutils::fs::expand(&p)).map_err(|e| e.to_string())?;
         json_out(&info)
     })
 }
@@ -138,7 +138,7 @@ pub unsafe extern "C" fn rmlib_resman_mods_info_priority(
         let p = unsafe { cstr_to_string(path) }?;
         let pr = parse_priority(unsafe { opt_cstr_to_string(priority) }?)?;
         let fb = parse_fallback(unsafe { opt_cstr_to_string(fallback_json) }?)?;
-        match block_on(mods::info_priority(std::path::Path::new(&p), &pr, &fb))
+        match block_on(mods::info_priority(&musutils::fs::expand(&p), &pr, &fb))
             .map_err(|e| e.to_string())?
         {
             Some(info) => json_out(&info),
@@ -155,7 +155,7 @@ pub unsafe extern "C" fn rmlib_resman_mods_by_id(
     catch_cstr(|| {
         let d = unsafe { cstr_to_string(dir) }?;
         let i = unsafe { cstr_to_string(id) }?;
-        match mods::info_by_id(std::path::Path::new(&d), &i).map_err(|e| e.to_string())? {
+        match mods::info_by_id(&musutils::fs::expand(&d), &i).map_err(|e| e.to_string())? {
             Some(info) => json_out(&info),
             None => Err(format!("mod not found: {i}")),
         }
@@ -172,7 +172,7 @@ pub unsafe extern "C" fn rmlib_resman_mods_fields(
         let f = unsafe { cstr_to_string(fields) }?;
         let list = mods::parse_fields(&f).map_err(|e| e.to_string())?;
         let map =
-            mods::info_file_fields(std::path::Path::new(&p), &list).map_err(|e| e.to_string())?;
+            mods::info_file_fields(&musutils::fs::expand(&p), &list).map_err(|e| e.to_string())?;
         json_out(&map)
     })
 }
@@ -191,7 +191,7 @@ pub unsafe extern "C" fn rmlib_resman_mods_info_as(
             Some(s) if !s.is_empty() => Some(mods::parse_fields(&s).map_err(|e| e.to_string())?),
             _ => None,
         };
-        let out = mods::info_file_as(std::path::Path::new(&p), fields_parsed.as_deref(), fmt)
+        let out = mods::info_file_as(&musutils::fs::expand(&p), fields_parsed.as_deref(), fmt)
             .map_err(|e| e.to_string())?;
         Ok(string_to_c(out))
     })
@@ -211,7 +211,7 @@ pub unsafe extern "C" fn rmlib_resman_mods_scan_as(
             Some(s) if !s.is_empty() => Some(mods::parse_fields(&s).map_err(|e| e.to_string())?),
             _ => None,
         };
-        let out = mods::scan_as(std::path::Path::new(&d), fields_parsed.as_deref(), fmt)
+        let out = mods::scan_as(&musutils::fs::expand(&d), fields_parsed.as_deref(), fmt)
             .map_err(|e| e.to_string())?;
         Ok(string_to_c(out))
     })
@@ -221,7 +221,7 @@ pub unsafe extern "C" fn rmlib_resman_mods_scan_as(
 pub unsafe extern "C" fn rmlib_resman_mods_enable(path: *const c_char) -> *mut c_char {
     catch_cstr(|| {
         let p = unsafe { cstr_to_string(path) }?;
-        let new = mods::enable(std::path::Path::new(&p)).map_err(|e| e.to_string())?;
+        let new = mods::enable(&musutils::fs::expand(&p)).map_err(|e| e.to_string())?;
         Ok(string_to_c(new.to_string_lossy().into_owned()))
     })
 }
@@ -230,7 +230,7 @@ pub unsafe extern "C" fn rmlib_resman_mods_enable(path: *const c_char) -> *mut c
 pub unsafe extern "C" fn rmlib_resman_mods_disable(path: *const c_char) -> *mut c_char {
     catch_cstr(|| {
         let p = unsafe { cstr_to_string(path) }?;
-        let new = mods::disable(std::path::Path::new(&p)).map_err(|e| e.to_string())?;
+        let new = mods::disable(&musutils::fs::expand(&p)).map_err(|e| e.to_string())?;
         Ok(string_to_c(new.to_string_lossy().into_owned()))
     })
 }
@@ -239,7 +239,7 @@ pub unsafe extern "C" fn rmlib_resman_mods_disable(path: *const c_char) -> *mut 
 pub unsafe extern "C" fn rmlib_resman_mods_toggle(path: *const c_char) -> *mut c_char {
     catch_cstr(|| {
         let p = unsafe { cstr_to_string(path) }?;
-        let (new, enabled) = mods::toggle(std::path::Path::new(&p)).map_err(|e| e.to_string())?;
+        let (new, enabled) = mods::toggle(&musutils::fs::expand(&p)).map_err(|e| e.to_string())?;
         json_out(&serde_json::json!({
             "path": new.to_string_lossy(),
             "enabled": enabled,
@@ -251,7 +251,7 @@ pub unsafe extern "C" fn rmlib_resman_mods_toggle(path: *const c_char) -> *mut c
 pub unsafe extern "C" fn rmlib_resman_mods_is_enabled(path: *const c_char) -> i32 {
     catch_i32(|| {
         let p = unsafe { cstr_to_string(path) }?;
-        if mods::is_enabled(std::path::Path::new(&p)) {
+        if mods::is_enabled(&musutils::fs::expand(&p)) {
             Ok(())
         } else {
             Err("disabled".to_string())
