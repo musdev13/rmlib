@@ -41,6 +41,8 @@ pub struct LaunchOptions {
     pub runtime_path: Option<String>,
     pub custom_jvm_args: Vec<String>,
     pub custom_game_args: Vec<String>,
+    pub version_json: Option<String>,
+    pub client_jar: Option<String>,
 }
 ```
 
@@ -70,6 +72,8 @@ Everything `core::config` + `core::run` need to assemble a launch. Taken by [`bu
 | `runtime_path` | Java runtimes directory (see [`core::java`](../java.md)). If set and `java_path` is not, the Java of the version installed there is used, else a fitting Java on the system. `None` looks for neither and uses `java` from `PATH`. |
 | `custom_jvm_args` | Extra JVM args appended at the end. |
 | `custom_game_args` | Extra game args appended at the end. |
+| `version_json` | A version JSON used instead of the installed one, see [files given directly](#files-given-directly). |
+| `client_jar` | A client JAR used instead of the installed one. |
 
 `Default` sets `ram_count` to `"2G"`; every other field is empty, `false` or `None`. Fill in at least `version_id`, `username` and the five paths.
 
@@ -106,6 +110,34 @@ pub fn spawn_dir(&self) -> &str
 
 Returns the working directory of the launch — `spawn_path`, or `game_path` if it is `None`. The value is returned as stored, without expanding `~`.
 
+## Files given directly
+
+`version_json` replaces `versions/<id>/<id>.json`. `inheritsFrom` is still looked up in `versions_path`, and may name the version of the same id. `version_id` still picks the loader profile and, when `native_path` is empty, the natives.
+
+The client JAR is, in this order: `client_jar`; with `version_json`, the file of the same name and extension `.jar` beside it; the installed one. It stands on the classpath instead of the installed JAR. With NeoForge `client_jar` is an error and a JAR beside the JSON is not used: NeoForge does not take the game from it.
+
+Both paths may start with `~` or be relative to the current directory; they are made absolute. A file that is missing or not a regular file is an error. Nothing is installed or copied for them, and libraries that are not on disk are left out, as always.
+
+### `launch_files`
+
+```rust
+pub fn launch_files(
+    version_id: Option<&str>,
+    version_json: Option<&str>,
+    client_jar: Option<&str>,
+) -> Result<LaunchFiles, String>
+```
+
+Checks the files, makes their paths absolute and names the version: `version_id`, else the `id` of the JSON, else its file name. With a JAR and neither of the other two, the JSON of the same name beside the JAR is used. Put the three fields of `LaunchFiles` into `LaunchOptions`.
+
+### `missing_libraries`
+
+```rust
+pub fn missing_libraries(version_json: &str, libs_path: &str) -> Result<usize, String>
+```
+
+How many libraries that the JSON lists for this system are not in `libs_path`. Those of the versions it inherits from are not counted.
+
 ## `build_argv`
 
 ```rust
@@ -123,7 +155,7 @@ Returns the full `java` argument vector for the launch — the same vector `run_
 
 Internally:
 
-1. `prepare_paths(version_id, versions_path, assets_path, libs_path, native_path, game_path)`.
+1. `prepare_paths(version_id, versions_path, assets_path, libs_path, native_path, game_path)`, with [`version_json` and `client_jar`](#files-given-directly) in place of the installed files.
 2. `load_version_data(version_id, fabric_version, neoforge_version, &paths, logs)`, or `load_quilt_version_data(version_id, quilt_version, &paths, logs)` for Quilt.
 3. `resolve_environment()`.
 4. `build_classpath(...)`.

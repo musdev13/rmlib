@@ -67,7 +67,15 @@ fn load_with(
         .map_err(|e| format!("failed to parse client json: {}", e))?;
 
     let mut jar_id = None;
-    let mut seen = std::collections::HashSet::from([version_id.to_owned()]);
+    // A JSON given directly may inherit from the installed version of its own id
+    let installed = paths
+        .versions
+        .join(version_id)
+        .join(format!("{version_id}.json"));
+    let mut seen = std::collections::HashSet::new();
+    if paths.version_json == installed {
+        seen.insert(version_id.to_owned());
+    }
     while let Some(parent) = version_json["inheritsFrom"].as_str().map(str::to_owned) {
         if !crate::core::safe_name(&parent) || !seen.insert(parent.clone()) || seen.len() > 32 {
             return Err("invalid version inheritance".into());

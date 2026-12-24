@@ -1,48 +1,16 @@
 use crate::core::run::assemble_command::assemble_argv;
 use crate::core::run::build_arguments::build_arguments_with;
+use crate::core::run::launch_files::load_launch;
 use crate::core::run::run_client::resolve_java_executable;
 use crate::core::run::{LaunchExtras, LaunchOptions};
-use crate::core::run::{
-    build_classpath, build_launch_context, load_quilt_version_data, load_version_data,
-    prepare_paths, resolve_environment,
-};
+use crate::core::run::{build_classpath, build_launch_context, resolve_environment};
 
 pub struct BuiltCommand {
     pub argv: Vec<String>,
 }
 
 fn build(opts: &LaunchOptions, extras: &LaunchExtras, logs: bool) -> Result<BuiltCommand, String> {
-    let mut paths = prepare_paths(
-        &opts.version_id,
-        &opts.versions_path,
-        &opts.assets_path,
-        &opts.libs_path,
-        &opts.native_path,
-        &opts.game_path,
-    )?;
-
-    let version_data = match (&opts.fabric_version, &opts.quilt_version) {
-        (None, Some(quilt)) => load_quilt_version_data(&opts.version_id, quilt, &paths, logs)?,
-        (fabric, _) => load_version_data(
-            &opts.version_id,
-            fabric.as_deref(),
-            opts.neoforge_version.as_deref(),
-            &paths,
-            logs,
-        )?,
-    };
-
-    if !paths.client_jar.is_file()
-        && let Some(id) = version_data.version_json["jar"].as_str()
-    {
-        if !crate::core::safe_name(id) {
-            return Err("invalid jar id".into());
-        }
-        paths.client_jar = paths.versions.join(id).join(format!("{id}.jar"));
-        if opts.native_path.is_empty() {
-            paths.native = paths.libs.join("natives").join(id)
-        }
-    }
+    let (paths, version_data) = load_launch(opts, logs)?;
     let environment = resolve_environment();
 
     let classpath = build_classpath(

@@ -308,6 +308,35 @@ fn prepare_uses_the_instance_and_needs_no_install() {
 }
 
 #[test]
+fn given_files_apply_to_one_launch_of_an_instance() {
+    let tmp = TempDir::new("inst_files");
+    let _home = HomeGuard::new(tmp.path());
+    let instances = Instances::at(tmp.join("instances"));
+    instances.create("fun", &installed(&tmp)).unwrap();
+    let jar = tmp.write("in/patched.jar", b"");
+    let json = tmp.write(
+        "in/custom.json",
+        br#"{"id":"custom","mainClass":"Other","libraries":[]}"#,
+    );
+    let mut options = PlayOptions::default();
+    options.client_jar = Some(jar.to_string_lossy().into_owned());
+    options.version_json = Some(json.to_string_lossy().into_owned());
+    let prepare = |options: &PlayOptions| {
+        block_on(instances.prepare("fun", options, |_: PlayEvent| {})).map(|p| p.options)
+    };
+
+    let launch = prepare(&options).unwrap();
+    assert_eq!(launch.version_id, "local");
+    assert_eq!(launch.client_jar, options.client_jar);
+    assert_eq!(launch.version_json, options.version_json);
+    assert!(launch.native_path.is_empty());
+
+    options.client_jar = Some(tmp.join("none.jar").to_string_lossy().into_owned());
+    let error = prepare(&options).unwrap_err().to_string();
+    assert!(error.contains("none.jar"), "{error}");
+}
+
+#[test]
 fn a_missing_profile_stops_the_launch() {
     let tmp = TempDir::new("inst_profile");
     let _home = HomeGuard::new(tmp.path());

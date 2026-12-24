@@ -9,6 +9,11 @@ mod game_handle;
 pub(crate) use game_handle::descendants;
 mod get_library_group_artifact;
 mod launch_extras;
+mod launch_files;
+#[cfg(all(feature = "instances", feature = "neoforge"))]
+pub(crate) use launch_files::NEOFORGE_JAR;
+#[cfg(feature = "instances")]
+pub(crate) use launch_files::given_version;
 mod launch_options;
 pub(crate) mod legacy_assets;
 mod load_version_data;
@@ -31,6 +36,7 @@ pub use check_rules::{check_rules, check_rules_with_features};
 pub use game_handle::{GameHandle, GameLine, GameStream, spawn_client, spawn_client_with};
 pub use get_library_group_artifact::get_library_group_artifact;
 pub use launch_extras::{LaunchExtras, QuickPlay, Resolution, ServerAddress, is_env_name};
+pub use launch_files::{LaunchFiles, launch_files, missing_libraries};
 pub use launch_options::LaunchOptions;
 pub use load_version_data::{VersionData, load_quilt_version_data, load_version_data};
 pub use parse_argument_list::{parse_argument_list, parse_argument_list_with_features};
