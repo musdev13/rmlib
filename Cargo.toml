@@ -22,6 +22,7 @@ zip = "9.1"
 sha1 = "0.11.0"
 sha2 = "0.10"
 flate2 = "1.1"
+base64 = { version = "0.23", optional = true }
 tar = { version = "0.4", default-features = false }
 reqwest = { version = "0.13.5", features = ["blocking", "json", "form", "query"] }
 roxmltree = "=0.18.1"
@@ -40,7 +41,6 @@ libc = { version = "0.2", optional = true }
 
 [target.'cfg(windows)'.dependencies]
 aes-gcm = { version = "0.11", optional = true }
-base64 = { version = "0.23", optional = true }
 windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Security_Cryptography"], optional = true }
 
 [dev-dependencies]
@@ -52,7 +52,7 @@ zip = "9.1"
 musutils = { version = "0.9", path = "../musutils", features = ["fs", "http", "os", "types", "color", "vec"] }
 
 [features]
-default = ["core", "ely", "fabric", "neoforge", "profiles", "modrinth", "instances", "resman", "resman-mods", "resman-resourcepacks", "resman-shaders", "resman-worlds", "resman-screenshots"]
+default = ["core", "ely", "fabric", "neoforge", "profiles", "modrinth", "instances", "resman", "resman-mods", "resman-resourcepacks", "resman-shaders", "resman-worlds", "resman-screenshots", "resman-servers"]
 core = []
 ely = [
     "core",
@@ -77,4 +77,5 @@ resman-resourcepacks = ["resman"]
 resman-shaders = ["resman"]
 resman-worlds = ["resman", "dep:libc"]
 resman-screenshots = ["resman"]
+resman-servers = ["resman", "dep:base64"]
 ffi = ["core"]
