@@ -17,3 +17,5 @@ let info = shaders::info_priority(&entries[0].path, &priority, &Default::default
 `Priority` accepts `local` and `modrinth`; the default is local only. Modrinth lookup uses the ZIP file hash. Folder entries use local information. `FallbackPolicy::Skip` omits entries that no source resolves; the default returns local file information.
 
 `ShaderInfo` contains `path`, `filename`, `enabled`, `size`, and optional Modrinth `id` and `description`.
+
+To upgrade the shaders of an instance from Modrinth, see [snapshots and upgrades](instances-snapshots.md#resource-packs-and-shaders).

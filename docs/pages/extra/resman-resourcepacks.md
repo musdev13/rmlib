@@ -186,6 +186,8 @@ pub enum RpError {
 }
 ```
 
+To upgrade the resource packs of an instance from Modrinth, see [snapshots and upgrades](instances-snapshots.md#resource-packs-and-shaders).
+
 ## See also
 
 - [resman](resman.md)

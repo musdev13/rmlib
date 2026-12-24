@@ -20,7 +20,14 @@ mod settings;
 mod shortcut;
 pub(crate) mod snapshot;
 mod store;
-#[cfg(all(feature = "modrinth", feature = "resman-mods"))]
+#[cfg(all(
+    feature = "modrinth",
+    any(
+        feature = "resman-mods",
+        feature = "resman-resourcepacks",
+        feature = "resman-shaders"
+    )
+))]
 mod upgrade;
 mod world_backup;
 
@@ -48,8 +55,15 @@ pub use snapshot::{
     SnapshotInfo, SnapshotKind, Snapshots,
 };
 pub use store::{Instance, Instances, Loader, PackInfo};
-#[cfg(all(feature = "modrinth", feature = "resman-mods"))]
+#[cfg(all(
+    feature = "modrinth",
+    any(
+        feature = "resman-mods",
+        feature = "resman-resourcepacks",
+        feature = "resman-shaders"
+    )
+))]
 pub use upgrade::{
-    ModUpgrade, NewMod, Problem, SkippedMod, UpgradeError, UpgradeEvent, UpgradeOptions,
-    UpgradePlan, UpgradeReport,
+    ModUpgrade, NewMod, Problem, SkippedMod, UpgradeError, UpgradeEvent, UpgradeKind,
+    UpgradeOptions, UpgradePlan, UpgradeReport,
 };
