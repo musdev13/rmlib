@@ -19,6 +19,7 @@ struct Fixture {
     dir: PathBuf,
     // The account directory of the real user must not be looked up
     _home: HomeGuard,
+    #[cfg_attr(not(unix), allow(dead_code))]
     tmp: TempDir,
 }
 
