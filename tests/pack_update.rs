@@ -682,6 +682,7 @@ fn worlds_are_backed_up_first() {
     let apply = f.instances.apply_pack(&plan, |event| {
         let text = match event {
             PackEvent::BackingUpWorld(world) => format!("world {world}"),
+            PackEvent::WorldBackup(progress) if progress.done == progress.total => "done".into(),
             PackEvent::Installing(_) => "installing".into(),
             _ => return,
         };
@@ -691,7 +692,7 @@ fn worlds_are_backed_up_first() {
         }
     });
     let report = block_on(apply).unwrap();
-    assert_eq!(*events.lock().unwrap(), ["world w", "installing"]);
+    assert_eq!(*events.lock().unwrap(), ["world w", "done", "installing"]);
     assert_eq!(report.worlds[0].reason, BackupReason::Update);
 
     let versions = [f.first(), f.second(), f.first(), f.second()];

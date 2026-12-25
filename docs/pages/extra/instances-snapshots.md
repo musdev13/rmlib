@@ -107,7 +107,7 @@ A changed mod is listed as `Differs`: it may be damaged or changed on purpose. C
 `apply_pack` applies either plan:
 
 1. Downloads and verifies every file into `<instance>/.rml`.
-2. For an update, backs up every world that changed since its last [backup](resman-worlds.md), with the reason `Update` (one made at a launch does not count, because the next launches delete it); the two newest of these are kept for each world, until `Worlds::remove_older` deletes them. If that fails, nothing is changed. Without the feature `resman-worlds` an instance with worlds gives `PackError::NoWorldBackup`, unless `backup_worlds` is off.
+2. For an update, backs up every world that changed since its last [backup](resman-worlds.md), with the reason `Update` (one made at a launch does not count, because the next launches delete it); the two newest of these are kept for each world, until `Worlds::remove_older` deletes them. If that fails, nothing is changed. Without the feature `resman-worlds` an instance with worlds gives `PackError::NoWorldBackup`, unless `backup_worlds` is off. `PackEvent::WorldBackup` tells how far each backup is; dropping the future cancels it.
 3. Checks that nothing changed since the plan, takes an automatic snapshot and swaps the files. A failure restores the snapshot.
 
 The Minecraft version and the loader in `rml.json` change only if the pack asks for others; `prepare` installs them. Worlds, logs and account files are never touched, even if the pack has some. A rollback brings back the previous version of the pack, but not the worlds: restore them from the backup. A running game gives `PackError::Running`.

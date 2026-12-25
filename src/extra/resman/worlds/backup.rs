@@ -8,7 +8,9 @@ use serde::{Deserialize, Serialize};
 use super::archive::{self, Manifest, Tree};
 use super::error::WorldError;
 use super::in_use::in_use;
+use super::progress::{Work, WorldProgress};
 use super::recover::{BACKUPS_LOCK, PARTIAL, busy};
+use crate::core::cancellation::CancellationToken;
 #[cfg(feature = "instances")]
 use crate::extra::instances::Instance;
 
@@ -293,7 +295,19 @@ impl Worlds {
     /// Writes a new archive and reads it back before it gets its name.
     pub fn backup(&self, world: &str, options: &BackupOptions) -> Result<BackupInfo, WorldError> {
         self.existing(world)?;
-        self.backup_what_is_there(world, options)
+        self.backup_what_is_there(world, options, &Work::silent())
+    }
+
+    /// [`Worlds::backup`] with progress and cancellation.
+    pub fn backup_with_cancel(
+        &self,
+        world: &str,
+        options: &BackupOptions,
+        cancellation: &CancellationToken,
+        on_progress: impl Fn(WorldProgress),
+    ) -> Result<BackupInfo, WorldError> {
+        self.existing(world)?;
+        self.backup_what_is_there(world, options, &Work::new(cancellation, &on_progress))
     }
 
     /// Also when the world is gone and only the folders beside it are left.
@@ -301,6 +315,7 @@ impl Worlds {
         &self,
         world: &str,
         options: &BackupOptions,
+        work: &Work<'_>,
     ) -> Result<BackupInfo, WorldError> {
         let path = self.saves().join(world);
         if !options.force && in_use(&path) {
@@ -310,6 +325,7 @@ impl Worlds {
         let dir = self.backup_dir(world)?;
         // No check of free space: the archive is smaller than the world by an unknown
         // amount, so a disk that is really full is told by the write
+        work.expect(tree.bytes().saturating_mul(2));
         std::fs::create_dir_all(&dir).map_err(WorldError::io(&dir))?;
         // Keeps `recover` of another process off the partial file
         let _busy = busy(&self.backups_root().join(BACKUPS_LOCK));
@@ -323,12 +339,12 @@ impl Worlds {
             .tempfile_in(&dir)
             .map_err(WorldError::io(&dir))?;
         let temp = partial.path().to_path_buf();
-        archive::write(&tree, &manifest, partial.as_file_mut(), &temp)?;
+        archive::write(&tree, &manifest, partial.as_file_mut(), &temp, work)?;
         partial
             .as_file()
             .sync_all()
             .map_err(WorldError::io(&temp))?;
-        archive::check(&temp, None)?;
+        archive::check(&temp, None, work)?;
         if !options.force {
             if in_use(&path) {
                 return Err(WorldError::InUse(world.to_string()));
@@ -342,6 +358,7 @@ impl Worlds {
             .metadata()
             .map_err(WorldError::io(&temp))?
             .len();
+        work.check()?;
         let stamp = timestamp(now.as_secs());
         let mut number = 1u32;
         loop {
@@ -371,6 +388,17 @@ impl Worlds {
         world: &str,
         options: &BackupOptions,
     ) -> Result<Option<BackupInfo>, WorldError> {
+        self.backup_if_changed_with_cancel(world, options, &CancellationToken::new(), |_| {})
+    }
+
+    /// [`Worlds::backup_if_changed`] with progress and cancellation.
+    pub fn backup_if_changed_with_cancel(
+        &self,
+        world: &str,
+        options: &BackupOptions,
+        cancellation: &CancellationToken,
+        on_progress: impl Fn(WorldProgress),
+    ) -> Result<Option<BackupInfo>, WorldError> {
         let path = self.existing(world)?;
         // Archives were verified when made: reading them all back at every launch
         // would take as long as a backup. A truncated one is not listed
@@ -380,7 +408,8 @@ impl Worlds {
         {
             return Ok(None);
         }
-        self.backup(world, options).map(Some)
+        self.backup_with_cancel(world, options, cancellation, on_progress)
+            .map(Some)
     }
 
     /// Deletes all but the `keep` newest backups of `world` (at least one stays).

@@ -13,6 +13,7 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use super::backup::BackupReason;
 use super::error::WorldError;
+use super::progress::Work;
 
 const MANIFEST: &str = "rml-backup.json";
 const PREFIX: &str = "world/";
@@ -195,6 +196,7 @@ pub(super) fn write(
     manifest: &Manifest,
     out: &mut File,
     path: &Path,
+    work: &Work<'_>,
 ) -> Result<(), WorldError> {
     let zip_error = |e: zip::result::ZipError| WorldError::Io {
         path: path.to_path_buf(),
@@ -218,7 +220,10 @@ pub(super) fn write(
         let mut file = File::open(source).map_err(WorldError::io(source))?;
         zip.start_file(name, options.large_file(entry.size >= 0xF000_0000))
             .map_err(zip_error)?;
-        std::io::copy(&mut file, &mut zip).map_err(WorldError::io(source))?;
+        copy(&mut file, &mut zip, work).map_err(|e| match e {
+            CopyError::Read(e) | CopyError::Write(e) => WorldError::io(source)(e),
+            CopyError::Cancelled(e) => e,
+        })?;
     }
     zip.finish()
         .map_err(zip_error)?
@@ -299,9 +304,10 @@ enum CopyError {
     Read(std::io::Error),
     /// The disk is at fault.
     Write(std::io::Error),
+    Cancelled(WorldError),
 }
 
-fn copy(from: &mut impl Read, to: &mut impl Write) -> Result<u64, CopyError> {
+fn copy(from: &mut impl Read, to: &mut impl Write, work: &Work<'_>) -> Result<u64, CopyError> {
     let mut buffer = vec![0; 64 * 1024];
     let mut total = 0;
     loop {
@@ -313,13 +319,18 @@ fn copy(from: &mut impl Read, to: &mut impl Write) -> Result<u64, CopyError> {
         };
         to.write_all(&buffer[..n]).map_err(CopyError::Write)?;
         total += n as u64;
+        work.advance(n as u64).map_err(CopyError::Cancelled)?;
     }
 }
 
 /// Reads every entry: names and sizes are checked, and so is every CRC. With `into`
 /// the files are written there, each folder of the archive in one of its own; `into`
 /// must be an empty directory.
-pub(super) fn check(path: &Path, into: Option<&Path>) -> Result<Manifest, WorldError> {
+pub(super) fn check(
+    path: &Path,
+    into: Option<&Path>,
+    work: &Work<'_>,
+) -> Result<Manifest, WorldError> {
     let mut zip = open(path)?;
     let manifest = manifest_of(&mut zip, path)?;
     let corrupt = |reason: String| WorldError::corrupt(path, reason);
@@ -371,15 +382,18 @@ pub(super) fn check(path: &Path, into: Option<&Path>) -> Result<Manifest, WorldE
                     std::fs::create_dir_all(parent).map_err(WorldError::io(parent))?;
                 }
                 let mut file = File::create_new(&target).map_err(WorldError::io(&target))?;
-                let read = copy(&mut limited, &mut file).map_err(|e| match e {
+                let read = copy(&mut limited, &mut file, work).map_err(|e| match e {
                     CopyError::Read(e) => corrupt(format!("{name:?}: {e}")),
                     CopyError::Write(e) => WorldError::io(&target)(e),
+                    CopyError::Cancelled(e) => e,
                 })?;
                 file.sync_all().map_err(WorldError::io(&target))?;
                 read
             }
-            None => std::io::copy(&mut limited, &mut std::io::sink())
-                .map_err(|e| corrupt(format!("{name:?}: {e}")))?,
+            None => copy(&mut limited, &mut std::io::sink(), work).map_err(|e| match e {
+                CopyError::Read(e) | CopyError::Write(e) => corrupt(format!("{name:?}: {e}")),
+                CopyError::Cancelled(e) => e,
+            })?,
         };
         if read != size {
             return Err(corrupt(format!("{name:?} has the wrong size")));

@@ -7,6 +7,8 @@ use super::dto::{PackEvent, PackPlan, PackReport, Source};
 use super::error::PackError;
 use super::follow::Follow;
 use super::record::Archive;
+#[cfg(feature = "resman-worlds")]
+use crate::core::cancellation::CancellationToken;
 use crate::core::disk::check_space;
 use crate::extra::instances::playtime::running;
 use crate::extra::instances::snapshot::{
@@ -128,6 +130,16 @@ fn write_settings(instance: &Instance, plan: &PackPlan) -> Result<(), PackError>
 }
 
 #[cfg(feature = "resman-worlds")]
+struct CancelOnDrop(CancellationToken);
+
+#[cfg(feature = "resman-worlds")]
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        self.0.cancel();
+    }
+}
+
+#[cfg(feature = "resman-worlds")]
 async fn back_up_worlds(dir: &Path, on_event: Events<'_>) -> Result<Vec<BackupInfo>, PackError> {
     let worlds = Worlds::at(dir);
     worlds.recover();
@@ -139,16 +151,30 @@ async fn back_up_worlds(dir: &Path, on_event: Events<'_>) -> Result<Vec<BackupIn
     for world in worlds.names().map_err(PackError::World)? {
         on_event(PackEvent::BackingUpWorld(world.clone()));
         let (worlds, options) = (worlds.clone(), options.clone());
-        let backup = tokio::task::spawn_blocking(move || {
+        // Dropping the update cancels the backup too
+        let running = CancelOnDrop(CancellationToken::new());
+        let cancellation = running.0.clone();
+        let (sender, mut progress) = tokio::sync::mpsc::unbounded_channel();
+        let mut backup = tokio::task::spawn_blocking(move || {
+            let tell = |progress| {
+                let _ = sender.send(progress);
+            };
             let newest = worlds.backups(&world)?.into_iter().next();
             // One made at a launch is soon deleted by the next ones
             if newest.is_some_and(|newest| newest.reason == BackupReason::Launch) {
-                return worlds.backup(&world, &options).map(Some);
+                let backup = worlds.backup_with_cancel(&world, &options, &cancellation, tell);
+                return backup.map(Some);
             }
-            worlds.backup_if_changed(&world, &options)
-        })
-        .await
-        .map_err(|e| PackError::io(dir)(std::io::Error::other(e)))?;
+            worlds.backup_if_changed_with_cancel(&world, &options, &cancellation, tell)
+        });
+        let backup = loop {
+            tokio::select! {
+                biased;
+                Some(progress) = progress.recv() => on_event(PackEvent::WorldBackup(progress)),
+                backup = &mut backup => break backup,
+            }
+        };
+        let backup = backup.map_err(|e| PackError::io(dir)(std::io::Error::other(e)))?;
         made.extend(backup.map_err(PackError::World)?);
     }
     Ok(made)

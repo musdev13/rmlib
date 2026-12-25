@@ -5,7 +5,7 @@ use crate::extra::instances::{PackInfo, SnapshotEvent};
 use crate::extra::modrinth::MrpackFile;
 use crate::extra::profiles::InstanceConfig;
 #[cfg(feature = "resman-worlds")]
-use crate::extra::resman::worlds::BackupInfo;
+use crate::extra::resman::worlds::{BackupInfo, WorldProgress};
 
 #[derive(Debug, Clone)]
 #[non_exhaustive]
@@ -167,6 +167,9 @@ pub enum PackEvent {
     },
     /// Can take minutes.
     BackingUpWorld(String),
+    /// How far the backup of the last named world is.
+    #[cfg(feature = "resman-worlds")]
+    WorldBackup(WorldProgress),
     Installing(String),
     Snapshot(SnapshotEvent),
 }
