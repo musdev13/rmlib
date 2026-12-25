@@ -13,6 +13,17 @@ use crate::extra::modrinth::{MrpackInfo, PackSide, install_side, read_mrpack_inf
 /// What a pack must not bring: it is for `rml` and the user to make.
 const RESERVED: [&str; 4] = ["rml-server.json", "rml-host", "eula.txt", "server.jar"];
 
+const PLAYER_LISTS: [&str; 8] = [
+    "ops.json",
+    "whitelist.json",
+    "banned-players.json",
+    "banned-ips.json",
+    "ops.txt",
+    "white-list.txt",
+    "banned-players.txt",
+    "banned-ips.txt",
+];
+
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct ServerPackImport {
@@ -78,6 +89,10 @@ fn pack_properties(path: &Path) -> Result<Properties, ServerError> {
     for key in ["rcon.password", "management-server-secret"] {
         properties.remove(key);
     }
+    // The world stays in the directory of the server
+    if (properties.get("level-name")).is_some_and(|name| !crate::core::safe_name(name)) {
+        properties.set("level-name", "world");
+    }
     Ok(properties)
 }
 
@@ -108,6 +123,15 @@ impl Servers {
         let files = install_side(archive, dir, PackSide::Server, &RESERVED, &on_progress).await?;
         let properties = dir.join(PROPERTIES_FILE);
         pack_properties(&properties)?.write(&properties)?;
+        // Who may do what is not for a stranger's pack to say
+        for list in PLAYER_LISTS {
+            match std::fs::remove_file(dir.join(list)) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                    return Err(ServerError::io(&dir.join(list))(e));
+                }
+                _ => {}
+            }
+        }
         // `write_choice` reads what is there
         super::store::write_object(dir, &Default::default())?;
         write_choice(dir, &config, &core)?;

@@ -335,10 +335,11 @@ fn a_pack_becomes_a_server_with_the_files_for_servers() {
             ("overrides/config/x", "common"),
             (
                 "overrides/server.properties",
-                "motd=hi\nserver-port=1\nenable-rcon=true\nrcon.password=known\n",
+                "motd=hi\nserver-port=1\nenable-rcon=true\nrcon.password=known\nlevel-name=../../x\n",
             ),
             ("server-overrides/config/x", "server"),
             ("client-overrides/options.txt", "client"),
+            ("overrides/ops.json", "[]"),
         ],
     );
     let done = block_on(f.servers.import_mrpack(&pack, None, |_, _| {})).unwrap();
@@ -353,6 +354,8 @@ fn a_pack_becomes_a_server_with_the_files_for_servers() {
     assert_eq!(properties.get("online-mode"), Some("true"));
     assert_eq!(properties.get("enable-rcon"), Some("false"));
     assert_eq!(properties.get("rcon.password"), None);
+    assert_eq!(properties.get("level-name"), Some("world"));
+    assert!(!dir.join("ops.json").exists());
     let core = done.server.core().unwrap();
     assert_eq!(core, CoreChoice::new(ServerCore::Fabric, Some("0.16.0")));
 

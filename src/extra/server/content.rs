@@ -88,6 +88,16 @@ pub(super) fn recover(server: &Path) -> Result<(), ServerError> {
         let kept = state.join(PENDING).join(name);
         if kept.exists() {
             let file = dir.join(name);
+            let installed = journal.new.iter().find(|(new, _)| new == name);
+            // Put there since by the user: it stays beside the old one
+            if file.symlink_metadata().is_ok() && sha1_of(&file).as_ref() != installed.map(|n| &n.1)
+            {
+                let aside = (1..)
+                    .map(|n| dir.join(format!("{name}.kept.{n}")))
+                    .find(|path| path.symlink_metadata().is_err())
+                    .unwrap_or_else(|| dir.join(format!("{name}.kept")));
+                std::fs::rename(&file, &aside).map_err(ServerError::io(&aside))?;
+            }
             std::fs::rename(&kept, &file).map_err(ServerError::io(&file))?;
         }
     }
@@ -107,6 +117,13 @@ pub(super) fn swap(
 ) -> Result<Option<PathBuf>, ServerError> {
     use crate::extra::instances::UpgradeError;
 
+    // `recover` would not take them back
+    let names = old.iter().chain(new.iter().map(|f| &f.name));
+    if let Some(name) = names.into_iter().find(|name| !crate::core::safe_name(name)) {
+        return Err(ServerError::Refused(format!(
+            "{name:?} cannot be replaced: rename it first"
+        )));
+    }
     let state = server.join(STATE_DIR);
     let (target, pending) = (server.join(dir), state.join(PENDING));
     remove_dir(&pending)?;
