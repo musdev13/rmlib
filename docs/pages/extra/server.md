@@ -237,3 +237,32 @@ A copy is recorded by its SHA-1 in `rml-server.json` (`icon_sha1`), so only a fi
 Log4j in old servers has a hole that players can use through the chat (Log4Shell). Every start gets `-Dlog4j2.formatMsgNoLookups=true`, which closes it for 1.17 and 1.18.
 
 Servers of 1.7 to 1.16.5 get the [log configuration of Mojang](https://www.minecraft.net/en-us/article/important-message--security-vulnerability-java-edition), which `install` downloads and checks and `host` starts them with. Paper, Folia and Purpur builds from 2021-12-15 on (for 1.8 or newer) have a fixed Log4j; those use their own configuration instead of Mojang's. Paper's only build for 1.7.10 is not fixed, so it gets Mojang's.
+
+## Why a server crashed
+
+```rust
+pub fn crash_report(&self, name: &str) -> Result<CrashReport, ServerError>
+```
+
+Reads `logs/rml-console.log`, `logs/latest.log`, the newest crash report and `hs_err_pid*.log` of the last run and returns the [`CrashReport`](instances-crash.md) of instances. The first finding of `analysis.findings` is the most likely cause and `evidence` the line that shows it; no finding means the cause is unknown. Besides the causes of the game there are `PortInUse`, `Eula`, `SessionLock` and `BrokenPlugin`; missing plugin dependencies, plugins for a newer version and plugins installed twice are named too. A plugin that fails does not stop a server, so such findings are `Medium`. Chat lines are not read, and no finding has a `command`. Ask it of a server whose state is `Crashed`: a server that ran well may still log errors of its plugins.
+
+## Addresses for friends
+
+```rust
+pub fn lan_addresses() -> Vec<Ipv4Addr>
+impl Server { pub fn lan_addresses(&self) -> Result<Vec<SocketAddr>, ServerError> }
+pub fn public_ip() -> Result<IpAddr, ServerError>
+```
+
+`lan_addresses` gives the private IPv4 addresses of this computer without any network traffic: on Linux and macOS of every network that is up, without those of Docker and virtual machines; on Windows only the one of the default route. `Server::lan_addresses` adds the port and follows `server-ip`: nothing for a server that only this computer can join or that listens on a host name.
+
+`public_ip` asks `https://api.ipify.org`, which thereby learns the address: call it only when the user asks. It sends a plain request with the client name `http-client`, waits at most 5 seconds, accepts nothing but an IP address (`ServerError::PublicIp` otherwise) and blocks, so keep it off async threads. Neither function tests whether others can connect: a router usually needs a forwarded port.
+
+## What waits for a restart
+
+```rust
+pub fn pending_restart(&self, name: &str) -> Result<PendingRestart, ServerError>
+```
+
+`PendingRestart` is `NotRunning`, `Unknown` (the server was started by a version that kept no record) or `Changes { properties, settings }`: the keys of `server.properties` and of `rml-server.json` (`version_id`, `ram`, `java`, `jvm_args`, `auto_restart`) that differ from those the server was started with, both empty if none do. Only names are returned, and the record `rml-host/started.json` keeps a secret such as `rcon.password` as its SHA-256. Keys the server adds while it starts do not count; a value it writes later itself, such as `white-list` after `/whitelist on`, does.
+

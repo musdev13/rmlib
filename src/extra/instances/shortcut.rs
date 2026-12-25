@@ -300,6 +300,88 @@ pub(super) fn refresh_icon(
     (changed, failure)
 }
 
+/// Moves the entries made for `old` to the instance `new`, keeping the launcher and
+/// what the user changed. Returns the written ones and the first failure.
+pub(super) fn rename(
+    (old, old_dir): (&str, &Path),
+    (new, new_dir): (&str, &Path),
+    icon: Option<&Path>,
+) -> (Vec<PathBuf>, Option<ShortcutError>) {
+    let (mut written, mut failure) = (Vec::new(), None);
+    let (Some(old_dir), Some(new_dir)) = (old_dir.to_str(), new_dir.to_str()) else {
+        return (written, failure);
+    };
+    if !SUPPORTED {
+        return (written, failure);
+    }
+    let icon = icon_value(icon);
+    for (from, to) in entry_paths(old).into_iter().zip(entry_paths(new)) {
+        if !owns(&from, old, Some(old_dir)) {
+            continue;
+        }
+        let moved = (|| {
+            if from != to && to.symlink_metadata().is_ok() && !owns(&to, new, None) {
+                return Err(ShortcutError::Foreign(to.clone()));
+            }
+            let text = std::fs::read_to_string(&from).map_err(io(&from))?;
+            let text = with_icon(&renamed(&text, (old, old_dir), (new, new_dir)), &icon);
+            musutils::fs::write_atomic(&to, text).map_err(io(&to))?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&to, std::fs::Permissions::from_mode(0o755))
+                    .map_err(io(&to))?;
+            }
+            if from != to {
+                std::fs::remove_file(&from).map_err(io(&from))?;
+            }
+            Ok(())
+        })();
+        match moved {
+            Ok(()) => written.push(to),
+            Err(e) => {
+                failure.get_or_insert(e);
+            }
+        }
+    }
+    (written, failure)
+}
+
+/// The entry `text` with the name and directory of `new` where it has those of `old`.
+fn renamed(text: &str, (old, old_dir): (&str, &str), (new, new_dir): (&str, &str)) -> String {
+    let comment = |name: &str| value(&format!("Play the Minecraft instance {name}"));
+    let argument = |name: &str| format!(" --instance-name {}", value(&exec_argument(name)));
+    let lines = [
+        (
+            format!("Name={}", value(old)),
+            format!("Name={}", value(new)),
+        ),
+        (
+            format!("Comment={}", comment(old)),
+            format!("Comment={}", comment(new)),
+        ),
+        (
+            format!("{INSTANCE_KEY}{}", value(old)),
+            format!("{INSTANCE_KEY}{}", value(new)),
+        ),
+        (
+            format!("{DIR_KEY}{}", value(old_dir)),
+            format!("{DIR_KEY}{}", value(new_dir)),
+        ),
+    ];
+    text.split_inclusive('\n')
+        .map(|full| {
+            let line = full.trim_end_matches('\n');
+            let end = &full[line.len()..];
+            if line.starts_with("Exec=") {
+                return format!("{}{end}", line.replacen(&argument(old), &argument(new), 1));
+            }
+            let found = lines.iter().find(|(from, _)| from == line);
+            format!("{}{end}", found.map_or(line, |(_, to)| to))
+        })
+        .collect()
+}
+
 /// Removes the entries of an instance that was deleted. Failures are ignored.
 pub(super) fn forget(name: &str, dir: &Path) {
     if !SUPPORTED {

@@ -24,7 +24,7 @@ pub use info_priority::info_priority;
 pub use lock::{
     ModLock, ModLockEntry, ModLockReport, create_lock, load_lock, save_lock, verify_lock,
 };
-pub use scan::{mods_dir, scan, scan_dir};
+pub use scan::{add, mods_dir, scan, scan_dir};
 pub use scan_priority::{scan_priority, scan_priority_dir};
 pub use source::{FallbackPolicy, Field, Priority, Source, parse_fields};
 pub use toggle::{disable, enable, is_enabled, toggle};

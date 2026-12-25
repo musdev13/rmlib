@@ -637,6 +637,42 @@ impl Instances {
         upgrade_plan(site, &options.files).await
     }
 
+    /// [`plan_upgrade`](Self::plan_upgrade) for every instance, at most
+    /// `concurrency` at once, in the order of [`names`](Self::names). One that
+    /// cannot be checked, such as one without a loader, gives its error and does
+    /// not stop the others.
+    pub async fn plan_upgrades(
+        &self,
+        options: &UpgradeOptions,
+        concurrency: usize,
+    ) -> Result<Vec<(String, Result<UpgradePlan, UpgradeError>)>, InstanceError> {
+        let mut waiting = self.names()?.into_iter().enumerate();
+        let mut running = tokio::task::JoinSet::new();
+        let mut done = Vec::new();
+        loop {
+            while running.len() < concurrency.max(1)
+                && let Some((index, name)) = waiting.next()
+            {
+                let (instances, options) = (self.clone(), options.clone());
+                running.spawn(async move {
+                    let plan = instances.plan_upgrade(&name, &options).await;
+                    (index, name, plan)
+                });
+            }
+            match running.join_next().await {
+                Some(Ok(finished)) => done.push(finished),
+                // Nothing cancels the tasks
+                Some(Err(e)) => std::panic::resume_unwind(e.into_panic()),
+                None => break,
+            }
+        }
+        done.sort_by_key(|(index, ..)| *index);
+        Ok(done
+            .into_iter()
+            .map(|(_, name, plan)| (name, plan))
+            .collect())
+    }
+
     fn site(
         &self,
         name: &str,

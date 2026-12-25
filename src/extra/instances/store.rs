@@ -371,8 +371,24 @@ impl Instances {
         })
     }
 
+    /// The instances set to the version `version_id`, sorted. Ones that cannot be
+    /// read are left out.
+    pub fn version_users(&self, version_id: &str) -> Result<Vec<String>, InstanceError> {
+        let mut users = self.names()?;
+        users.retain(|name| {
+            self.get(name)
+                .is_ok_and(|i| i.config.version_id.as_deref() == Some(version_id))
+        });
+        Ok(users)
+    }
+
     /// Fails if an entry of the directory has this name in any case.
     pub(super) fn check_free(&self, name: &str) -> Result<(), InstanceError> {
+        self.check_free_except(name, "")
+    }
+
+    /// [`check_free`](Self::check_free) that does not count the entry `own`.
+    pub(super) fn check_free_except(&self, name: &str, own: &str) -> Result<(), InstanceError> {
         validate_name(name)?;
         let wanted = name.to_lowercase();
         let entries = match std::fs::read_dir(&self.root) {
@@ -383,7 +399,7 @@ impl Instances {
         for entry in entries {
             let entry = entry.map_err(InstanceError::io(&self.root))?;
             let existing = entry.file_name().to_string_lossy().into_owned();
-            if existing.to_lowercase() == wanted {
+            if existing.to_lowercase() == wanted && (existing != own || name == own) {
                 return Err(InstanceError::AlreadyExists(existing));
             }
         }

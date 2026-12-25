@@ -858,3 +858,36 @@ fn installing_for_quilt_falls_back_to_fabric() {
     assert_eq!(install("D", true).unwrap(), ["d.jar", "qfapi.jar"]);
     assert_eq!(install("C", true).unwrap(), ["c.jar"]);
 }
+
+#[test]
+fn plan_upgrades_checks_every_instance() {
+    let tmp = tempfile::tempdir().unwrap();
+    let instances = Instances::at(tmp.path().join("instances"));
+    let fabric = InstanceConfig {
+        version_id: Some("1.21.1".into()),
+        fabric: Some("latest".into()),
+        ..Default::default()
+    };
+    let plain = InstanceConfig {
+        version_id: Some("1.21.1".into()),
+        ..Default::default()
+    };
+    // Without jars nothing is asked of the network
+    instances.create("a", &fabric).unwrap();
+    instances.create("b", &plain).unwrap();
+    let broken = instances.create("c", &fabric).unwrap();
+    fs::write(broken.dir.join("rml.json"), "{").unwrap();
+    instances.create("d", &fabric).unwrap();
+    for concurrency in [0, 2, 10] {
+        let plans =
+            block_on(instances.plan_upgrades(&UpgradeOptions::default(), concurrency)).unwrap();
+        let states: Vec<_> = plans
+            .iter()
+            .map(|(name, plan)| (name.as_str(), plan.is_ok()))
+            .collect();
+        assert_eq!(
+            states,
+            [("a", true), ("b", false), ("c", false), ("d", true)]
+        );
+    }
+}

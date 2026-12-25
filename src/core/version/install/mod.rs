@@ -10,6 +10,7 @@ mod process_assets;
 mod resolve_installation_paths;
 mod resolve_version_data;
 mod verify;
+pub use crate::core::download::DownloadBytes;
 pub use download_client_jar::download_client_jar;
 pub use download_libraries::download_libraries;
 pub(crate) use download_libraries::download_libraries_reporting;

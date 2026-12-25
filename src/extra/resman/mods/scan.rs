@@ -8,6 +8,12 @@ pub fn mods_dir(game_path: &Path) -> PathBuf {
     game_path.join("mods")
 }
 
+/// Copies the `.jar` at `source` into `dir`, the mods of an instance or a server.
+/// An existing file, enabled or not, is not replaced.
+pub fn add(source: &Path, dir: &Path) -> Result<PathBuf, ModError> {
+    Ok(crate::extra::resman::add::add_file(source, dir, "jar")?)
+}
+
 pub fn scan_dir(mods_dir: &Path) -> Result<Vec<ModInfo>, ModError> {
     if !mods_dir.exists() {
         return Ok(Vec::new());

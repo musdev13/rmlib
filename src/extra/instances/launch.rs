@@ -24,7 +24,7 @@ use crate::core::run::{
 use crate::core::version::install::InstallEvent;
 use crate::extra::profiles::{
     Account, AccountWarning, DEFAULT_INSTANCE_FILE, DEFAULT_USERNAME, InstanceConfig, ProfileKind,
-    find_profile,
+    default_account_at, find_profile,
 };
 
 const DEFAULT_RAM: &str = "4G";
@@ -133,6 +133,16 @@ impl Instances {
         }
         let mut config = play.overrides.clone();
         config.merge_missing_from(&own);
+        // Account values of this launch name one too
+        if config.username.is_none()
+            && play.uuid.is_none()
+            && play.token.is_none()
+            && play.xuid.is_none()
+            && let Some(account) = default_account_at(config.auth_path.as_deref())
+                .map_err(|e| InstanceError::InvalidSettings(format!("default account: {e}")))?
+        {
+            config.apply_default_account(&account);
+        }
         let version = config.version_id.clone().ok_or_else(|| {
             InstanceError::InvalidSettings("the instance has no Minecraft version".into())
         })?;
@@ -554,6 +564,18 @@ pub async fn launch_stoppable(
     if stops.try_recv().is_ok() {
         return Err(InstanceError::Stopped);
     }
+    // Renamed or deleted since `prepare`: the game would start in a new, empty directory
+    let instance = prepared.latest_log.parent().and_then(Path::parent);
+    if let Some(dir) = instance.filter(|dir| !dir.join(DEFAULT_INSTANCE_FILE).is_file()) {
+        let name = dir.file_name().unwrap_or_default().to_string_lossy();
+        return Err(InstanceError::NotFound(name.into_owned()));
+    }
+    // A rollback or an upgrade may have been interrupted since `prepare`
+    let game_dir = Path::new(&prepared.options.game_path);
+    if super::snapshot::pending(game_dir) {
+        let name = game_dir.file_name().unwrap_or_default().to_string_lossy();
+        return Err(InstanceError::Interrupted(name.into_owned()));
+    }
     let game = spawn_client_with(&prepared.options, &prepared.extras, true)
         .await
         .map_err(InstanceError::Launch)?;
@@ -581,7 +603,6 @@ pub async fn launch_stoppable(
         }
     }
     // Time is counted for instances only, and never stops the game
-    let game_dir = Path::new(&prepared.options.game_path);
     let session = game_dir
         .join(DEFAULT_INSTANCE_FILE)
         .is_file()

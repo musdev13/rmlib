@@ -5,7 +5,7 @@ use std::path::Path;
 
 use super::dto::{
     Action, KeptFile, KeptReason, PackFileUpdate, PackPlan, PackRepairOptions, PackStep,
-    PackUpdateOptions, Source,
+    PackUpdateOptions, ReplacedFile, ReplacedReason, Source,
 };
 use super::error::PackError;
 use super::record::{Archive, Item, Record, project};
@@ -91,31 +91,39 @@ impl<'a> Files<'a> {
         Ok(sha1)
     }
 
-    /// Its name now, disabled or not, and whether it is an ordinary file.
-    fn place(&self, relative: &str) -> Result<Option<(String, bool)>, PackError> {
+    /// Whether a folder on the way to it is a symbolic link.
+    fn linked(&self, relative: &str) -> bool {
         let mut parent = self.dir.to_path_buf();
         let mut parts: Vec<&str> = relative.split('/').collect();
         parts.pop();
-        for part in parts {
+        parts.into_iter().any(|part| {
             parent.push(part);
-            if parent.is_symlink() {
-                return Err(PackError::Linked(parent));
-            }
-        }
+            parent.is_symlink()
+        })
+    }
+
+    /// Whether the file of the pack is there, seen through a link. Only reads.
+    fn is_there(&mut self, item: &Item<'_>) -> bool {
+        let sha1 = self.sha1(item.path);
+        sha1.is_ok_and(|sha1| sha1.eq_ignore_ascii_case(item.sha1))
+    }
+
+    /// Its name now, disabled or not, and whether it is an ordinary file.
+    fn place(&self, relative: &str) -> Option<(String, bool)> {
         let mut paths = vec![relative.to_string()];
         if can_be_disabled(relative) {
             // The pack itself can have a disabled mod, which the player enabled
             paths.push(enabled(relative).to_string());
             paths.push(format!("{}{DISABLED}", enabled(relative)));
         }
-        Ok(paths.into_iter().find_map(|path| {
+        paths.into_iter().find_map(|path| {
             let metadata = self.dir.join(&path).symlink_metadata().ok()?;
             Some((path, metadata.is_file()))
-        }))
+        })
     }
 
     fn find(&mut self, relative: &str) -> Result<Option<Found>, PackError> {
-        let Some((path, is_file)) = self.place(relative)? else {
+        let Some((path, is_file)) = self.place(relative) else {
             return Ok(None);
         };
         let sha1 = is_file.then(|| self.sha1(&path)).transpose()?;
@@ -199,6 +207,7 @@ impl PackPlan {
             updated: Vec::new(),
             removed: Vec::new(),
             kept: Vec::new(),
+            replaced: Vec::new(),
             download: 0,
             actions: Vec::new(),
             archive: None,
@@ -228,6 +237,21 @@ impl PackPlan {
                 new_file: path.clone(),
             }),
             None => self.added.push(path.clone()),
+        }
+        for file in files {
+            // By another name it may still be what a pack put there
+            if file.is(item) || old.is_some_and(|old| file.is(old)) {
+                continue;
+            }
+            let at = |item: &Item<'_>| enabled(item.path).eq_ignore_ascii_case(enabled(&file.path));
+            let reason = match at(item) || old.is_some_and(at) {
+                true => ReplacedReason::Changed,
+                false => ReplacedReason::OtherVersion,
+            };
+            self.replaced.push(ReplacedFile {
+                path: file.path.clone(),
+                reason,
+            });
         }
         let size = item.file.and_then(|file| file.size).unwrap_or(0);
         self.download = self.download.saturating_add(size);
@@ -479,6 +503,12 @@ impl Instances {
         let (pairs, gone) = pair(&files, &before, &after);
         for (path, item) in &after {
             let old = pairs.get(*path);
+            if files.linked(path) || old.is_some_and(|old| files.linked(old.path)) {
+                if !files.is_there(item) {
+                    plan.keep(path, KeptReason::Linked);
+                }
+                continue;
+            }
             let mine = item.project().and_then(|project| own.remove(project));
             let mine = mine.unwrap_or_default();
             let as_before =
@@ -492,6 +522,12 @@ impl Instances {
         }
         let names: HashSet<String> = after.keys().map(|path| files.key(path)).collect();
         for item in gone {
+            if files.linked(item.path) {
+                if files.dir.join(item.path).exists() && !names.contains(&files.key(item.path)) {
+                    plan.keep(item.path, KeptReason::Linked);
+                }
+                continue;
+            }
             match files.find(item.path)? {
                 // It is a file of the new pack now
                 Some(found) if names.contains(&files.key(&found.path)) => {}
@@ -535,6 +571,12 @@ impl Instances {
         let mut missing = Vec::new();
         for (path, item) in &items {
             let asked = options.files.iter().any(|file| file == path);
+            if files.linked(path) {
+                if !files.is_there(item) {
+                    plan.keep(path, KeptReason::Linked);
+                }
+                continue;
+            }
             match files.find(path)? {
                 Some(found) if found.is(item) => {}
                 Some(found) if asked && found.sha1.is_some() => {

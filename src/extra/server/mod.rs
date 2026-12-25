@@ -5,6 +5,7 @@
 //!
 //! Nothing here prints. What is not `async` blocks.
 
+mod addresses;
 mod backup;
 mod change;
 mod client;
@@ -15,6 +16,7 @@ mod content_plan;
 mod control;
 mod core;
 mod datapacks;
+mod diagnose;
 mod error;
 mod host;
 mod icon;
@@ -25,9 +27,11 @@ mod mrpack;
 mod players;
 mod process;
 mod properties;
+mod restart;
 mod state;
 mod store;
 
+pub use addresses::{lan_addresses, public_ip};
 pub use backup::{SAVE_TIMEOUT, ServerBackup};
 pub use change::{ChangeWarning, ServerChange, VersionChange};
 pub use client::{ConsoleLines, ServerClient};
@@ -44,6 +48,7 @@ pub use install::{InstalledCore, ServerEvent};
 pub use mrpack::ServerPackImport;
 pub use players::{PlayerAction, PlayerDone, PlayerEntry, PlayerList};
 pub use properties::{Address, Properties, is_secret_property};
+pub use restart::PendingRestart;
 pub use state::{ServerState, ServerStatus};
 pub use store::{Server, ServerConfig, Servers};
 

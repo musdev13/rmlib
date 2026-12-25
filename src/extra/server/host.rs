@@ -16,6 +16,7 @@ use super::control::{Access, Host, Inner, Order};
 use super::error::ServerError;
 use super::log_line::{self, Event};
 use super::process::ProcessId;
+use super::restart;
 use super::state::{CONTROL, HostLock, JAVA, LAST, Last, ServerState, ServerStatus, write_json};
 use super::store::{Server, Servers};
 
@@ -236,6 +237,9 @@ impl Run<'_> {
                 Some(line) = java.lines.recv() => {
                     let event = log_line::event(&line);
                     ready |= event == Some(Event::Ready);
+                    if event == Some(Event::Ready) {
+                        restart::ready(self.server);
+                    }
                     trouble |= event == Some(Event::Crashed);
                     self.host.update(|inner| {
                         inner.console.push(line);
@@ -351,6 +355,7 @@ impl Java {
         let pid = child.id().unwrap_or_default();
         let record = server.state_file(JAVA);
         let saved = write_json(&record, &ProcessId::of(pid));
+        restart::record(server, pid);
 
         let (tx, lines) = mpsc::channel(1024);
         if let Some(out) = child.stdout.take() {

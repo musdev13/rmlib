@@ -7,7 +7,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use common::{HomeGuard, TempDir};
-use rmlib::extra::instances::{Instances, PrismError, Skipped};
+use rmlib::extra::instances::{Instances, Loader, PrismError, Skipped};
 
 const COMPONENTS: &str = r#"{"formatVersion":1,"components":[
     {"uid":"org.lwjgl3","version":"3.3.3"},
@@ -79,6 +79,21 @@ fn a_directory_and_a_zip_give_the_same_instance() {
     let _home = HomeGuard::new(tmp.path());
     let instances = Instances::at(tmp.join("instances"));
     let source = source(&tmp);
+
+    let preview = instances.preview_prism(&source).unwrap();
+    assert_eq!(preview.name, "My Pack");
+    assert_eq!(preview.minecraft, "1.21.1");
+    assert_eq!(preview.loader, Some((Loader::Fabric, "0.16.0".into())));
+    let files: Vec<_> = preview.files.iter().map(|f| f.path.as_str()).collect();
+    assert_eq!(files, ["mods/a.jar", "saves/w/level.dat"]);
+    assert!(preview.skipped.contains(&Skipped::OwnSettings));
+    assert!(
+        preview
+            .skipped
+            .contains(&Skipped::JavaPath("/opt/java/bin/java".into()))
+    );
+    assert!(!tmp.join("instances").exists());
+
     let skipped = check(&instances, &source, "dir");
     let text: Vec<String> = skipped.iter().map(ToString::to_string).collect();
     for wanted in [
@@ -106,6 +121,10 @@ fn a_directory_and_a_zip_give_the_same_instance() {
             ("My Pack/minecraft/saves/w/level.dat", b"world"),
             ("My Pack/minecraft/rml.json", br#"{"wrapper":"evil"}"#),
         ],
+    );
+    assert_eq!(
+        instances.preview_prism(&archive).unwrap().files,
+        preview.files
     );
     check(&instances, &archive, "zip");
 }

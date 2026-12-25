@@ -91,6 +91,8 @@ pub enum ServerError {
         core: ServerCore,
         reason: String,
     },
+    /// [`super::public_ip`] got no answer it could use.
+    PublicIp(String),
 }
 
 impl ServerError {
@@ -200,6 +202,7 @@ impl fmt::Display for ServerError {
             ServerError::NoCoreBuild { core, version, .. } => {
                 write!(f, "{} has no build for Minecraft {version}", core.title())
             }
+            ServerError::PublicIp(reason) => write!(f, "public IP: {reason}"),
             ServerError::Core { core, reason } => write!(f, "{}: {reason}", core.title()),
         }
     }

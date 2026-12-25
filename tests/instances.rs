@@ -12,7 +12,7 @@ use common::{HomeGuard, TempDir};
 #[cfg(target_os = "linux")]
 use rmlib::core::icons;
 use rmlib::extra::instances::{
-    InstanceError, Instances, PlayEvent, PlayOptions, PreparedLaunch, launch,
+    InstanceError, Instances, PlayEvent, PlayOptions, PreparedLaunch, Skipped, launch,
 };
 use rmlib::extra::profiles::InstanceConfig;
 
@@ -1039,4 +1039,126 @@ mod modpacks {
         assert!(import(&instances, &archive, None).is_err());
         assert!(entries(&tmp.join("instances")).is_empty());
     }
+
+    #[test]
+    fn preview_mrpack_tells_the_files_and_writes_nothing() {
+        let tmp = TempDir::new("inst_preview");
+        let instances = Instances::at(tmp.join("instances"));
+        let manifest = r#"{"name":"Fun: Pack","versionId":"1.2",
+            "dependencies":{"minecraft":"1.21.1"},
+            "files":[
+              {"path":"mods/a.jar","downloads":["http://127.0.0.1:1/a"],"hashes":{"sha1":"0000000000000000000000000000000000000000"},"fileSize":4},
+              {"path":"mods/server.jar","downloads":["http://127.0.0.1:1/s"],"hashes":{"sha1":"0000000000000000000000000000000000000000"},"env":{"client":"unsupported","server":"required"}}]}"#;
+        let archive = pack(
+            &tmp,
+            manifest,
+            &[
+                ("overrides/config/a.txt", b"common"),
+                ("client-overrides/config/a.txt", b"client!"),
+                ("overrides/rml.json", b"{}"),
+            ],
+        );
+        let preview = instances.preview_mrpack(&archive).unwrap();
+        assert_eq!(preview.name, "Fun- Pack");
+        assert_eq!(preview.minecraft, "1.21.1");
+        assert_eq!(preview.loader, None);
+        let files: Vec<_> = preview
+            .files
+            .iter()
+            .map(|f| (f.path.as_str(), f.size, f.download))
+            .collect();
+        assert_eq!(
+            files,
+            [
+                ("config/a.txt", Some(7), false),
+                ("mods/a.jar", Some(4), true)
+            ]
+        );
+        assert_eq!(
+            preview.skipped,
+            [
+                Skipped::ServerOnly("mods/server.jar".into()),
+                Skipped::OwnSettings
+            ]
+        );
+        assert!(!tmp.join("instances").exists());
+
+        let forge = pack(
+            &tmp,
+            r#"{"name":"x","versionId":"1","dependencies":{"minecraft":"1.21.1","forge":"1"},"files":[]}"#,
+            &[],
+        );
+        assert!(matches!(
+            instances.preview_mrpack(&forge),
+            Err(InstanceError::UnsupportedLoader(_))
+        ));
+    }
+}
+
+#[test]
+fn version_users_names_the_instances_of_a_version() {
+    let tmp = TempDir::new("inst_users");
+    let instances = Instances::at(tmp.join("instances"));
+    instances.create("b", &config("1.0")).unwrap();
+    instances.create("a", &config("1.0")).unwrap();
+    instances.create("c", &config("2.0")).unwrap();
+    assert_eq!(instances.version_users("1.0").unwrap(), ["a", "b"]);
+    assert!(instances.version_users("3.0").unwrap().is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn launch_refuses_a_change_interrupted_after_prepare() {
+    let tmp = TempDir::new("inst_pending");
+    let _home = HomeGuard::new(tmp.path());
+    let instances = Instances::at(tmp.join("instances"));
+    let fun = instances.create("fun", &installed(&tmp)).unwrap();
+    let prepared = prepare(&instances, "fun", true).0.unwrap();
+    tmp.write(
+        "instances/fun/.rml/snapshots/journal.json",
+        br#"{"before":1}"#,
+    );
+    let result = block_on(launch(&prepared, None, |_| {}));
+    assert!(matches!(result, Err(InstanceError::Interrupted(name)) if name == fun.name));
+    assert!(!prepared.latest_log.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn launch_refuses_an_instance_renamed_after_prepare() {
+    let tmp = TempDir::new("inst_renamed");
+    let _home = HomeGuard::new(tmp.path());
+    let instances = Instances::at(tmp.join("instances"));
+    instances.create("fun", &installed(&tmp)).unwrap();
+    let prepared = prepare(&instances, "fun", true).0.unwrap();
+    instances.rename("fun", "other").unwrap();
+    let result = block_on(launch(&prepared, None, |_| {}));
+    assert!(matches!(result, Err(InstanceError::NotFound(name)) if name == "fun"));
+    assert!(!prepared.latest_log.exists());
+}
+
+#[test]
+fn an_instance_without_a_name_plays_as_the_default_account() {
+    let tmp = TempDir::new("inst_default");
+    let _home = HomeGuard::new(tmp.path());
+    let instances = Instances::at(tmp.join("instances"));
+    let mut wanted = installed(&tmp);
+    wanted.username = None;
+    wanted.auth_path = Some(tmp.join("auth"));
+    instances.create("fun", &wanted).unwrap();
+    let username = || {
+        prepare(&instances, "fun", true)
+            .0
+            .map(|p| p.options.username)
+    };
+    assert_eq!(username().unwrap(), "MusPlayer");
+
+    tmp.write(
+        "auth/accounts.json",
+        br#"{"default":{"type":"offline","username":"Steve"}}"#,
+    );
+    assert_eq!(username().unwrap(), "Steve");
+    tmp.write("auth/accounts.json", b"{");
+    let error = username().unwrap_err().to_string();
+    assert!(error.contains("default account"), "{error}");
 }

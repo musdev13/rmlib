@@ -19,7 +19,7 @@ pub use format::{
 pub use icon::{icons_dir, save_icon};
 pub use info::info_from_file;
 pub use info_priority::info_priority;
-pub use scan::{resourcepacks_dir, scan, scan_dir};
+pub use scan::{add, resourcepacks_dir, scan, scan_dir};
 pub use scan_priority::{scan_priority, scan_priority_dir};
 pub use source::{FallbackPolicy, Field, Priority, Source, parse_fields};
 pub mod toggle;

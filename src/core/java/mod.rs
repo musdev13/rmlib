@@ -1,5 +1,6 @@
 mod find_java;
 mod install_java;
+mod java_major;
 mod java_requirement;
 mod java_source;
 mod manager;
@@ -10,6 +11,7 @@ mod temurin;
 
 pub use find_java::find_java;
 pub use install_java::install_java;
+pub use java_major::java_major;
 pub use java_requirement::{JavaRequirement, required_java};
 pub use java_source::JavaProvider;
 #[cfg(feature = "ffi")]

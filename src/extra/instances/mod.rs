@@ -18,7 +18,9 @@ mod name;
 #[cfg(feature = "modrinth")]
 mod pack;
 mod playtime;
+mod preview;
 mod prism;
+mod rename;
 mod settings;
 mod shortcut;
 pub(crate) mod snapshot;
@@ -56,12 +58,14 @@ pub use name::{sanitize_name, validate_name};
 #[cfg(feature = "modrinth")]
 pub use pack::{
     KeptFile, KeptReason, PackError, PackEvent, PackFileUpdate, PackPlan, PackRepairOptions,
-    PackReport, PackStep, PackUpdateOptions,
+    PackReport, PackStep, PackUpdateOptions, ReplacedFile, ReplacedReason,
 };
 pub use playtime::Playtime;
 #[cfg(feature = "resman-servers")]
 pub(crate) use playtime::running;
+pub use preview::{ImportPreview, PreviewFile};
 pub use prism::{PrismError, PrismImport, Skipped};
+pub use rename::RenameReport;
 pub use settings::{LaunchSettings, load_launch_settings};
 pub use shortcut::ShortcutError;
 pub use snapshot::{

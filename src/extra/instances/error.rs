@@ -14,6 +14,8 @@ pub enum InstanceError {
     /// Names that differ only in case count as the same.
     AlreadyExists(String),
     NotFound(String),
+    /// The game of this instance runs.
+    Running(String),
     /// The directory has no `rml.json`.
     NotAnInstance(PathBuf),
     Io {
@@ -71,6 +73,7 @@ impl fmt::Display for InstanceError {
             }
             InstanceError::AlreadyExists(name) => write!(f, "instance '{name}' already exists"),
             InstanceError::NotFound(name) => write!(f, "instance '{name}' not found"),
+            InstanceError::Running(name) => write!(f, "the game of instance '{name}' is running"),
             InstanceError::NotAnInstance(path) => {
                 write!(f, "{} has no rml.json: not an instance", path.display())
             }

@@ -15,6 +15,18 @@ The full install process for a vanilla version:
 
 `install` orchestrates all of the above; `install_with` does the same and reports progress.
 
+## Downloaded bytes
+
+`DownloadBytes` counts the bytes of game and Java downloads; clones share the counts, so a user interface can read them while the install runs. `InstallEvent` is unchanged.
+
+```rust
+let bytes = DownloadBytes::default();
+bytes.track(install_with(&options, |_| {})).await?;
+println!("{} of {}", bytes.downloaded(), bytes.total());
+```
+
+`total()` grows as each stage is planned. A failed try is taken off both again. Files that are present already are not downloaded and not counted.
+
 ## Enable
 
 ```toml

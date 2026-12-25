@@ -2,6 +2,7 @@ pub mod auth;
 pub mod cancellation;
 pub mod config;
 pub(crate) mod dir_lock;
+pub mod dir_size;
 pub(crate) mod disk;
 pub(crate) mod download;
 pub mod icons;

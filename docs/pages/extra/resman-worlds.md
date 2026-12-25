@@ -34,7 +34,7 @@ Archives are `<game dir>/rml-backups/worlds/<world>/<id>.zip`, with the world un
 
 **In use.** `session.lock` is tested for the lock Java takes (`fcntl` on Unix, `LockFileEx` on Windows). Game versions that do not lock it cannot be detected.
 
-**Space.** `backup` needs free space for the whole size of the world, although the archive is smaller. `restore` needs it for the unpacked world and the backup of the one it replaces. If there is less, nothing is written, see [disk space](../core/version-install.md#disk-space).
+**Space.** `backup` does not estimate the free space it needs: the archive is smaller than the world by an unknown amount, so only a write that fails is an error, and no partial backup stays. `restore` needs free space for the unpacked world; if there is less, nothing is written, see [disk space](../core/version-install.md#disk-space).
 
 **Restore.** `restore` verifies and unpacks the archive into a temporary folder in `saves`, refusing unsafe paths, links, sizes that differ from the declared ones, more than 1,000,000 entries or 256 GiB. An existing world needs `replace` (else `WorldError::Exists`), is backed up, and is swapped with two renames; if the second fails it is moved back. A world folder that is a link is `WorldError::Symlink`. `as_name` restores under another name.
 

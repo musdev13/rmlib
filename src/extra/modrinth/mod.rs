@@ -22,6 +22,8 @@ pub use facets::{
 };
 #[cfg(feature = "server")]
 pub(crate) use install::install_side;
+#[cfg(feature = "instances")]
+pub(crate) use install::server_only_files;
 pub use install::{
     MrpackFile, MrpackInfo, install_mrpack, install_mrpack_with, install_mrpack_without,
     read_mrpack_files, read_mrpack_info,

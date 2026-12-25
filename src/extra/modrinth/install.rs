@@ -702,6 +702,20 @@ pub fn read_mrpack_files(archive: &Path) -> Result<Vec<MrpackFile>, ModrinthErro
     )
 }
 
+/// Paths of the manifest that are left out on the client.
+#[cfg(feature = "instances")]
+pub(crate) fn server_only_files(archive: &Path) -> Result<Vec<String>, ModrinthError> {
+    let files = open_pack::<PackManifest>(archive)?.1.files;
+    Ok(files
+        .into_iter()
+        .filter(|file| {
+            let client = file.env.as_ref().and_then(|env| env.client.as_deref());
+            client == Some("unsupported")
+        })
+        .map(|file| file.path)
+        .collect())
+}
+
 /// Who a pack is installed for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PackSide {
@@ -1018,6 +1032,36 @@ fn check_reserved(path: &Path, reserved: &[&str]) -> Result<(), ModrinthError> {
 mod mrpack_tests {
     use super::install_mrpack;
     use std::io::Write;
+
+    // The `zip` crate does this; the check of free space relies on it
+    #[test]
+    fn extract_stops_at_the_declared_size() {
+        let manifest = r#"{"name":"x","versionId":"1","dependencies":{},"files":[]}"#;
+        let file = pack(manifest, "overrides/bomb", &[0; 100_000]);
+        let mut bytes = std::fs::read(file.path()).unwrap();
+        // Make both headers of the entry declare 10 bytes: the size is at 22 of the
+        // local header, whose name is at 30, and at 24 of the central one, name at 46
+        let name = b"overrides/bomb";
+        let headers: Vec<usize> = (0..bytes.len() - 46 - name.len())
+            .filter_map(|at| match &bytes[at..at + 4] {
+                b"PK\x03\x04" if bytes[at + 30..].starts_with(name) => Some(at + 22),
+                b"PK\x01\x02" if bytes[at + 46..].starts_with(name) => Some(at + 24),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(headers.len(), 2);
+        for at in headers {
+            assert_eq!(bytes[at..at + 4], 100_000u32.to_le_bytes());
+            bytes[at..at + 4].copy_from_slice(&10u32.to_le_bytes());
+        }
+        std::fs::write(file.path(), bytes).unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let mut pack = super::Pack::open(file.path(), super::PackSide::Client, &[]).unwrap();
+        let index = pack.overrides[0].index;
+        let error = pack.extract(index, out.path()).unwrap_err().to_string();
+        assert!(error.contains("larger than its declared"), "{error}");
+        assert_eq!(std::fs::read_dir(out.path()).unwrap().count(), 0);
+    }
 
     fn pack(manifest: &str, extra_path: &str, extra: &[u8]) -> tempfile::NamedTempFile {
         let file = tempfile::NamedTempFile::new().unwrap();

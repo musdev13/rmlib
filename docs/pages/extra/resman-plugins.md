@@ -22,3 +22,7 @@ for plugin in plugins::scan_dir(&dir)? {
 `PluginInfo` has `path`, `file`, `enabled`, `name`, `version`, `description`, `authors`, `website`, `api_version`, `depend`, `soft_depend` and `folia_supported`.
 
 The YAML is read by a small parser that knows top-level values and lists, which is what these files consist of. Installing and upgrading from Modrinth is part of [servers](server.md#mods-and-plugins).
+
+## Adding files
+
+`plugins::add(source, dir)` copies a `.jar` into the plugins of a server, like [`mods::add`](resman-mods.md).

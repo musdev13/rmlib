@@ -463,3 +463,36 @@ fn clones_keep_their_history_and_deletion_removes_it() {
         Err(SnapshotError::Instance(InstanceError::NotFound(_)))
     ));
 }
+
+#[test]
+fn an_unreadable_manifest_hides_no_other_snapshot() {
+    let f = fixture("snap_unreadable");
+    f.snapshots.create(None, |_| {}).unwrap();
+    write_file(&f.dir.join("mods/a.jar"), b"second");
+    f.snapshots.create(None, |_| {}).unwrap();
+    write_file(&f.dir.join(".rml/snapshots/1.json"), b"{");
+    let listed = || -> Vec<u64> { f.snapshots.list().unwrap().iter().map(|s| s.id).collect() };
+    assert_eq!(listed(), [2]);
+    assert!(f.snapshots.plan_rollback(Some(1)).is_err());
+    assert!(f.snapshots.rollback(1, |_| {}).is_err());
+    assert_eq!(read(&f.dir, "mods/a.jar").as_deref(), Some("second"));
+
+    // Nothing that it might need is removed, by pruning or by deleting another
+    let stored = objects(&f.dir);
+    f.snapshots.delete(2, |_| {}).unwrap();
+    assert_eq!(objects(&f.dir), stored);
+    f.snapshots.create(None, |_| {}).unwrap();
+    for number in 0..KEEP_AUTOMATIC + 2 {
+        write_file(&f.dir.join("mods/a.jar"), number.to_string().as_bytes());
+        f.snapshots.rollback(3, |_| {}).unwrap();
+    }
+    assert!(objects(&f.dir) > stored + KEEP_AUTOMATIC);
+    assert!(f.dir.join(".rml/snapshots/1.json").is_file());
+    let kinds = f.snapshots.list().unwrap();
+    let automatic = kinds.iter().filter(|s| s.kind == SnapshotKind::Auto);
+    assert_eq!(automatic.count(), KEEP_AUTOMATIC);
+
+    // Without it the files of no snapshot go
+    f.snapshots.delete(1, |_| {}).unwrap();
+    assert!(objects(&f.dir) < stored + KEEP_AUTOMATIC + 2);
+}

@@ -67,3 +67,29 @@ fn priority_scan_uses_local_information() {
     assert_eq!(shaders.len(), 1);
     assert_eq!(shaders[0].filename, "one.zip");
 }
+
+#[test]
+fn remove_takes_only_a_pack_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let source = tmp.path().join("blue.zip");
+    zip::ZipWriter::new(std::fs::File::create(&source).unwrap())
+        .finish()
+        .unwrap();
+    let dir = tmp.path().join("shaderpacks");
+    let added = rmlib::extra::resman::shaders::add(&source, &dir).unwrap();
+    let unpacked = dir.join("unpacked.zip");
+    std::fs::create_dir(&unpacked).unwrap();
+    let other = dir.join("notes.txt");
+    std::fs::write(&other, "").unwrap();
+    for path in [&unpacked, &other, &dir.join("missing.zip")] {
+        assert!(rmlib::extra::resman::shaders::remove(path).is_err());
+    }
+    #[cfg(unix)]
+    {
+        let link = dir.join("link.zip");
+        std::os::unix::fs::symlink(&source, &link).unwrap();
+        assert!(rmlib::extra::resman::shaders::remove(&link).is_err());
+    }
+    rmlib::extra::resman::shaders::remove(&added).unwrap();
+    assert!(!added.exists() && unpacked.exists() && source.exists());
+}

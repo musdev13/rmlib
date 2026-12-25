@@ -30,6 +30,11 @@ pub enum CrashCause {
     CorruptWorld,
     Authentication,
     NativeCrash,
+    /// Only of servers, as are the next three.
+    PortInUse,
+    Eula,
+    SessionLock,
+    BrokenPlugin,
 }
 
 impl CrashCause {
@@ -50,6 +55,10 @@ impl CrashCause {
             CrashCause::CorruptWorld => "damaged world data",
             CrashCause::Authentication => "authentication problem",
             CrashCause::NativeCrash => "native JVM crash",
+            CrashCause::PortInUse => "port in use",
+            CrashCause::Eula => "EULA not accepted",
+            CrashCause::SessionLock => "world already open",
+            CrashCause::BrokenPlugin => "broken plugin",
         }
     }
 }
@@ -164,7 +173,7 @@ pub(super) fn shorten(line: &str) -> String {
 }
 
 /// Removes what rml and the game's XML layout put around a line.
-fn clean(line: &str) -> &str {
+pub(super) fn clean(line: &str) -> &str {
     let line = line.trim_end();
     let line = line
         .strip_prefix("[stdout] ")

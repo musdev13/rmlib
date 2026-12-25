@@ -17,7 +17,7 @@ let report = snapshots.rollback(plan.target.id, |event| eprintln!("{event:?}"))?
 | `Snapshots` method | Notes |
 |---|---|
 | `create(message, on_event)` | A manual snapshot |
-| `list()` | Oldest first, as `SnapshotInfo` |
+| `list()` | Oldest first, as `SnapshotInfo`; one whose manifest cannot be read is left out, and no stored file is removed while it is there |
 | `plan_rollback(id)` | The `Change`s a rollback would make; `None` picks the newest snapshot |
 | `rollback(id, on_event)` | Restores a snapshot; disabled mods (`.disabled`) come back disabled |
 | `delete(id, on_event)` | Also frees the files no other snapshot uses |
@@ -68,6 +68,10 @@ instances.apply_pack(&plan, |event| eprintln!("{event:?}")).await?;
 ```
 
 `plan_pack_update` compares the old pack, the new `.mrpack` and the files of the instance. It changes nothing.
+
+`replaced` lists the files of the user that the plan removes or writes over, each with a `ReplacedReason`: `Changed` (the content is not what the pack put there) or `OtherVersion` (a mod of the pack that was installed in another version and is put back).
+
+A pack file behind a symbolic link, such as in a linked `config` or `resourcepacks`, is kept with the reason `Linked` unless it is already as the pack wants it; nothing is written through the link. This holds for a repair too. An update that renames a shader while `config` is linked is still refused when applied, because its settings name the file.
 
 | In the instance | In the new pack | Result |
 |---|---|---|
@@ -123,6 +127,8 @@ if plan.problems.is_empty() {
     instances.apply_upgrade(&plan, false, |event| eprintln!("{event:?}")).await?;
 }
 ```
+
+`plan_upgrades(&options, concurrency)` checks every instance, at most `concurrency` at once, and returns each name with its plan or its own error.
 
 `plan_upgrade` changes nothing. It identifies the `.jar` and `.jar.disabled` files of `mods` by SHA-1 and asks Modrinth for newer versions for the instance's Minecraft version and loader. `UpgradeOptions::channel` is the least stable release type to take (default `Release`); `files` limits the upgrade to some files; `kind` chooses what to upgrade, see [Resource packs and shaders](#resource-packs-and-shaders).
 

@@ -242,3 +242,7 @@ pub enum ModError {
 - [resman](resman.md)
 - [resman::resourcepacks](resman-resourcepacks.md)
 - [FFI — resman::mods](../ffi/resman-mods.md)
+
+## Adding files
+
+`mods::add(source, dir)` copies a `.jar` into a mods directory of an instance or a server. The file must open as an archive, an existing one (also disabled) is never replaced, and the copy is made under a temporary name first.
