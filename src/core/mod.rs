@@ -8,6 +8,8 @@ pub(crate) mod download;
 pub mod icons;
 pub mod java;
 pub(crate) mod log4j;
+#[cfg(any(feature = "instances", feature = "server"))]
+pub(crate) mod rename;
 pub mod run;
 pub mod types;
 pub mod version;

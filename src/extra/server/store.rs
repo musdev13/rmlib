@@ -398,7 +398,7 @@ impl Servers {
             .map_err(ServerError::io(&self.root))?;
         let doomed = trash.path().join("server");
         let lock = cfg!(unix).then_some(lock);
-        std::fs::rename(&dir, &doomed).map_err(ServerError::io(&dir))?;
+        crate::core::rename::rename_dir(&dir, &doomed).map_err(ServerError::io(&dir))?;
         drop(lock);
         std::fs::remove_dir_all(&doomed).map_err(ServerError::io(&doomed))
     }
