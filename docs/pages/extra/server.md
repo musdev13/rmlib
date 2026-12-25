@@ -246,3 +246,15 @@ pub fn crash_report(&self, name: &str) -> Result<CrashReport, ServerError>
 
 Reads `logs/rml-console.log`, `logs/latest.log`, the newest crash report and `hs_err_pid*.log` of the last run and returns the [`CrashReport`](instances-crash.md) of instances. The first finding of `analysis.findings` is the most likely cause and `evidence` the line that shows it; no finding means the cause is unknown. Besides the causes of the game there are `PortInUse`, `Eula`, `SessionLock` and `BrokenPlugin`; missing plugin dependencies, plugins for a newer version and plugins installed twice are named too. A plugin that fails does not stop a server, so such findings are `Medium`. Chat lines are not read, and no finding has a `command`. Ask it of a server whose state is `Crashed`: a server that ran well may still log errors of its plugins.
 
+## Addresses for friends
+
+```rust
+pub fn lan_addresses() -> Vec<Ipv4Addr>
+impl Server { pub fn lan_addresses(&self) -> Result<Vec<SocketAddr>, ServerError> }
+pub fn public_ip() -> Result<IpAddr, ServerError>
+```
+
+`lan_addresses` gives the private IPv4 addresses of this computer without any network traffic: on Linux and macOS of every network that is up, without those of Docker and virtual machines; on Windows only the one of the default route. `Server::lan_addresses` adds the port and follows `server-ip`: nothing for a server that only this computer can join or that listens on a host name.
+
+`public_ip` asks `https://api.ipify.org`, which thereby learns the address: call it only when the user asks. It sends a plain request with the client name `http-client`, waits at most 5 seconds, accepts nothing but an IP address (`ServerError::PublicIp` otherwise) and blocks, so keep it off async threads. Neither function tests whether others can connect: a router usually needs a forwarded port.
+

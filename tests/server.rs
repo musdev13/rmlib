@@ -23,6 +23,10 @@ use rmlib::extra::server::{
 };
 
 const TESTS: &[(&str, fn())] = &[
+    (
+        "lan_addresses_follow_server_ip",
+        lan_addresses_follow_server_ip,
+    ),
     ("a_crash_is_explained", a_crash_is_explained),
     ("starts_answers_and_stops", starts_answers_and_stops),
     ("several_clients_at_once", several_clients_at_once),
@@ -1381,4 +1385,37 @@ fn a_crash_is_explained() {
     let causes: Vec<_> = causes.iter().map(|f| f.cause).collect();
     assert!(causes.contains(&CrashCause::PortInUse), "{causes:?}");
     assert!(causes.contains(&CrashCause::OutOfMemory), "{causes:?}");
+}
+
+fn lan_addresses_follow_server_ip() {
+    let temp = TempDir::new("srv_lan");
+    let servers = Servers::at(temp.join("servers"));
+    let mut properties = Properties::new_server();
+    let server = servers
+        .create("my", &ServerConfig::new("1.21.1"), &properties)
+        .unwrap();
+    assert_eq!(server.lan_addresses().unwrap(), []);
+    properties.set("server-port", "25570");
+    for (address, wanted) in [
+        ("192.168.7.2", vec!["192.168.7.2:25570"]),
+        ("mc.example.org", vec![]),
+        ("127.0.0.2", vec![]),
+    ] {
+        properties.set("server-ip", address);
+        server.save_properties(&properties).unwrap();
+        let found: Vec<String> = server
+            .lan_addresses()
+            .unwrap()
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        assert_eq!(found, wanted, "{address}");
+    }
+    properties.set("server-ip", "");
+    server.save_properties(&properties).unwrap();
+    let all = server.lan_addresses().unwrap();
+    assert!(all.iter().all(|address| address.port() == 25570));
+    properties.set("server-port", "x");
+    server.save_properties(&properties).unwrap();
+    assert!(server.lan_addresses().is_err());
 }

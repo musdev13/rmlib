@@ -5,6 +5,7 @@
 //!
 //! Nothing here prints. What is not `async` blocks.
 
+mod addresses;
 mod backup;
 mod change;
 mod client;
@@ -29,6 +30,7 @@ mod properties;
 mod state;
 mod store;
 
+pub use addresses::{lan_addresses, public_ip};
 pub use backup::{SAVE_TIMEOUT, ServerBackup};
 pub use change::{ChangeWarning, ServerChange, VersionChange};
 pub use client::{ConsoleLines, ServerClient};
