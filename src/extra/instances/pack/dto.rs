@@ -52,6 +52,8 @@ pub enum KeptReason {
     Occupied,
     Differs,
     NeedsArchive,
+    /// Its folder is a symbolic link, which is never written through.
+    Linked,
 }
 
 impl KeptReason {
@@ -63,6 +65,7 @@ impl KeptReason {
             KeptReason::Occupied => "another file has this name",
             KeptReason::Differs => "differs from the pack",
             KeptReason::NeedsArchive => "missing, needs the .mrpack file",
+            KeptReason::Linked => "in a folder that is a symbolic link",
         }
     }
 }
@@ -72,6 +75,33 @@ impl KeptReason {
 pub struct KeptFile {
     pub path: String,
     pub reason: KeptReason,
+}
+
+/// Why a file that gives way is not simply an older one of the pack.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ReplacedReason {
+    /// Its content is not what the pack put there.
+    Changed,
+    /// Another version of a mod of the pack, installed in the instance.
+    OtherVersion,
+}
+
+impl ReplacedReason {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            ReplacedReason::Changed => "changed in the instance",
+            ReplacedReason::OtherVersion => "another version, put back to that of the pack",
+        }
+    }
+}
+
+/// A file of the user that the plan removes or writes over.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ReplacedFile {
+    pub path: String,
+    pub reason: ReplacedReason,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -108,6 +138,8 @@ pub struct PackPlan {
     pub updated: Vec<PackFileUpdate>,
     pub removed: Vec<String>,
     pub kept: Vec<KeptFile>,
+    /// Those of [`PackPlan::updated`] that the user had changed.
+    pub replaced: Vec<ReplacedFile>,
     /// Bytes, as far as the pack tells.
     pub download: u64,
     pub(super) actions: Vec<Action>,

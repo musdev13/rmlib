@@ -66,7 +66,11 @@ mod upgrade {
             Ok(Self {
                 references,
                 #[cfg(feature = "resman-mods")]
-                lock: lock::read(&dir.join("mods"), UpgradeKind::Mods).map_err(error)?,
+                // Nothing of a linked folder changes, and nothing is written through it
+                lock: match dir.join("mods").is_symlink() {
+                    true => None,
+                    false => lock::read(&dir.join("mods"), UpgradeKind::Mods).map_err(error)?,
+                },
             })
         }
 

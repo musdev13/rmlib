@@ -9,7 +9,7 @@ mod record;
 
 pub use dto::{
     KeptFile, KeptReason, PackEvent, PackFileUpdate, PackPlan, PackRepairOptions, PackReport,
-    PackStep, PackUpdateOptions,
+    PackStep, PackUpdateOptions, ReplacedFile, ReplacedReason,
 };
 pub use error::PackError;
 

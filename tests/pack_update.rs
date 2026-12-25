@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex};
 use common::{HomeGuard, TempDir, write_file};
 use rmlib::extra::instances::{
     InstanceError, Instances, KeptReason, PackError, PackEvent, PackPlan, PackRepairOptions,
-    PackReport, PackUpdateOptions, SnapshotEvent,
+    PackReport, PackUpdateOptions, ReplacedReason, SnapshotEvent,
 };
 use rmlib::extra::modrinth::hash;
 use rmlib::extra::resman::mods::{create_lock, load_lock, save_lock};
@@ -248,6 +248,16 @@ fn kept(plan: &PackPlan) -> Vec<(&str, KeptReason)> {
         .collect()
 }
 
+fn replaced(plan: &PackPlan) -> Vec<(&str, ReplacedReason)> {
+    let mut all: Vec<_> = plan
+        .replaced
+        .iter()
+        .map(|file| (file.path.as_str(), file.reason))
+        .collect();
+    all.sort_by_key(|(path, _)| *path);
+    all
+}
+
 fn defaults() -> PackUpdateOptions {
     PackUpdateOptions::default()
 }
@@ -361,6 +371,17 @@ fn what_the_player_changed_stays_unless_asked_for() {
         .into();
     let taking = f.plan(f.second(), &options).unwrap();
     assert_eq!(kept(&taking), all[3..]);
+    // What is taken or put back over a change is named
+    use ReplacedReason::Changed;
+    assert_eq!(replaced(&plan), [("mods/b-1.jar", Changed)]);
+    assert_eq!(
+        replaced(&taking),
+        [
+            ("book/more.json", Changed),
+            ("config/set.toml", Changed),
+            ("mods/b-1.jar", Changed)
+        ]
+    );
     options.take = vec!["config/none.toml".into()];
     let error = f.plan(f.second(), &options).unwrap_err();
     assert!(matches!(error, PackError::NoSuchFile(_)), "{error}");
@@ -407,6 +428,15 @@ fn a_mod_installed_by_hand_gives_way_to_that_of_the_pack() {
 
     let plan = f.plan(same(f.second()), &defaults()).unwrap();
     assert!(plan.kept.is_empty(), "{:?}", plan.kept);
+    let other = ReplacedReason::OtherVersion;
+    assert_eq!(
+        replaced(&plan),
+        [
+            ("mods/a-9.jar", other),
+            ("mods/new-0.jar.disabled", other),
+            ("mods/same-9.jar", other)
+        ]
+    );
     f.apply(&plan).unwrap();
     let files = f.files();
     let mods: Vec<&str> = files
@@ -1036,4 +1066,48 @@ fn a_game_started_during_the_snapshot_stops_the_update() {
     assert!(session.lock().unwrap().is_some());
     assert!(matches!(result, Err(PackError::Running(_))));
     assert_eq!(fixture.files(), before);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_linked_folder_is_kept_and_never_written_through() {
+    let f = fixture("pack_linked");
+    f.import(f.first(), &[]);
+    let outside = f.tmp.join("shared");
+    for dir in ["config", "resourcepacks"] {
+        fs::create_dir_all(&outside).unwrap();
+        fs::rename(f.dir.join(dir), outside.join(dir)).unwrap();
+        std::os::unix::fs::symlink(outside.join(dir), f.dir.join(dir)).unwrap();
+    }
+    let read = |name: &str| fs::read_to_string(outside.join(name)).ok();
+
+    let plan = f.plan(f.second(), &defaults()).unwrap();
+    let linked: Vec<&str> = plan
+        .kept
+        .iter()
+        .filter(|file| file.reason == KeptReason::Linked)
+        .map(|file| file.path.as_str())
+        .collect();
+    for path in ["config/set.toml", "config/old.toml"] {
+        assert!(linked.contains(&path), "{linked:?}");
+    }
+    assert!(linked.iter().any(|path| path.starts_with("resourcepacks/")));
+    // As the pack has it
+    assert!(!linked.contains(&"config/same.toml"));
+    f.apply(&plan).unwrap();
+    assert_eq!(read("config/set.toml").unwrap(), "set-1");
+    assert_eq!(read("config/old.toml").unwrap(), "old");
+    assert_eq!(read("resourcepacks/r-1.zip").unwrap(), "r-1");
+    assert_eq!(
+        fs::read_dir(outside.join("resourcepacks")).unwrap().count(),
+        1
+    );
+    // The rest of the pack was updated
+    assert_eq!(f.files()["mods/b-2.jar"], "b-2");
+
+    fs::remove_file(outside.join("config/same.toml")).unwrap();
+    let repair = f.repair(None, &[]).unwrap();
+    assert!(repair.added.is_empty(), "{:?}", repair.added);
+    assert!(kept(&repair).contains(&("config/same.toml", KeptReason::Linked)));
+    assert!(read("config/same.toml").is_none());
 }

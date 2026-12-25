@@ -69,6 +69,10 @@ instances.apply_pack(&plan, |event| eprintln!("{event:?}")).await?;
 
 `plan_pack_update` compares the old pack, the new `.mrpack` and the files of the instance. It changes nothing.
 
+`replaced` lists the files of the user that the plan removes or writes over, each with a `ReplacedReason`: `Changed` (the content is not what the pack put there) or `OtherVersion` (a mod of the pack that was installed in another version and is put back).
+
+A pack file behind a symbolic link, such as in a linked `config` or `resourcepacks`, is kept with the reason `Linked` unless it is already as the pack wants it; nothing is written through the link. This holds for a repair too. An update that renames a shader while `config` is linked is still refused when applied, because its settings name the file.
+
 | In the instance | In the new pack | Result |
 |---|---|---|
 | Not changed | Another version | Replaced |
