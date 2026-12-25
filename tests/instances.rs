@@ -12,7 +12,7 @@ use common::{HomeGuard, TempDir};
 #[cfg(target_os = "linux")]
 use rmlib::core::icons;
 use rmlib::extra::instances::{
-    InstanceError, Instances, PlayEvent, PlayOptions, PreparedLaunch, launch,
+    InstanceError, Instances, PlayEvent, PlayOptions, PreparedLaunch, Skipped, launch,
 };
 use rmlib::extra::profiles::InstanceConfig;
 
@@ -1038,5 +1038,59 @@ mod modpacks {
         let archive = pack(&tmp, &manifest(&server, r#"{"minecraft":"1.21"}"#), &[]);
         assert!(import(&instances, &archive, None).is_err());
         assert!(entries(&tmp.join("instances")).is_empty());
+    }
+
+    #[test]
+    fn preview_mrpack_tells_the_files_and_writes_nothing() {
+        let tmp = TempDir::new("inst_preview");
+        let instances = Instances::at(tmp.join("instances"));
+        let manifest = r#"{"name":"Fun: Pack","versionId":"1.2",
+            "dependencies":{"minecraft":"1.21.1"},
+            "files":[
+              {"path":"mods/a.jar","downloads":["http://127.0.0.1:1/a"],"hashes":{"sha1":"0000000000000000000000000000000000000000"},"fileSize":4},
+              {"path":"mods/server.jar","downloads":["http://127.0.0.1:1/s"],"hashes":{"sha1":"0000000000000000000000000000000000000000"},"env":{"client":"unsupported","server":"required"}}]}"#;
+        let archive = pack(
+            &tmp,
+            manifest,
+            &[
+                ("overrides/config/a.txt", b"common"),
+                ("client-overrides/config/a.txt", b"client!"),
+                ("overrides/rml.json", b"{}"),
+            ],
+        );
+        let preview = instances.preview_mrpack(&archive).unwrap();
+        assert_eq!(preview.name, "Fun- Pack");
+        assert_eq!(preview.minecraft, "1.21.1");
+        assert_eq!(preview.loader, None);
+        let files: Vec<_> = preview
+            .files
+            .iter()
+            .map(|f| (f.path.as_str(), f.size, f.download))
+            .collect();
+        assert_eq!(
+            files,
+            [
+                ("config/a.txt", Some(7), false),
+                ("mods/a.jar", Some(4), true)
+            ]
+        );
+        assert_eq!(
+            preview.skipped,
+            [
+                Skipped::ServerOnly("mods/server.jar".into()),
+                Skipped::OwnSettings
+            ]
+        );
+        assert!(!tmp.join("instances").exists());
+
+        let forge = pack(
+            &tmp,
+            r#"{"name":"x","versionId":"1","dependencies":{"minecraft":"1.21.1","forge":"1"},"files":[]}"#,
+            &[],
+        );
+        assert!(matches!(
+            instances.preview_mrpack(&forge),
+            Err(InstanceError::UnsupportedLoader(_))
+        ));
     }
 }

@@ -702,6 +702,20 @@ pub fn read_mrpack_files(archive: &Path) -> Result<Vec<MrpackFile>, ModrinthErro
     )
 }
 
+/// Paths of the manifest that are left out on the client.
+#[cfg(feature = "instances")]
+pub(crate) fn server_only_files(archive: &Path) -> Result<Vec<String>, ModrinthError> {
+    let files = open_pack::<PackManifest>(archive)?.1.files;
+    Ok(files
+        .into_iter()
+        .filter(|file| {
+            let client = file.env.as_ref().and_then(|env| env.client.as_deref());
+            client == Some("unsupported")
+        })
+        .map(|file| file.path)
+        .collect())
+}
+
 /// Who a pack is installed for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PackSide {

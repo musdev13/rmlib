@@ -18,6 +18,7 @@ mod name;
 #[cfg(feature = "modrinth")]
 mod pack;
 mod playtime;
+mod preview;
 mod prism;
 mod rename;
 mod settings;
@@ -62,6 +63,7 @@ pub use pack::{
 pub use playtime::Playtime;
 #[cfg(feature = "resman-servers")]
 pub(crate) use playtime::running;
+pub use preview::{ImportPreview, PreviewFile};
 pub use prism::{PrismError, PrismImport, Skipped};
 pub use rename::RenameReport;
 pub use settings::{LaunchSettings, load_launch_settings};
