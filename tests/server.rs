@@ -14,10 +14,11 @@ use std::sync::atomic::{AtomicU16, Ordering};
 use std::time::{Duration, Instant};
 
 use common::TempDir;
+use rmlib::core::icons;
 use rmlib::extra::instances::{CleanCategory, CleanDirs, CleanOptions, Instances, plan_cleanup};
 use rmlib::extra::server::{
     Address, PlayerAction, PlayerDone, PlayerList, Properties, Server, ServerConfig, ServerError,
-    ServerEvent, ServerState, Servers, host,
+    ServerEvent, ServerIcon, ServerState, Servers, host,
 };
 
 const TESTS: &[(&str, fn())] = &[
@@ -53,6 +54,10 @@ const TESTS: &[(&str, fn())] = &[
     (
         "clean_keeps_the_java_of_servers",
         clean_keeps_the_java_of_servers,
+    ),
+    (
+        "icons_leave_the_users_picture_alone",
+        icons_leave_the_users_picture_alone,
     ),
     #[cfg(unix)]
     ("signals_stop_the_server", signals_stop_the_server),
@@ -807,6 +812,92 @@ fn files_are_installed_once() {
     assert!(!cut.dir.join("server.jar").exists());
     let left = std::fs::read_dir(&cut.dir).unwrap().count();
     assert_eq!(left, 2, "leftovers of the download");
+}
+
+fn icons_leave_the_users_picture_alone() {
+    let picture = |size: u8, more: u8| {
+        let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+        png.extend([0, 0, 0, size, 0, 0, 0, size, more]);
+        png
+    };
+    let dir = icons::icons_dir();
+    // The home of the tests, not of the user
+    assert!(dir.starts_with(std::env::var_os("HOME").unwrap()));
+    for (name, content) in [
+        ("grass", picture(64, 1)),
+        ("stone", picture(64, 2)),
+        ("big", picture(128, 0)),
+        ("unknown", picture(64, 3)),
+    ] {
+        common::write_file(&dir.join(format!("{name}.png")), &content);
+    }
+    let tmp = TempDir::new("icons");
+    let servers = Servers::at(tmp.join("servers"));
+    let server = servers
+        .create(
+            "my",
+            &ServerConfig::new("1.21.1"),
+            &Properties::new_server(),
+        )
+        .unwrap();
+    let file = server.dir.join("server-icon.png");
+    let set = |icon| servers.set_icon("my", icon).unwrap();
+    let read = || std::fs::read(&file).unwrap();
+
+    assert_eq!(
+        servers.icon_path("my").unwrap(),
+        Some(dir.join("unknown.png"))
+    );
+    assert!(servers.set_icon("my", Some("missing")).is_err());
+    assert_eq!(set(None), ServerIcon::NothingToCopy);
+    assert_eq!(set(Some("unknown")), ServerIcon::NothingToCopy);
+    assert!(!file.exists());
+
+    assert_eq!(set(Some("grass")), ServerIcon::Copied);
+    assert_eq!(read(), picture(64, 1));
+    assert_eq!(set(Some("stone")), ServerIcon::Copied);
+    assert_eq!(read(), picture(64, 2));
+    servers.save(&server).unwrap();
+    assert_eq!(set(Some("grass")), ServerIcon::Copied);
+
+    assert_eq!(set(Some("big")), ServerIcon::WrongSize);
+    assert!(!file.exists());
+    assert_eq!(servers.icon("my").unwrap().as_deref(), Some("big"));
+    assert_eq!(servers.icon_path("my").unwrap(), Some(dir.join("big.png")));
+
+    assert_eq!(set(Some("grass")), ServerIcon::Copied);
+    assert_eq!(set(None), ServerIcon::NothingToCopy);
+    assert!(!file.exists());
+
+    // Put there or changed by the user: neither replaced nor removed
+    assert_eq!(set(Some("grass")), ServerIcon::Copied);
+    std::fs::write(&file, b"mine").unwrap();
+    for icon in [Some("stone"), Some("big"), Some("unknown"), None] {
+        assert_eq!(set(icon), ServerIcon::KeptOwn);
+        assert_eq!(read(), b"mine");
+    }
+    assert_eq!(servers.icon_path("my").unwrap(), Some(file.clone()));
+
+    #[cfg(unix)]
+    {
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(set(Some("grass")), ServerIcon::Copied);
+        let target = tmp.write("linked.png", &picture(64, 1));
+        std::fs::remove_file(&file).unwrap();
+        std::os::unix::fs::symlink(&target, &file).unwrap();
+        assert_eq!(set(Some("stone")), ServerIcon::KeptOwn);
+        assert!(file.is_symlink());
+        assert_eq!(std::fs::read(&target).unwrap(), picture(64, 1));
+    }
+
+    let config = server.dir.join("rml-server.json");
+    std::fs::write(&config, r#"{"version_id":"1.21.1","icon":"../x"}"#).unwrap();
+    assert!(matches!(
+        servers.icon("my"),
+        Err(ServerError::InvalidSettings(_))
+    ));
+    set(None);
+    assert_eq!(servers.icon("my").unwrap(), None);
 }
 
 fn clean_keeps_the_java_of_servers() {

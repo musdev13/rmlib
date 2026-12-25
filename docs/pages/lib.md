@@ -74,6 +74,7 @@ With `--no-default-features --features core`, only `core` is present.
 | Path | Feature | What's there |
 |---|---|---|
 | `rmlib::core::config` | `core` | Configuration files and path getters |
+| `rmlib::core::icons` | `core` | Icon files of instances and servers |
 | `rmlib::core::types` | `core` | `VersionType`, `build_maven_path` |
 | `rmlib::core::version` | `core` | Manifest, version JSON, sorting, stripping |
 | `rmlib::core::version::install` | `core` | Client JAR / libraries / assets / natives |
@@ -90,6 +91,7 @@ With `--no-default-features --features core`, only `core` is present.
 Detailed API reference:
 
 - **[Config](core/config.md)** — `init`, `Paths`, `get_*_path`
+- **[Icons](core/icons.md)** — `icons_dir`, `names`, `find`, `resolve`
 - **[Types](core/types.md)** — `VersionType`, `build_maven_path`
 - **[Version](core/version.md)** — `fetch_list`, `get_version_json`, `sort_by_type`, `strip_version`
 - **[Version installation](core/version-install.md)** — `install`, `download_client_jar`, `download_libraries`, `extract_native_libraries`, `prepare_version_files`, `process_assets`, `resolve_installation_paths`, `resolve_version_data`

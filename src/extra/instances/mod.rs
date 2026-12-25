@@ -9,6 +9,7 @@ pub mod crash;
 mod error;
 #[cfg(feature = "modrinth")]
 mod export;
+mod icon;
 mod install;
 mod launch;
 #[cfg(feature = "modrinth")]
@@ -38,6 +39,7 @@ pub use clean::{
 pub use error::InstanceError;
 #[cfg(feature = "modrinth")]
 pub use export::{ExportError, ExportOptions, ExportReport};
+pub use icon::IconChange;
 #[cfg(feature = "server")]
 pub(crate) use install::{Shared, chosen_java};
 pub use launch::{

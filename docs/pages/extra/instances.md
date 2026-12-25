@@ -71,6 +71,18 @@ If `rml.json` has `world_backup_keep`, `launch` first backs up the changed [worl
 
 Errors are the `InstanceError` enum. `prepare` and `launch` write nothing to stdout: progress arrives as events, Java installer messages go to stderr, and the NeoForge installer output is captured, with its last lines in the error if it fails. When passing the result to `build_command_with`, set `logs` to `true` to keep it that way.
 
+## Icon
+
+The chosen icon is stored as `icon` in `rml.json`; the names are those of [`core::icons`](../core/icons.md).
+
+| Method | Notes |
+|---|---|
+| `icon(name)` | The name of the chosen icon, `None` if none. Its file may be gone |
+| `icon_path(name)` | The picture: the chosen icon, else `icon.png` of the instance, else `unknown`; `None` if there is none. An invalid stored name counts as none |
+| `set_icon(name, icon)` | Stores the choice (`None` removes it) and gives the icon to the instance's shortcuts. `icon` must exist in `icons_dir()`, else `InvalidSettings` and nothing is saved |
+
+`set_icon` returns an `IconChange`: `shortcuts` lists the shortcuts whose icon was changed, and `shortcut_error` (a `ShortcutError`) says why one still has the old icon. The choice is stored in that case too.
+
 ## Snapshots and upgrades
 
 See [snapshots and upgrades](instances-snapshots.md).

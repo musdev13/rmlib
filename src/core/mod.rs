@@ -3,6 +3,7 @@ pub mod cancellation;
 pub mod config;
 pub(crate) mod dir_lock;
 pub(crate) mod download;
+pub mod icons;
 pub mod java;
 pub mod run;
 pub mod types;

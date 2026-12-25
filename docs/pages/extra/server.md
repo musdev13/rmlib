@@ -123,6 +123,27 @@ The process listens on 127.0.0.1 at a random port. Port and a random 256-bit key
 
 The answer has `"ok": true` and the fields of the result, or `"ok": false` and an `error`.
 
+## Icon
+
+The chosen icon is stored as `icon` in `rml-server.json`. Its copy, `server-icon.png`, is what players see in their server list after a restart.
+
+| Method | Notes |
+|---|---|
+| `icon(name)` | The name of the chosen icon, `None` if none. Its file may be gone |
+| `icon_path(name)` | The picture: the chosen icon, else `server-icon.png`, else `unknown`; `None` if there is none. An invalid stored name counts as none |
+| `set_icon(name, icon)` | Stores the choice (`None` removes it) and keeps `server-icon.png` in step. Returns a `ServerIcon`. `icon` must exist in `icons_dir()`, else `InvalidSettings` |
+
+`ServerIcon` says what happened to `server-icon.png`:
+
+| Variant | Meaning |
+|---|---|
+| `Copied` | The chosen icon is now what players see |
+| `KeptOwn` | The file was not written by rml, so it is not touched |
+| `WrongSize` | Not 64x64 PNG: the icon is not copied, and an earlier copy by rml is removed |
+| `NothingToCopy` | No icon, or `unknown`: there is no copy |
+
+A copy is recorded by its SHA-1 in `rml-server.json` (`icon_sha1`), so only a file rml wrote is ever replaced or removed.
+
 ## Old versions
 
 Log4j in the servers of 1.7 to 1.18 has a hole that players can use through the chat (Log4Shell). `install` gets the [log configuration of Mojang](https://www.minecraft.net/en-us/article/important-message--security-vulnerability-java-edition) that closes it for 1.7 to 1.16.5, and `host` starts them with it; 1.17 and 1.18 get a JVM option.
