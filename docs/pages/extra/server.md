@@ -258,3 +258,11 @@ pub fn public_ip() -> Result<IpAddr, ServerError>
 
 `public_ip` asks `https://api.ipify.org`, which thereby learns the address: call it only when the user asks. It sends a plain request with the client name `http-client`, waits at most 5 seconds, accepts nothing but an IP address (`ServerError::PublicIp` otherwise) and blocks, so keep it off async threads. Neither function tests whether others can connect: a router usually needs a forwarded port.
 
+## What waits for a restart
+
+```rust
+pub fn pending_restart(&self, name: &str) -> Result<PendingRestart, ServerError>
+```
+
+`PendingRestart` is `NotRunning`, `Unknown` (the server was started by a version that kept no record) or `Changes { properties, settings }`: the keys of `server.properties` and of `rml-server.json` (`version_id`, `ram`, `java`, `jvm_args`, `auto_restart`) that differ from those the server was started with, both empty if none do. Only names are returned, and the record `rml-host/started.json` keeps a secret such as `rcon.password` as its SHA-256. Keys the server adds while it starts do not count; a value it writes later itself, such as `white-list` after `/whitelist on`, does.
+

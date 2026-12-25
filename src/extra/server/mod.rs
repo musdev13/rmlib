@@ -27,6 +27,7 @@ mod mrpack;
 mod players;
 mod process;
 mod properties;
+mod restart;
 mod state;
 mod store;
 
@@ -47,6 +48,7 @@ pub use install::{InstalledCore, ServerEvent};
 pub use mrpack::ServerPackImport;
 pub use players::{PlayerAction, PlayerDone, PlayerEntry, PlayerList};
 pub use properties::{Address, Properties, is_secret_property};
+pub use restart::PendingRestart;
 pub use state::{ServerState, ServerStatus};
 pub use store::{Server, ServerConfig, Servers};
 

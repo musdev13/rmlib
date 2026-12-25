@@ -18,11 +18,12 @@ use rmlib::core::icons;
 use rmlib::extra::instances::crash::CrashCause;
 use rmlib::extra::instances::{CleanCategory, CleanDirs, CleanOptions, Instances, plan_cleanup};
 use rmlib::extra::server::{
-    Address, PlayerAction, PlayerDone, PlayerList, Properties, Server, ServerConfig, ServerCore,
-    ServerError, ServerEvent, ServerIcon, ServerState, Servers, host,
+    Address, PendingRestart, PlayerAction, PlayerDone, PlayerList, Properties, Server,
+    ServerConfig, ServerCore, ServerError, ServerEvent, ServerIcon, ServerState, Servers, host,
 };
 
 const TESTS: &[(&str, fn())] = &[
+    ("a_pending_restart_is_told", a_pending_restart_is_told),
     (
         "lan_addresses_follow_server_ip",
         lan_addresses_follow_server_ip,
@@ -1418,4 +1419,38 @@ fn lan_addresses_follow_server_ip() {
     properties.set("server-port", "x");
     server.save_properties(&properties).unwrap();
     assert!(server.lan_addresses().is_err());
+}
+
+fn a_pending_restart_is_told() {
+    let mut home = Home::new("pending");
+    let pending = |home: &Home| home.servers.pending_restart(NAME).unwrap();
+    assert_eq!(pending(&home), PendingRestart::NotRunning);
+    home.start();
+    let changes = |home: &Home| match pending(home) {
+        PendingRestart::Changes {
+            properties,
+            settings,
+        } => (properties, settings),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(changes(&home), (vec![], vec![]));
+
+    let mut server = home.server();
+    let mut properties = server.properties().unwrap();
+    properties.set("rcon.password", "hunter2");
+    server.save_properties(&properties).unwrap();
+    server.config.ram = Some("2G".into());
+    home.servers.save(&server).unwrap();
+    assert_eq!(
+        changes(&home),
+        (vec!["rcon.password".into()], vec!["ram".into()])
+    );
+    assert!(!format!("{:?}", pending(&home)).contains("hunter2"));
+
+    // As a server started by an older rml
+    std::fs::remove_file(home.path("rml-host/started.json")).unwrap();
+    assert_eq!(pending(&home), PendingRestart::Unknown);
+    home.servers.connect(NAME).unwrap().stop().unwrap();
+    home.ended(true);
+    assert_eq!(pending(&home), PendingRestart::NotRunning);
 }
