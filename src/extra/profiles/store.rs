@@ -85,6 +85,11 @@ pub fn delete_profile_at(
     let path = profile_path_at(auth_dir, kind, username)?;
     // First, or a failure would leave a default without its profile
     super::accounts::forget_profile(auth_dir, kind, username)?;
+    // Best effort: a damaged file of the skin site must not keep the account
+    #[cfg(feature = "ely")]
+    if kind == ProfileKind::Ely {
+        let _ = crate::extra::ely::skins::unlink_profile_at(auth_dir, username);
+    }
     if path.exists() {
         std::fs::remove_file(&path)?;
     }

@@ -305,6 +305,9 @@ pub fn forget_site_at(auth_dir: Option<&Path>, name: &str) -> Result<bool, ElySk
 }
 
 /// Say which site account belongs to the Ely.by game profile, or that none does.
+///
+/// Only a saved Ely.by profile can be linked: not a Microsoft one or an offline name.
+#[cfg(feature = "profiles")]
 pub fn link_site_at(
     auth_dir: Option<&Path>,
     profile: &str,
@@ -313,12 +316,33 @@ pub fn link_site_at(
     let mut sites = Sites::read(auth_dir)?;
     match site {
         Some(name) => {
+            use crate::extra::profiles::{ProfileKind, list_profiles_at};
+            let saved = list_profiles_at(auth_dir, ProfileKind::Ely)
+                .map_err(|e| ElySkinsError::InvalidArgument(e.to_string()))?;
+            if !saved.iter().any(|p| p == profile) {
+                return Err(ElySkinsError::InvalidArgument(format!(
+                    "{profile:?} is not a saved Ely.by account"
+                )));
+            }
             sites.find(name)?;
             sites.file.links.insert(profile.into(), name.into());
         }
         None => drop(sites.file.links.remove(profile)),
     }
     sites.write(auth_dir)
+}
+
+/// Remove the link of a game profile that is being deleted.
+#[cfg(feature = "profiles")]
+pub(crate) fn unlink_profile_at(
+    auth_dir: Option<&Path>,
+    profile: &str,
+) -> Result<(), ElySkinsError> {
+    let mut sites = Sites::read(auth_dir)?;
+    if sites.file.links.remove(profile).is_some() {
+        sites.write(auth_dir)?;
+    }
+    Ok(())
 }
 
 /// Find a session: the explicit key first, then [`ELY_COOKIE_ENV`], then the saved one.
@@ -344,6 +368,8 @@ pub fn resolve_session(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "profiles")]
+    use crate::extra::profiles::{Profile, ProfileKind, delete_profile_at, save_profile_at};
 
     #[test]
     fn accepts_key_pair_and_header() {
@@ -383,12 +409,49 @@ mod tests {
         assert_eq!(text, serde_json::json!({"identity": "old"}));
     }
 
+    #[cfg(feature = "profiles")]
+    fn game(auth: Option<&Path>, kind: ProfileKind, name: &str) {
+        let profile = Profile {
+            username: name.into(),
+            uuid: None,
+            access_token: "t".into(),
+            client_token: None,
+            xuid: None,
+            has_license: None,
+            refresh_token: None,
+            expires_at: None,
+        };
+        save_profile_at(auth, kind, &profile).unwrap();
+    }
+
+    #[cfg(feature = "profiles")]
+    #[test]
+    fn only_saved_ely_accounts_are_linked() {
+        let dir = tempfile::tempdir().unwrap();
+        let auth = Some(dir.path());
+        add_site_at(auth, "a", &key("ka")).unwrap();
+        game(auth, ProfileKind::Ms, "official");
+        crate::extra::profiles::add_offline_player_at(auth, "nameonly").unwrap();
+        for other in ["official", "nameonly", "nobody"] {
+            assert!(link_site_at(auth, other, Some("a")).is_err(), "{other}");
+        }
+        assert!(site_accounts_at(auth).unwrap().links.is_empty());
+        // Deleting the game account takes its link along
+        game(auth, ProfileKind::Ely, "player");
+        link_site_at(auth, "player", Some("a")).unwrap();
+        delete_profile_at(auth, ProfileKind::Ely, "player").unwrap();
+        assert!(site_accounts_at(auth).unwrap().links.is_empty());
+        assert_eq!(site_accounts_at(auth).unwrap().names, ["a"]);
+    }
+
+    #[cfg(feature = "profiles")]
     #[test]
     fn links_follow_their_account() {
         let dir = tempfile::tempdir().unwrap();
         let auth = Some(dir.path());
         add_site_at(auth, "a", &key("ka")).unwrap();
         add_site_at(auth, "b", &key("kb")).unwrap();
+        game(auth, ProfileKind::Ely, "player");
         link_site_at(auth, "player", Some("b")).unwrap();
         assert!(link_site_at(auth, "player", Some("c")).is_err());
         assert_eq!(site_accounts_at(auth).unwrap().links["player"], "b");
