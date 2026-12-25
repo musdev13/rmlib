@@ -64,7 +64,7 @@ Export, Prism import, wrappers, shortcuts, playtime and cleaning are in [sharing
 
 `PlayOptions::version_json` and `client_jar` are [files given directly](../core/run/command.md#files-given-directly) for one launch. The version of the instance is installed as usual and still names the natives and the loader; the Java the given JSON asks for is installed too.
 
-`PlayOptions::offline` skips the token refresh and every installation. A missing version or loader is then `InstanceError::NotInstalled`; other missing files are reported with `PlayEvent::MissingFiles`.
+`PlayOptions::offline` skips the token refresh and every installation. A missing version or loader is then `InstanceError::NotInstalled`; other missing files are reported with `PlayEvent::MissingFiles`. A missing [log configuration against Log4Shell](../core/run/command.md#prepare_log_config), which 1.7–1.16.5 need, is `InstanceError::Launch`.
 
 `launch` runs the game and writes its output to `<instance>/logs/rml-latest.log` (and to an extra file if given), with the access token masked. The same lines are passed to the callback unchanged.
 

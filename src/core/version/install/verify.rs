@@ -3,6 +3,7 @@ use sha1::{Digest, Sha1};
 use std::path::{Path, PathBuf};
 
 use super::{InstallEvent, InstallOptions, install_with};
+use crate::core::log4j::log_config;
 use crate::core::run::dto::LaunchContext;
 use crate::core::run::legacy_assets::LegacyAssets;
 use crate::core::run::{resolve_environment, verify_libraries::artifacts};
@@ -78,6 +79,10 @@ fn diagnose(
     };
     for item in artifacts(json, &ctx).map_err(ErrorType::Io)? {
         check_file(&libs.join(item.path), item.sha1.as_deref(), &mut report);
+    }
+
+    if let Some(config) = log_config(json, None) {
+        check_file(&config.path(assets), Some(config.sha1), &mut report);
     }
 
     let asset_index = &json["assetIndex"];
@@ -274,6 +279,34 @@ mod tests {
             vec![version_dir.join("test.jar").display().to_string()]
         );
     }
+    #[tokio::test]
+    async fn the_log_configuration_of_an_old_version_is_checked() {
+        let temp = tempfile::tempdir().unwrap();
+        let [versions, libs, assets] =
+            ["versions", "libs", "assets"].map(|name| temp.path().join(name));
+        std::fs::create_dir_all(versions.join("1.8.9")).unwrap();
+        std::fs::create_dir_all(assets.join("indexes")).unwrap();
+        std::fs::create_dir_all(assets.join("log_configs")).unwrap();
+        std::fs::write(versions.join("1.8.9/1.8.9.jar"), b"").unwrap();
+        std::fs::write(assets.join("indexes/1.8.json"), b"{\"objects\":{}}").unwrap();
+        let version = serde_json::json!({
+            "assetIndex": {"id": "1.8"},
+            "libraries": [
+                {"name": "org.apache.logging.log4j:log4j-core:2.0-beta9", "downloads": {}}
+            ]
+        });
+        std::fs::write(versions.join("1.8.9/1.8.9.json"), version.to_string()).unwrap();
+        let config = assets.join("log_configs").join("log4j2_17-111.xml");
+        let path = vec![config.display().to_string()];
+
+        let check = || verify_installation("1.8.9", &versions, &libs, &assets, false);
+        assert_eq!(check().await.unwrap().missing, path);
+        std::fs::write(&config, b"other").unwrap();
+        let report = check().await.unwrap();
+        assert!(report.missing.is_empty());
+        assert_eq!(report.corrupt, path);
+    }
+
     #[tokio::test]
     async fn named_copies_of_legacy_assets_are_checked_and_repaired() {
         let temp = tempfile::tempdir().unwrap();

@@ -91,6 +91,7 @@ pub unsafe extern "C" fn rmlib_build_argv(opts_json: *const c_char) -> *mut c_ch
     catch_cstr(|| {
         let v = parse_json_arg(opts_json)?;
         let (opts, logs) = parse_run_options(&v)?;
+        block_on(crate::core::run::prepare_log_config(&opts))?;
         let argv = crate::core::run::build_argv(&opts, logs)?;
         json_out(&argv)
     })
@@ -102,6 +103,7 @@ pub unsafe extern "C" fn rmlib_build_command(opts_json: *const c_char) -> *mut c
     catch_cstr(|| {
         let v = parse_json_arg(opts_json)?;
         let (opts, logs) = parse_run_options(&v)?;
+        block_on(crate::core::run::prepare_log_config(&opts))?;
         let s = crate::core::run::build_command(&opts, logs)?;
         Ok(string_to_c(s))
     })

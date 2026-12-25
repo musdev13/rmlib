@@ -16,7 +16,7 @@ All exports on this page require `core` **and** `ffi`.
 char *rmlib_build_argv(const char *opts_json);
 ```
 
-Builds the full `java` argument vector for a launch — same as `core::run::build_argv`.
+Builds the full `java` argument vector for a launch — same as `core::run::build_argv`. For 1.7–1.16.5 first downloads the [log configuration against Log4Shell](../core/run/command.md#prepare_log_config), if it is not there.
 
 ### Options schema
 
@@ -101,6 +101,7 @@ NUL-terminated UTF-8 **JSON array of strings** — the same vector the Rust `bui
 - the JSON options string is missing required keys (`version_id`, `username`, `versions_path`, `assets_path`, `libs_path`);
 - the JSON is malformed;
 - the version JSON cannot be read or parsed — same conditions that make the Rust `build_argv` return `Err(String)`. The message is the Rust error string;
+- the log configuration against Log4Shell is missing and cannot be downloaded;
 - the whole call panics.
 
 Message via `rmlib_last_error`.
@@ -140,7 +141,7 @@ else:
     print(" ".join(argv))
 ```
 
-**Network required** only if the version JSON or its libraries need fetching — otherwise it reads the local version JSON. No process is spawned.
+**Network required** only if the version JSON, its libraries or the log configuration against Log4Shell need fetching — otherwise it reads the local version JSON. No process is spawned.
 
 ## `rmlib_build_command`
 

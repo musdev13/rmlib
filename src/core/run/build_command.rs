@@ -1,6 +1,7 @@
 use crate::core::run::assemble_command::assemble_argv;
 use crate::core::run::build_arguments::build_arguments_with;
 use crate::core::run::launch_files::load_launch;
+use crate::core::run::log_config::check_log_config;
 use crate::core::run::run_client::resolve_java_executable;
 use crate::core::run::{LaunchExtras, LaunchOptions};
 use crate::core::run::{build_classpath, build_launch_context, resolve_environment};
@@ -11,6 +12,7 @@ pub struct BuiltCommand {
 
 fn build(opts: &LaunchOptions, extras: &LaunchExtras, logs: bool) -> Result<BuiltCommand, String> {
     let (paths, version_data) = load_launch(opts, logs)?;
+    check_log_config(&version_data.version_json, &paths)?;
     let environment = resolve_environment();
 
     let classpath = build_classpath(

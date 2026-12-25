@@ -428,11 +428,12 @@ Steps:
 3. If the index file does not exist, downloads it from `assetIndex.url` (SHA-1-verified via the `assetIndex.sha1` field).
 4. Parses the index, iterates `objects`, and downloads each object from `resources.download.minecraft.net/<first-2-chars-of-hash>/<hash>` into `objects/<first-2>/<hash>`.
 5. For 1.6–1.7.2 (`assets == "legacy"`), copies each object into `assets/virtual/legacy/<resource_name>`. Assets of versions before 1.6 (`assets == "pre-1.6"`) are copied into the game directory by [`spawn_client`](run/command.md#spawn_client).
+6. For 1.7–1.16.5, downloads the [log configuration](run/command.md#prepare_log_config) that protects the game from Log4Shell into `log_configs`.
 
 Returns:
 
 - `Ok(())` — everything downloaded (and legacy copies succeeded). Copies with the right SHA-1 are not written again.
-- `Err(Vec<HttpError>)` — one entry per failed object download (and, if the index cannot be downloaded, one entry for the index).
+- `Err(Vec<HttpError>)` — one entry per failed download of an object or of the log configuration (and, if the index cannot be downloaded, one entry for the index).
 
 ```rust
 use std::path::Path;
@@ -498,7 +499,7 @@ Mods and modpacks, upgrades, snapshots, cloning, importing and exporting instanc
 
 ## Verify and repair an installed version
 
-`verify_installation(version_id, versions, libs, assets, repair)` checks the client JAR and library hashes from the installed version JSON, plus asset object hashes from the local asset index. For 1.6-1.7.2 it also checks the copies in `assets/virtual/legacy`: these versions read them and not the objects. It reports missing and corrupt paths. When `repair` is `true`, it runs only the affected client, library or asset install stages, then checks again; any remaining problem stays in the returned report.
+`verify_installation(version_id, versions, libs, assets, repair)` checks the client JAR and library hashes from the installed version JSON, plus asset object hashes from the local asset index. For 1.6-1.7.2 it also checks the copies in `assets/virtual/legacy`: these versions read them and not the objects. For 1.7-1.16.5 it also checks the [log configuration](run/command.md#prepare_log_config) in `assets/log_configs`. It reports missing and corrupt paths. When `repair` is `true`, it runs only the affected client, library or asset install stages, then checks again; any remaining problem stays in the returned report.
 
 The CLI exposes the same operation as `rml verify <VERSION_ID> [--repair]`; the FFI export is `rmlib_version_verify_installation`.
 

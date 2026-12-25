@@ -9,6 +9,7 @@ use tokio::sync::{Mutex, Notify, mpsc, watch};
 
 use crate::core::run::build_command::build_argv_with;
 use crate::core::run::legacy_assets::prepare_resources;
+use crate::core::run::log_config::prepare_log_config;
 use crate::core::run::{LaunchExtras, LaunchOptions};
 
 #[cfg(windows)]
@@ -81,6 +82,7 @@ pub async fn spawn_client_with(
     extras: &LaunchExtras,
     capture_output: bool,
 ) -> Result<GameHandle, String> {
+    prepare_log_config(opts).await?;
     // Prints nothing: the messages of the command builder are for `run_client`
     let argv = build_argv_with(opts, extras, true)?;
     let spawn_dir = musutils::fs::expand(opts.spawn_dir());

@@ -7,6 +7,7 @@ pub(crate) mod disk;
 pub(crate) mod download;
 pub mod icons;
 pub mod java;
+pub(crate) mod log4j;
 pub mod run;
 pub mod types;
 pub mod version;
