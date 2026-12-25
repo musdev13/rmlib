@@ -35,7 +35,8 @@ impl Instances {
         // Windows does not rename a directory with an open file in it
         #[cfg(windows)]
         drop(locked);
-        std::fs::rename(&instance.dir, &target).map_err(InstanceError::io(&instance.dir))?;
+        crate::core::rename::rename_dir(&instance.dir, &target)
+            .map_err(InstanceError::io(&instance.dir))?;
         #[cfg(not(windows))]
         drop(locked);
 
@@ -57,7 +58,7 @@ impl Instances {
         if config != instance.config
             && let Err(e) = write_config(&target, &config, instance.pack.as_ref())
         {
-            let _ = std::fs::rename(&target, &instance.dir);
+            let _ = crate::core::rename::rename_dir(&target, &instance.dir);
             return Err(e);
         }
         let renamed = self.get(new_name)?;
