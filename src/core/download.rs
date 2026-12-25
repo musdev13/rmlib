@@ -2,7 +2,8 @@
 
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use musutils::http::HttpError;
@@ -24,6 +25,63 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const READ_TIMEOUT: Duration = Duration::from_secs(30);
 
 static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+
+tokio::task_local! {
+    static BYTES: DownloadBytes;
+}
+
+/// Bytes of game and Java downloads, to be read while they run, e.g. from
+/// another thread. Clones share the counts.
+#[derive(Debug, Clone, Default)]
+pub struct DownloadBytes(Arc<Counts>);
+
+#[derive(Debug, Default)]
+struct Counts {
+    downloaded: AtomicU64,
+    total: AtomicU64,
+}
+
+impl DownloadBytes {
+    /// Runs `work`, such as `install_with` or `install_with_cancel`, and counts
+    /// what it downloads. Downloads of tasks that `work` spawns itself are not seen.
+    pub async fn track<F: Future>(&self, work: F) -> F::Output {
+        BYTES.scope(self.clone(), work).await
+    }
+
+    /// Received of complete and running downloads; a failed try is taken off again.
+    pub fn downloaded(&self) -> u64 {
+        self.0.downloaded.load(Ordering::Relaxed)
+    }
+
+    /// Of the downloads known so far: it grows as each stage is planned.
+    pub fn total(&self) -> u64 {
+        self.0.total.load(Ordering::Relaxed)
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct Tally {
+    bytes: DownloadBytes,
+    /// The size is in the total already.
+    announced: bool,
+}
+
+/// The bytes of one try, taken off again unless it succeeds.
+struct Received {
+    bytes: DownloadBytes,
+    downloaded: u64,
+    total: u64,
+}
+
+impl Drop for Received {
+    fn drop(&mut self) {
+        let counts = &self.bytes.0;
+        counts
+            .downloaded
+            .fetch_sub(self.downloaded, Ordering::Relaxed);
+        counts.total.fetch_sub(self.total, Ordering::Relaxed);
+    }
+}
 
 /// Client for file downloads.
 pub(crate) fn download_client() -> &'static reqwest::Client {
@@ -99,6 +157,8 @@ pub(crate) struct Policy {
     pub backoff: Duration,
     /// Flush every file to disk before it is handed over.
     pub sync: bool,
+    /// Where the bytes are counted.
+    pub bytes: Option<Tally>,
 }
 
 impl Default for Policy {
@@ -108,6 +168,7 @@ impl Default for Policy {
             retries: 3,
             backoff: Duration::from_millis(500),
             sync: true,
+            bytes: None,
         }
     }
 }
@@ -242,6 +303,19 @@ async fn attempt(
     let mut sha256 = <sha2::Sha256 as sha2::Digest>::new();
     let mut sha512 = <sha2::Sha512 as sha2::Digest>::new();
     let mut bytes = 0;
+    let mut received = policy.bytes.as_ref().map(|tally| {
+        let total = if tally.announced {
+            0
+        } else {
+            response.content_length().unwrap_or(0)
+        };
+        tally.bytes.0.total.fetch_add(total, Ordering::Relaxed);
+        Received {
+            bytes: tally.bytes.clone(),
+            downloaded: 0,
+            total,
+        }
+    });
     while let Some(chunk) = response.chunk().await? {
         output.write_all(&chunk).await?;
         if hashes.sha1.is_some() {
@@ -254,6 +328,15 @@ async fn attempt(
             sha2::Digest::update(&mut sha512, &chunk);
         }
         bytes += chunk.len() as u64;
+        if let Some(received) = &mut received {
+            let length = chunk.len() as u64;
+            received
+                .bytes
+                .0
+                .downloaded
+                .fetch_add(length, Ordering::Relaxed);
+            received.downloaded += length;
+        }
     }
     output.flush().await?;
     if policy.sync {
@@ -279,6 +362,10 @@ async fn attempt(
             });
         }
     }
+    // Kept: nothing is left to take off
+    if let Some(received) = &mut received {
+        (received.downloaded, received.total) = (0, 0);
+    }
     Ok((temp, bytes))
 }
 
@@ -297,10 +384,17 @@ fn game_files() -> Policy {
         backoff: Duration::from_millis(200),
         // Thousands of small assets: a flush each would slow an install a lot
         sync: false,
+        bytes: BYTES.try_with(Clone::clone).ok().map(|bytes| Tally {
+            bytes,
+            announced: false,
+        }),
     }
 }
 
-async fn run_job(policy: Policy, job: Job) -> Result<(), DownloadError> {
+async fn run_job(mut policy: Policy, job: Job) -> Result<(), DownloadError> {
+    if let Some(tally) = &mut policy.bytes {
+        tally.announced = job.size.is_some();
+    }
     let dir = match job.path.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent,
         _ => Path::new("."),
@@ -362,6 +456,10 @@ pub(crate) async fn batch(
     check_jobs(&jobs).map_err(|e| vec![HttpError::Io(e)])?;
     let policy = game_files();
     let total = jobs.len();
+    if let Some(tally) = &policy.bytes {
+        let size = jobs.iter().filter_map(|job| job.size).sum();
+        tally.bytes.0.total.fetch_add(size, Ordering::Relaxed);
+    }
     let mut jobs = jobs.into_iter();
     let mut running = tokio::task::JoinSet::new();
     let mut errors: Vec<HttpError> = Vec::new();
@@ -430,6 +528,40 @@ mod tests {
         assert_eq!(std::fs::read(dir.path().join("a/one")).unwrap(), b"data");
         assert_eq!(std::fs::read(dir.path().join("three")).unwrap(), b"data");
         assert!(!dir.path().join("two").exists());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn tracked_bytes_leave_out_failed_tries() {
+        let server = Server::route(|n, path, stream| match path {
+            "/flaky" if n < 1 => status(stream, 503),
+            _ => ok(stream, b"data"),
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let job = |path: &str, name: &str, sha1: Option<&str>, size| Job {
+            url: server.url(path),
+            path: dir.path().join(name),
+            sha1: sha1.map(str::to_string),
+            size,
+        };
+        let jobs = vec![
+            job("/flaky", "sized", None, Some(4)),
+            job("/ok", "unsized", None, None),
+            job("/wrong", "wrong", Some("00"), None),
+        ];
+        let bytes = DownloadBytes::default();
+        let errors = bytes.track(batch(jobs, 2, |_, _, _| {})).await;
+        assert_eq!(errors.unwrap_err().len(), 1);
+        assert_eq!((bytes.downloaded(), bytes.total()), (8, 8));
+        bytes
+            .track(to_file(server.url("/ok"), dir.path().join("one"), None))
+            .await
+            .unwrap();
+        assert_eq!((bytes.downloaded(), bytes.total()), (12, 12));
+        // Outside `track` nothing is counted
+        batch(vec![job("/ok", "other", None, None)], 1, |_, _, _| {})
+            .await
+            .unwrap();
+        assert_eq!(bytes.total(), 12);
     }
 
     #[tokio::test(flavor = "multi_thread")]
