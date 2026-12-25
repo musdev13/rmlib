@@ -269,3 +269,10 @@ fn the_newest_mod_counts_for_neoforge() {
     assert_eq!(check("3.1", "2.0"), ["user.jar > lib [2.0,3.0), 3.1"]);
     assert!(check("${unknown}", "3.0").is_empty());
 }
+
+#[test]
+fn a_deeply_nested_version_does_not_end_the_program() {
+    let long = "1-".repeat(200_000) + "1";
+    assert_eq!(super::maven::order(&long, &long), std::cmp::Ordering::Equal);
+    assert_eq!(super::maven::fits("[1,)", "1.2"), Some(true));
+}

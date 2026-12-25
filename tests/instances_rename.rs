@@ -73,6 +73,11 @@ fn rename_keeps_everything_and_renews_the_shortcut() {
         instances.rename("old one", "new"),
         Err(InstanceError::Running(_))
     ));
+    assert!(matches!(
+        instances.delete("old one"),
+        Err(InstanceError::Running(_))
+    ));
+    assert!(old.dir.is_dir());
     drop(session);
 
     let report = instances.rename("old one", "New name").unwrap();

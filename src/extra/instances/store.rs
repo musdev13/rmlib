@@ -503,7 +503,7 @@ impl Instances {
     }
 
     /// Removes an instance and everything in it. Links are removed, never followed;
-    /// a directory without `rml.json` is refused.
+    /// a directory without `rml.json` is refused, and so is an instance whose game runs.
     pub fn delete(&self, name: &str) -> Result<(), InstanceError> {
         let dir = self.dir(name)?;
         let metadata = dir
@@ -511,6 +511,9 @@ impl Instances {
             .map_err(|_| InstanceError::NotFound(name.to_string()))?;
         if !dir.join(DEFAULT_INSTANCE_FILE).is_file() {
             return Err(InstanceError::NotAnInstance(dir));
+        }
+        if super::playtime::running(&dir) {
+            return Err(InstanceError::Running(name.to_string()));
         }
         if metadata.file_type().is_symlink() {
             // A link to a directory is removed with `remove_dir` on Windows
