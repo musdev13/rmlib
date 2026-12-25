@@ -2,7 +2,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use crate::extra::instances::{InstanceError, SnapshotError};
-use crate::extra::modrinth::ModrinthError;
+use crate::extra::modrinth::{ModrinthError, Version};
 #[cfg(feature = "resman-worlds")]
 use crate::extra::resman::worlds::WorldError;
 
@@ -34,6 +34,23 @@ pub enum PackError {
     Changed(String),
     /// A resource pack or shader got a new name that the settings of the game cannot follow.
     Settings(String),
+    NoSuchPack(String),
+    NotAModpack {
+        title: String,
+        kind: String,
+    },
+    /// `None` if all versions are less stable than asked for.
+    NoSuchVersion {
+        title: String,
+        wanted: Option<String>,
+    },
+    /// They have the wanted number, but are for different loaders or Minecraft versions.
+    SeveralVersions {
+        title: String,
+        versions: Vec<Version>,
+    },
+    NoPackFile(String),
+    NotOnModrinth(String),
     RolledBack(Box<PackError>),
 }
 
@@ -85,6 +102,40 @@ impl fmt::Display for PackError {
                 "{file} changed since the plan was made; nothing was changed"
             ),
             PackError::Settings(reason) => f.write_str(reason),
+            PackError::NoSuchPack(name) => write!(f, "no modpack '{name}' on Modrinth"),
+            PackError::NotAModpack { title, kind } => {
+                write!(f, "{title} is a {kind}, not a modpack")
+            }
+            PackError::NoSuchVersion { title, wanted } => match wanted {
+                Some(wanted) => write!(f, "{title} has no version {wanted}"),
+                None => write!(f, "{title} has no version that is stable enough"),
+            },
+            PackError::SeveralVersions { title, versions } => {
+                write!(
+                    f,
+                    "{title} has several versions with this number; take one by its id:"
+                )?;
+                versions.iter().try_for_each(|version| {
+                    let (loaders, games) = (&version.loaders, &version.game_versions);
+                    write!(
+                        f,
+                        "\n  {} for {} {}",
+                        version.id,
+                        loaders.join(", "),
+                        games.join(", ")
+                    )
+                })
+            }
+            PackError::NoPackFile(version) => {
+                write!(
+                    f,
+                    "version {version} has no .mrpack file with a hash to check"
+                )
+            }
+            PackError::NotOnModrinth(name) => write!(
+                f,
+                "Modrinth does not know the .mrpack that instance '{name}' was made from; pass the file of another version"
+            ),
             PackError::RolledBack(cause) => {
                 write!(f, "failed, the previous state was restored: {cause}")
             }

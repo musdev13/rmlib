@@ -19,9 +19,9 @@ use std::sync::{Arc, Mutex};
 use common::{HomeGuard, TempDir, write_file};
 use rmlib::extra::instances::{
     InstanceError, Instances, KeptReason, PackError, PackEvent, PackPlan, PackRepairOptions,
-    PackReport, PackUpdateOptions, ReplacedReason,
+    PackReport, PackUpdateOptions, ReplacedReason, download_pack_version, find_pack_version,
 };
-use rmlib::extra::modrinth::hash;
+use rmlib::extra::modrinth::{VersionType, hash};
 use rmlib::extra::resman::mods::{create_lock, load_lock, save_lock};
 use rmlib::extra::resman::worlds::{BackupReason, Worlds};
 use serde_json::{Value, json};
@@ -65,6 +65,8 @@ struct Fixture {
     dir: PathBuf,
     /// SHA-1 of mods that Modrinth knows, with their projects.
     known: Arc<Mutex<BTreeMap<String, String>>>,
+    /// What the server has at an address, over the rest.
+    answers: Arc<Mutex<BTreeMap<String, Vec<u8>>>>,
     server: http::Server,
     tmp: TempDir,
     // Holds the environment lock, which also covers the API variable
@@ -83,8 +85,17 @@ fn fixture(name: &str) -> Fixture {
     let home = HomeGuard::new(tmp.path());
     let known: Arc<Mutex<BTreeMap<String, String>>> = Arc::default();
     let projects = Arc::clone(&known);
+    let answers: Arc<Mutex<BTreeMap<String, Vec<u8>>>> = Arc::default();
+    let set = Arc::clone(&answers);
     let server = http::Server::route(move |_, path, stream| {
-        if path == "/version_files" {
+        let set = set
+            .lock()
+            .unwrap()
+            .get(path.split('?').next().unwrap())
+            .cloned();
+        if let Some(answer) = set {
+            http::ok(stream, &answer);
+        } else if path == "/version_files" {
             let found: serde_json::Map<String, Value> = projects
                 .lock()
                 .unwrap()
@@ -105,6 +116,7 @@ fn fixture(name: &str) -> Fixture {
         dir: tmp.join("instances/fun"),
         instances,
         known,
+        answers,
         server,
         tmp,
         _home: home,
@@ -1110,4 +1122,140 @@ fn a_linked_folder_is_kept_and_never_written_through() {
     assert!(repair.added.is_empty(), "{:?}", repair.added);
     assert!(kept(&repair).contains(&("config/same.toml", KeptReason::Linked)));
     assert!(read("config/same.toml").is_none());
+}
+
+#[test]
+fn a_pack_is_found_on_modrinth_by_its_name() {
+    let f = fixture("pack_online");
+    let archive = fs::read(f.write(f.first())).unwrap();
+    let url = f.server.url("/files/first");
+    let version = |number: &str, kind: &str, day: u32, minecraft: &str| {
+        json!({
+            "id": format!("id-{number}"), "project_id": "P", "version_number": number,
+            "version_type": kind, "game_versions": [minecraft], "loaders": ["fabric"],
+            "date_published": format!("2024-01-{day:02}T00:00:00Z"),
+            "files": [
+                {"filename": "signature.zip", "url": "", "hashes": {"sha512": "0"}},
+                {"filename": "Fun.mrpack", "primary": true, "url": url, "size": archive.len(),
+                 "hashes": {"sha512": hash::sha512_bytes(&archive)}},
+            ],
+        })
+    };
+    let set = |path: &str, answer: Value| {
+        let mut answers = f.answers.lock().unwrap();
+        answers.insert(path.to_string(), answer.to_string().into_bytes());
+    };
+    let versions = json!([
+        version("2", "release", 2, "1.21.1"),
+        version("3-beta", "beta", 4, "1.22"),
+        version("1", "release", 1, "1.21.1"),
+        json!({"id": "x", "version_number": "0", "loaders": ["fabric"]}),
+        json!({"id": "y", "version_number": "0", "loaders": ["neoforge"], "game_versions": ["1.21"]}),
+    ]);
+    set(
+        "/project/fun",
+        json!({"id": "P", "slug": "fun", "title": "Fun", "project_type": "modpack"}),
+    );
+    set(
+        "/project/sodium",
+        json!({"id": "S", "slug": "s", "title": "Sodium", "project_type": "mod"}),
+    );
+    set("/project/P/version", versions);
+    f.answers
+        .lock()
+        .unwrap()
+        .insert("/files/first".into(), archive);
+
+    let find = |project: &str, wanted: Option<&str>, channel| {
+        let found = block_on(find_pack_version(project, wanted, channel));
+        found.map(|v| v.version_number).map_err(|e| e.to_string())
+    };
+    let release = VersionType::Release;
+    assert_eq!(find("fun", None, release).unwrap(), "2");
+    assert_eq!(find("fun", None, VersionType::Beta).unwrap(), "3-beta");
+    assert_eq!(find("fun", Some("3-beta"), release).unwrap(), "3-beta");
+    assert_eq!(find("fun", Some("id-1"), release).unwrap(), "1");
+    let error = |project, wanted| find(project, wanted, release).unwrap_err();
+    assert_eq!(error("fun", Some("9")), "Fun has no version 9");
+    assert_eq!(find("fun", Some("x"), release).unwrap(), "0");
+    let several = error("fun", Some("0"));
+    assert!(several.contains("\n  y for neoforge 1.21"), "{several}");
+    assert_eq!(error("sodium", None), "Sodium is a mod, not a modpack");
+    assert!(error("missing", None).contains("no modpack 'missing'"));
+    let hits = f.server.hits();
+    for unsafe_name in ["../user", "..", ""] {
+        assert!(error(unsafe_name, None).contains("no modpack"));
+    }
+    assert_eq!(f.server.hits(), hits);
+
+    let mut version = block_on(find_pack_version("fun", None, release)).unwrap();
+    let dir = f.tmp.join("downloads");
+    fs::create_dir_all(&dir).unwrap();
+    let archive = block_on(download_pack_version(&version, &dir)).unwrap();
+    block_on(f.instances.import_mrpack(&archive, None, |_, _| {})).unwrap();
+    let hits = f.server.hits();
+    version.loaders = vec!["forge".into()];
+    let error = block_on(download_pack_version(&version, &dir)).unwrap_err();
+    assert_eq!(error.to_string(), "unsupported mod loader: forge");
+    assert_eq!(f.server.hits(), hits);
+    version.loaders.clear();
+    version.files.pop();
+    let error = block_on(download_pack_version(&version, &dir)).unwrap_err();
+    assert!(matches!(error, PackError::NoPackFile(_)), "{error}");
+}
+
+#[test]
+fn updates_of_a_pack_are_found_by_its_hash() {
+    let f = fixture("pack_updates");
+    let sha1 = hash::sha1_file(&f.import(f.first(), &[])).unwrap();
+    let made_for = |loader: &str, number: &str, day: u32, minecraft: &str| {
+        json!({"id": number, "project_id": "P", "version_number": number,
+            "version_type": "release", "loaders": [loader], "game_versions": [minecraft],
+            "date_published": format!("2024-01-{day:02}T00:00:00Z")})
+    };
+    let version = |number: &str, day, minecraft: &str| made_for("fabric", number, day, minecraft);
+    let answer = |path: &str, answer: Value| {
+        let mut answers = f.answers.lock().unwrap();
+        answers.insert(path.to_string(), answer.to_string().into_bytes());
+    };
+    let set = |path: &str, version: Value| answer(path, json!({&sha1: version}));
+    let names = ["fun".to_string(), "none".to_string()];
+    let updates = || {
+        let one = block_on(f.instances.pack_update("fun", VersionType::Release)).unwrap();
+        let all = block_on(f.instances.pack_updates(&names, VersionType::Release)).unwrap();
+        assert_eq!(all.keys().collect::<Vec<_>>(), ["fun"]);
+        let number =
+            |v: Option<&rmlib::extra::modrinth::Version>| v.map(|v| v.version_number.clone());
+        let found = (
+            number(one.update.as_ref()),
+            number(one.later_minecraft.as_ref()),
+        );
+        assert_eq!(number(all["fun"].update.as_ref()), found.0);
+        found
+    };
+
+    set("/version_files", version("2", 2, "1.21.1"));
+    set("/version_files/update", version("3", 3, "1.21.1"));
+    assert_eq!(updates(), (Some("3".into()), None));
+    // The answer for the same Minecraft is not told apart by this server
+    set("/version_files/update", version("4", 1, "1.22"));
+    assert_eq!(updates(), (None, Some("4".into())));
+
+    // Modrinth answers with the newest one for any loader
+    let neoforge = || made_for("neoforge", "5", 5, "1.21.1");
+    set("/version_files/update", neoforge());
+    answer("/project/P/version", json!([neoforge()]));
+    assert_eq!(updates(), (None, None));
+    let own = [version("2", 2, "1.21.1"), version("3", 3, "1.21.1")];
+    answer(
+        "/project/P/version",
+        json!([neoforge(), version("4", 4, "1.22"), own[0], own[1]]),
+    );
+    assert_eq!(updates(), (Some("3".into()), Some("4".into())));
+
+    f.answers.lock().unwrap().clear();
+    let error = block_on(f.instances.pack_update("fun", VersionType::Release)).unwrap_err();
+    assert!(matches!(error, PackError::NotOnModrinth(_)), "{error}");
+    let error = block_on(f.instances.pack_update("none", VersionType::Release)).unwrap_err();
+    assert!(matches!(error, PackError::Instance(_)), "{error}");
 }

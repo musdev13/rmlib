@@ -4,6 +4,7 @@ mod apply;
 mod dto;
 mod error;
 mod follow;
+mod online;
 mod plan;
 mod record;
 
@@ -12,6 +13,7 @@ pub use dto::{
     PackStep, PackUpdateOptions, ReplacedFile, ReplacedReason,
 };
 pub use error::PackError;
+pub use online::{PackUpdates, download_pack_version, find_pack_version};
 
 pub(super) fn write_record(
     archive: &std::path::Path,

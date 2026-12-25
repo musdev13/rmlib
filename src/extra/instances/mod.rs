@@ -58,7 +58,8 @@ pub use name::{sanitize_name, validate_name};
 #[cfg(feature = "modrinth")]
 pub use pack::{
     KeptFile, KeptReason, PackError, PackEvent, PackFileUpdate, PackPlan, PackRepairOptions,
-    PackReport, PackStep, PackUpdateOptions, ReplacedFile, ReplacedReason,
+    PackReport, PackStep, PackUpdateOptions, PackUpdates, ReplacedFile, ReplacedReason,
+    download_pack_version, find_pack_version,
 };
 pub use playtime::Playtime;
 #[cfg(feature = "resman-servers")]

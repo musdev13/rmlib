@@ -112,7 +112,40 @@ A changed mod is listed as `Differs`: it may be damaged or changed on purpose. C
 
 The Minecraft version and the loader in `rml.json` change only if the pack asks for others; `prepare` installs them. Worlds, logs and account files are never touched, even if the pack has some. A rollback brings back the previous version of the pack, but not the worlds: restore them from the backup. A running game gives `PackError::Running`.
 
-To find a newer version of a pack on Modrinth, pass the SHA-1 of the `.mrpack`, `sha1` in `rml-pack.json`, to `latest_versions_from_hashes` with the loader `mrpack`.
+### Modpacks on Modrinth
+
+```rust
+use rmlib::extra::instances::{PackUpdateOptions, download_pack_version, find_pack_version};
+use rmlib::extra::modrinth::VersionType;
+
+let version = find_pack_version("fabulously-optimized", None, VersionType::Release).await?;
+let archive = download_pack_version(&version, temporary_dir).await?;
+instances.import_mrpack(&archive, None, |_, _| {}).await?;
+
+let found = instances.pack_update("fun", VersionType::Release).await?;
+if let Some(update) = &found.update {
+    let archive = download_pack_version(update, temporary_dir).await?;
+    let plan = instances.plan_pack_update("fun", &archive, &PackUpdateOptions::default()).await?;
+}
+```
+
+| Function | Meaning |
+|---|---|
+| `find_pack_version(project, wanted, channel)` | A version by the slug or id of the pack: `wanted` by its number or id, else the newest one that is at least as stable as `channel`. If a number stands for versions for different loaders or Minecraft versions, the error is `PackError::SeveralVersions` |
+| `download_pack_version(version, dir)` | Downloads the `.mrpack` as `dir/pack.mrpack` and checks its SHA-512. Keep it until `apply_pack` is done. A pack for Forge is refused before the download |
+| `Instances::pack_update(name, channel)` | `PackUpdates` of one instance |
+| `Instances::pack_updates(names, channel)` | The same for many with a few requests, as a map by name. Instances without a list of files and packs that Modrinth does not know are left out |
+
+| `PackUpdates` field | Meaning |
+|---|---|
+| `current` | The version the instance has, found by the SHA-1 of its `.mrpack` |
+| `minecraft` | The Minecraft version of the instance |
+| `update` | The newest one for this Minecraft version, if it is newer |
+| `later_minecraft` | The newest one of all, if it is for a later Minecraft version. Worlds played in it cannot go back |
+
+Versions of the pack for another loader are never offered.
+
+A `.mrpack` that Modrinth does not know gives `PackError::NotOnModrinth`: such an instance is updated with a file.
 
 ## Upgrading mods
 
