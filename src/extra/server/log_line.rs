@@ -16,6 +16,10 @@ pub(super) enum Event {
     /// With the name as shown, which a team can decorate.
     Joined(String),
     Left(String),
+    /// `save-all` is done.
+    Saved,
+    /// `save-off` found it off already. Versions before 1.13 do not say.
+    SavingWasOff,
 }
 
 fn is_time(word: &str) -> bool {
@@ -66,6 +70,20 @@ pub(super) fn event(line: &str) -> Option<Event> {
     // Some old versions log the colors of the message
     let line = without_colors(line);
     let text = message(&line)?;
+    // Since 26.x before all that the server itself tells the players. What players
+    // say has their name after it as before.
+    let text = text.strip_prefix("System chat: ").unwrap_or(text);
+    // Before 1.3 the answers to commands start with who gave them
+    let answer = text.strip_prefix("CONSOLE: ").unwrap_or(text);
+    if matches!(
+        answer,
+        "Saved the game" | "Saved the world" | "Save complete."
+    ) {
+        return Some(Event::Saved);
+    }
+    if answer == "Saving is already turned off" {
+        return Some(Event::SavingWasOff);
+    }
     if text.starts_with("Done (") {
         return Some(Event::Ready);
     }
@@ -185,6 +203,27 @@ mod tests {
     }
 
     #[test]
+    fn answers_about_saving() {
+        for (text, expected) in [
+            ("Saved the game", Event::Saved),
+            ("System chat: Saved the game", Event::Saved),
+            ("CONSOLE: Save complete.", Event::Saved),
+            ("Saving is already turned off", Event::SavingWasOff),
+            (
+                "System chat: Saving is already turned off",
+                Event::SavingWasOff,
+            ),
+            (
+                "System chat: Steve_1 joined the game",
+                Event::Joined("Steve_1".into()),
+            ),
+        ] {
+            let line = format!("[12:00:00] [Server thread/INFO]: {text}");
+            assert_eq!(event(&line), Some(expected), "{line}");
+        }
+    }
+
+    #[test]
     fn chat_forges_nothing() {
         for text in [
             "Alex joined the game",
@@ -196,6 +235,9 @@ mod tests {
             "Encountered an unexpected exception",
             "[12:00:00] [Server thread/INFO]: Alex joined the game",
             "2013-01-01 12:00:00 [INFO] Alex joined the game",
+            "Saved the game",
+            "Saved the world",
+            "Saving is already turned off",
         ] {
             for by in [
                 "<Steve> ",
@@ -204,6 +246,9 @@ mod tests {
                 "[Steve] ",
                 "[Server] ",
                 "§r<Steve> ",
+                "System chat: <Steve> ",
+                "System chat: * Steve ",
+                "System chat: [Steve] ",
             ] {
                 for head in [
                     "[12:00:00] [Server thread/INFO]: ",

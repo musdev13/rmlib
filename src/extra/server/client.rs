@@ -86,7 +86,7 @@ impl ServerClient {
         }
     }
 
-    fn call<T: serde::de::DeserializeOwned>(
+    pub(super) fn call<T: serde::de::DeserializeOwned>(
         &self,
         op: &Op,
         wait: Duration,
@@ -262,6 +262,9 @@ impl Servers {
     /// Refuses while a background process runs. One whose server has ended only gives
     /// its clients the last lines, and is waited for.
     pub(super) fn check_no_host(&self, server: &Server) -> Result<(), ServerError> {
+        if HostLock::busy(&server.dir)? {
+            return Err(ServerError::Busy(server.name.clone()));
+        }
         if !HostLock::held(&server.dir)? {
             return Ok(());
         }

@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use super::EULA_URL;
 use crate::core::version::ErrorType;
 use crate::extra::instances::InstanceError;
+use crate::extra::resman::worlds::WorldError;
 
 #[derive(Debug)]
 #[non_exhaustive]
@@ -58,6 +59,14 @@ pub enum ServerError {
     NoAnswer(String),
     /// The background process did not do what it was asked.
     Refused(String),
+    /// A backup, restore or version change of it is being made.
+    Busy(String),
+    /// Going back to an older version may damage the world and was not allowed.
+    Downgrade {
+        from: String,
+        to: String,
+    },
+    World(WorldError),
 }
 
 impl ServerError {
@@ -133,6 +142,15 @@ impl fmt::Display for ServerError {
                 )
             }
             ServerError::Refused(reason) => f.write_str(reason),
+            ServerError::Busy(name) => write!(
+                f,
+                "server '{name}' is busy: its files are being backed up, restored or changed"
+            ),
+            ServerError::Downgrade { from, to } => write!(
+                f,
+                "Minecraft {to} is not newer than {from}: an older version may damage the world"
+            ),
+            ServerError::World(e) => write!(f, "{e}"),
         }
     }
 }
@@ -144,6 +162,7 @@ impl std::error::Error for ServerError {
             ServerError::Json { source, .. } => Some(source),
             ServerError::Config(e) => Some(e),
             ServerError::Version(e) => Some(e),
+            ServerError::World(e) => Some(e),
             _ => None,
         }
     }
@@ -152,6 +171,12 @@ impl std::error::Error for ServerError {
 impl From<musutils::fs::config::ConfigError> for ServerError {
     fn from(e: musutils::fs::config::ConfigError) -> Self {
         ServerError::Config(e)
+    }
+}
+
+impl From<WorldError> for ServerError {
+    fn from(e: WorldError) -> Self {
+        ServerError::World(e)
     }
 }
 

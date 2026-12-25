@@ -49,7 +49,13 @@ pub async fn host(servers: &Servers, name: &str) -> Result<(), ServerError> {
     let log = server.console_log();
     let console = Console::open(&server.dir).map_err(ServerError::io(&log))?;
     let (orders, queue) = mpsc::channel(8);
-    let host = Host::new(ServerStatus::default(), console, orders);
+    // A running server keeps the world it was started with
+    let world = (server.worlds(), server.world_name()?);
+    // `flush` is in 1.7.2 and newer
+    let flush = server
+        .installed_release_time()
+        .is_none_or(|time| time.as_str() >= "2013-10-25");
+    let host = Host::new(ServerStatus::default(), console, orders, world, flush);
     let host = Arc::new(host.map_err(ServerError::io(&control))?);
     let result = async {
         // Checked before anything is touched: a Java without its host is not forgotten
@@ -184,6 +190,8 @@ impl Run<'_> {
             inner.status.state = state;
             inner.status.exit = Some(end.text);
         });
+        // A backup that is being made is finished or given up first
+        let _done = self.host.pause.lock().await;
         tokio::time::sleep(LAST_WORDS).await;
         listening.abort();
         Ok(())

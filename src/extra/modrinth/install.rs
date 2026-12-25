@@ -152,6 +152,16 @@ pub async fn install_datapack(
             world_dir.display()
         )));
     }
+    install_datapack_into(id_or_slug, &world_dir, params).await
+}
+
+/// Like [`install_datapack`] for a world anywhere, such as that of a server. The
+/// folder of the world does not have to exist yet.
+pub async fn install_datapack_into(
+    id_or_slug: &str,
+    world_dir: &Path,
+    params: &InstallParams,
+) -> Result<InstallResult, ModrinthError> {
     let target = world_dir.join("datapacks");
 
     let proj = project::get_project(id_or_slug).await?;
@@ -173,7 +183,10 @@ pub async fn install_datapack(
         params.version_type,
     )
     .ok_or_else(|| {
-        ModrinthError::NoCompatibleVersion(format!("datapack {} for world {world_name}", proj.slug))
+        ModrinthError::NoCompatibleVersion(format!(
+            "datapack {} for mc={:?}",
+            proj.slug, params.minecraft_version
+        ))
     })?
     .clone();
     let installed = install_version_files(&selected, &target, params).await?;

@@ -13,6 +13,7 @@ use crate::core::download::{Hashes, Policy, fetch};
 use crate::core::java::{JavaRequirement, required_java};
 use crate::core::version::install::InstallEvent;
 use crate::extra::instances::{PlayEvent, Shared, chosen_java};
+use crate::extra::resman::worlds::{BackupInfo, BackupOptions, BackupReason};
 
 pub(super) const JAR: &str = "server.jar";
 const INSTALLED: &str = "installed.json";
@@ -43,6 +44,9 @@ struct Installed {
     /// Whether it needs [`LOG_CONFIG`].
     #[serde(default)]
     log_config: bool,
+    /// When the version came out, as Mojang writes it.
+    #[serde(default)]
+    release_time: String,
 }
 
 /// What Mojang gives servers of 1.7 to 1.16.5 against Log4Shell, with which a chat
@@ -121,27 +125,50 @@ async fn description(versions: &Path, id: &str) -> Result<Value, ServerError> {
     serde_json::from_str(&text).map_err(|e| ServerError::Version(e.into()))
 }
 
+/// Downloaded and checked, not yet in place.
+struct Staged {
+    installed: Installed,
+    jar: tempfile::TempPath,
+    log_config: Option<tempfile::TempPath>,
+}
+
+impl Staged {
+    fn commit(self, server: &Server) -> Result<(), ServerError> {
+        if let Some(temp) = self.log_config {
+            let path = server.state_file(LOG_CONFIG);
+            temp.persist(&path)
+                .map_err(|e| ServerError::io(&path)(e.error))?;
+        }
+        let jar = server.dir.join(JAR);
+        self.jar
+            .persist(&jar)
+            .map_err(|e| ServerError::io(&jar)(e.error))?;
+        let path = server.state_file(INSTALLED);
+        write_json(&path, &self.installed).map_err(ServerError::io(&path))
+    }
+}
+
 async fn download(
     server: &Server,
+    version: &str,
     versions: &Path,
     events: &(dyn Fn(ServerEvent) + Send + Sync),
-) -> Result<Installed, ServerError> {
-    let version = &server.config.version_id;
+) -> Result<Staged, ServerError> {
     let json = description(versions, version).await?;
     let file = &json["downloads"]["server"];
     let (Some(url), Some(sha1)) = (file["url"].as_str(), file["sha1"].as_str()) else {
-        return Err(ServerError::NoServerFile(version.clone()));
+        return Err(ServerError::NoServerFile(version.to_string()));
     };
     let size = file["size"].as_u64();
     events(ServerEvent::DownloadingServer {
-        version: version.clone(),
+        version: version.to_string(),
         bytes: size,
     });
     let hashes = Hashes {
         sha1: Some(sha1.to_string()),
         ..Hashes::default()
     };
-    let (temp, bytes) = fetch(
+    let (jar, bytes) = fetch(
         &Policy::default(),
         &[url.to_string()],
         &server.dir,
@@ -156,36 +183,79 @@ async fn download(
             size.unwrap_or_default()
         )));
     }
-    let config = log_config(json["releaseTime"].as_str().unwrap_or_default());
-    if let Some((url, sha1)) = config {
-        let path = server.state_file(LOG_CONFIG);
-        let hashes = Hashes {
-            sha1: Some(sha1.to_string()),
-            ..Hashes::default()
-        };
-        let dir = path.parent().unwrap_or(&server.dir);
-        std::fs::create_dir_all(dir).map_err(ServerError::io(dir))?;
-        let urls = [url.to_string()];
-        let (temp, _) = fetch(&Policy::default(), &urls, dir, false, &hashes)
-            .await
-            .map_err(|e| ServerError::Download(e.to_string()))?;
-        temp.persist(&path)
-            .map_err(|e| ServerError::io(&path)(e.error))?;
-    }
-    let jar = server.dir.join(JAR);
-    temp.persist(&jar)
-        .map_err(|e| ServerError::io(&jar)(e.error))?;
-    let JavaRequirement { component, major } = required_java(&json);
-    let installed = Installed {
-        version: version.clone(),
-        sha1: sha1.to_string(),
-        java_component: component,
-        java_major: major,
-        log_config: config.is_some(),
+    let release_time = json["releaseTime"].as_str().unwrap_or_default();
+    let config = log_config(release_time);
+    let log_config = match config {
+        Some((url, sha1)) => {
+            let path = server.state_file(LOG_CONFIG);
+            let hashes = Hashes {
+                sha1: Some(sha1.to_string()),
+                ..Hashes::default()
+            };
+            let dir = path.parent().unwrap_or(&server.dir);
+            std::fs::create_dir_all(dir).map_err(ServerError::io(dir))?;
+            let urls = [url.to_string()];
+            let (temp, _) = fetch(&Policy::default(), &urls, dir, false, &hashes)
+                .await
+                .map_err(|e| ServerError::Download(e.to_string()))?;
+            Some(temp)
+        }
+        None => None,
     };
-    let path = server.state_file(INSTALLED);
-    write_json(&path, &installed).map_err(ServerError::io(&path))?;
-    Ok(installed)
+    let JavaRequirement { component, major } = required_java(&json);
+    Ok(Staged {
+        installed: Installed {
+            version: version.to_string(),
+            sha1: sha1.to_string(),
+            java_component: component,
+            java_major: major,
+            log_config: config.is_some(),
+            release_time: release_time.to_string(),
+        },
+        jar,
+        log_config,
+    })
+}
+
+async fn install_java(
+    shared: &Shared,
+    installed: &Installed,
+    on_event: &(dyn Fn(ServerEvent) + Send + Sync),
+) -> Result<(), ServerError> {
+    // `clean` must not remove what is being installed
+    let _lock = crate::core::dir_lock::shared(&[&shared.runtime]).await;
+    shared
+        .java(&installed.java(), &|event| match event {
+            PlayEvent::InstallingJava { major } => {
+                on_event(ServerEvent::InstallingJava { major });
+            }
+            PlayEvent::Install(event) => on_event(ServerEvent::Install(event)),
+            _ => {}
+        })
+        .await?;
+    Ok(())
+}
+
+/// When `version` came out; empty if nothing tells.
+async fn release_time(server: &Server, version: &str) -> Result<String, ServerError> {
+    if let Some(known) = Installed::read(server)
+        && known.version == version
+        && !known.release_time.is_empty()
+    {
+        return Ok(known.release_time);
+    }
+    let json = description(&shared()?.versions, version).await?;
+    Ok(json["releaseTime"].as_str().unwrap_or_default().to_string())
+}
+
+/// What [`Servers::change_version`] did.
+#[derive(Debug)]
+#[non_exhaustive]
+pub struct VersionChange {
+    pub from: String,
+    pub to: String,
+    /// The world as it was, if there was one.
+    pub backup: Option<BackupInfo>,
 }
 
 impl Servers {
@@ -200,9 +270,10 @@ impl Servers {
         let shared = shared()?;
         // Before anything is downloaded
         let own = own_java(&server, &shared.runtime)?;
+        let version = &server.config.version_id;
         let known = match Installed::read(&server) {
             Some(known)
-                if known.version == server.config.version_id
+                if known.version == *version
                     && (!known.log_config || server.state_file(LOG_CONFIG).is_file()) =>
             {
                 let jar = server.dir.join(JAR);
@@ -212,28 +283,97 @@ impl Servers {
             }
             _ => None,
         };
-        let known = match known {
-            Some(known) => known,
-            None => download(&server, &shared.versions, &on_event).await?,
+        let staged = match known {
+            Some(_) => None,
+            None => Some(download(&server, version, &shared.versions, &on_event).await?),
         };
-        if own.is_none() {
-            // `clean` must not remove what is being installed
-            let _lock = crate::core::dir_lock::shared(&[&shared.runtime]).await;
-            shared
-                .java(&known.java(), &|event| match event {
-                    PlayEvent::InstallingJava { major } => {
-                        on_event(ServerEvent::InstallingJava { major });
-                    }
-                    PlayEvent::Install(event) => on_event(ServerEvent::Install(event)),
-                    _ => {}
-                })
-                .await?;
+        if own.is_none()
+            && let Some(installed) = known.as_ref().or(staged.as_ref().map(|s| &s.installed))
+        {
+            install_java(&shared, installed, &on_event).await?;
         }
-        Ok(())
+        staged.map_or(Ok(()), |staged| staged.commit(&server))
+    }
+
+    /// Whether `version` is older than that of the server, going by when they came
+    /// out. Also true if nothing tells.
+    pub async fn is_downgrade(&self, name: &str, version: &str) -> Result<bool, ServerError> {
+        let server = self.get(name)?;
+        let current = &server.config.version_id;
+        if current == version {
+            return Ok(false);
+        }
+        let new = release_time(&server, version).await?;
+        let old = release_time(&server, current).await?;
+        // Both begin with the date and have the same form
+        Ok(new.is_empty() || old.is_empty() || new < old)
+    }
+
+    /// Changes the Minecraft version of a stopped server: the world is backed up
+    /// first, and `server.jar` and Java are installed at once. If anything fails
+    /// the server stays as it was. A version that is not newer needs
+    /// `allow_downgrade`.
+    pub async fn change_version(
+        &self,
+        name: &str,
+        version: &str,
+        allow_downgrade: bool,
+        on_event: impl Fn(ServerEvent) + Send + Sync,
+    ) -> Result<VersionChange, ServerError> {
+        let mut server = self.get(name)?;
+        let from = server.config.version_id.clone();
+        let change = |backup| VersionChange {
+            from: from.clone(),
+            to: version.to_string(),
+            backup,
+        };
+        if from == version {
+            return Ok(change(None));
+        }
+        let _stopped = self.stopped(&server)?;
+        server.config.version_id = version.to_string();
+        server.config.check()?;
+        server.config.version_id = from.clone();
+        if !allow_downgrade && self.is_downgrade(name, version).await? {
+            return Err(ServerError::Downgrade {
+                from,
+                to: version.to_string(),
+            });
+        }
+        let shared = shared()?;
+        let own = own_java(&server, &shared.runtime)?;
+        let staged = download(&server, version, &shared.versions, &on_event).await?;
+        if own.is_none() {
+            install_java(&shared, &staged.installed, &on_event).await?;
+        }
+        let worlds = server.worlds();
+        worlds.recover();
+        let world = server.world_name()?;
+        let backup = if server.world()?.join("level.dat").is_file() {
+            let options = BackupOptions {
+                reason: BackupReason::Update,
+                ..Default::default()
+            };
+            Some(worlds.backup(&world, &options)?)
+        } else {
+            None
+        };
+        staged.commit(&server)?;
+        server.config.version_id = version.to_string();
+        self.save(&server)?;
+        Ok(change(backup))
     }
 }
 
 impl Server {
+    /// When the installed version came out, if known.
+    pub(super) fn installed_release_time(&self) -> Option<String> {
+        Installed::read(self)
+            .filter(|known| known.version == self.config.version_id)
+            .map(|known| known.release_time)
+            .filter(|time| !time.is_empty())
+    }
+
     /// What starts it, from the files that are there.
     pub(super) fn command(&self) -> Result<(PathBuf, Vec<String>), ServerError> {
         let version = &self.config.version_id;

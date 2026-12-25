@@ -5,24 +5,30 @@
 //!
 //! Nothing here prints. Everything but [`Servers::install`] and [`host`] blocks.
 
+mod backup;
 mod client;
 mod console;
 mod control;
+mod datapacks;
 mod error;
 mod host;
 mod install;
 mod log_line;
+mod players;
 mod process;
 mod properties;
 mod state;
 mod store;
 
+pub use backup::{SAVE_TIMEOUT, ServerBackup};
 pub use client::{ConsoleLines, ServerClient};
+pub use datapacks::Datapack;
 pub use error::ServerError;
 pub use host::host;
-pub use install::ServerEvent;
 pub(crate) use install::java_in_use;
-pub use properties::{Address, Properties};
+pub use install::{ServerEvent, VersionChange};
+pub use players::{PlayerAction, PlayerDone, PlayerEntry, PlayerList};
+pub use properties::{Address, Properties, is_secret_property};
 pub use state::{ServerState, ServerStatus};
 pub use store::{Server, ServerConfig, Servers};
 

@@ -19,6 +19,7 @@ use tokio::time::timeout;
 
 use super::console::Console;
 use super::state::ServerStatus;
+use crate::extra::resman::worlds::Worlds;
 
 /// How long a client may take to send its request, and to take the answer.
 const CLIENT_TIME: Duration = Duration::from_secs(5);
@@ -44,6 +45,14 @@ pub(super) enum Op {
     Stop,
     /// Ends Java at once.
     Kill,
+    /// Pauses saving, backs up the world and saves again; answers when done.
+    /// `wait` is how long, in milliseconds, the server may take to save.
+    Backup {
+        #[serde(default)]
+        keep: Option<u32>,
+        #[serde(default)]
+        wait: u64,
+    },
     /// The lines after number `after`; waits up to `wait` milliseconds for the first.
     Lines {
         #[serde(default)]
@@ -65,6 +74,12 @@ pub(super) struct Host {
     changed: watch::Sender<()>,
     orders: mpsc::Sender<Order>,
     key: String,
+    /// The world, for backups.
+    pub world: (Worlds, String),
+    /// Whether `save-all` takes `flush`.
+    pub flush: bool,
+    /// Held while saving is paused.
+    pub pause: tokio::sync::Mutex<()>,
 }
 
 pub(super) struct Inner {
@@ -79,6 +94,8 @@ impl Host {
         status: ServerStatus,
         console: Console,
         orders: mpsc::Sender<Order>,
+        world: (Worlds, String),
+        flush: bool,
     ) -> io::Result<Self> {
         Ok(Self {
             inner: Mutex::new(Inner {
@@ -89,6 +106,9 @@ impl Host {
             changed: watch::Sender::new(()),
             orders,
             key: random_key()?,
+            world,
+            flush,
+            pause: tokio::sync::Mutex::new(()),
         })
     }
 
@@ -124,7 +144,7 @@ impl Host {
         Ok(json!({"cursor": before}))
     }
 
-    async fn lines(&self, after: u64, wait: Duration) -> Value {
+    pub(super) async fn lines(&self, after: u64, wait: Duration) -> Value {
         let mut changed = self.changed.subscribe();
         let until = tokio::time::Instant::now() + wait.min(MAX_WAIT);
         loop {
@@ -160,6 +180,10 @@ impl Host {
         match Op::deserialize(&request).map_err(|e| format!("unknown request: {e}"))? {
             Op::Status => serde_json::to_value(&self.lock().status).map_err(|e| e.to_string()),
             Op::Send { command } => self.send(&command),
+            Op::Backup { keep, wait } => {
+                let done = self.backup(keep, Duration::from_millis(wait)).await?;
+                serde_json::to_value(done).map_err(|e| e.to_string())
+            }
             Op::Lines { after, wait } => Ok(self.lines(after, Duration::from_millis(wait)).await),
             // If the queue is full, one of these is in it already
             Op::Stop => {

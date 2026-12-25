@@ -55,7 +55,31 @@ Nothing is printed. Everything but `install` and `host` blocks for a moment.
 | `Server::eula_accepted()`, `accept_eula()` | The EULA is never accepted by itself |
 | `Server::world()`, `console_log()` | Paths |
 
-`Properties` edits the format of `java.util.Properties`: `get`, `set`, `remove`, `iter`. Comments, order, unknown keys and everything that is not changed are written back as they were. `Properties::new_server()` listens on `localhost`, port 25565, with `online-mode` on. `Address` is `localhost` (`server-ip=127.0.0.1`), `0.0.0.0` or an IP address or host name. `open_to_anyone()` tells that others can join without an account.
+`Properties` edits the format of `java.util.Properties`: `get`, `set`, `remove`, `iter`. Comments, order, unknown keys and everything that is not changed are written back as they were. `Properties::new_server()` listens on `localhost`, port 25565, with `online-mode` on and `white-list` off (new versions of Minecraft turn it on by themselves). `Address` is `localhost` (`server-ip=127.0.0.1`), `0.0.0.0` or an IP address or host name. `open_to_anyone()` tells that others can join without an account.
+
+## Players
+
+`Server::players(PlayerList)` reads `whitelist.json`, `ops.json`, `banned-players.json` or `banned-ips.json`, or the text file of versions before 1.7.6. `Servers::player_action(name, action, who, reason)` tells a running server by its command; of a stopped one it can only remove an entry (atomically, other fields kept). Names, addresses and reasons are checked, so that nothing else can be typed through them.
+
+## Backups
+
+| `Servers` | |
+|---|---|
+| `backup(name, keep, wait)` | Also of a running server; `wait` is how long it may take to save, usually `SAVE_TIMEOUT` |
+| `backups(name)`, `restore(name, id)` | `restore` needs a stopped server and backs up what it replaces |
+| `backup_before_start(name)` | Before a start, if `backup_before_start` is set and the world changed |
+
+The backups are those of [`resman-worlds`](resman-worlds.md), from `Worlds::server(dir)`. Of a running server the background process does the whole of it (`save-off`, `save-all flush`, plain `save-all` before 1.7.2, the copy, `save-on`), so that a client that goes away leaves nothing half done. While a stopped server is backed up, restored or changed it cannot be started, and others get `ServerError::Busy`.
+
+## Data packs
+
+`Server::datapacks`, `add_datapack` (a zip with `pack.mcmeta`), `set_datapack` (renames to `.disabled`) and `remove_datapack`; `check_datapacks` refuses versions before 1.13. Modrinth data packs are installed with `extra::modrinth::install::install_datapack_into(id, &server.world()?, &params)`.
+
+## Another version
+
+`Servers::change_version(name, version, allow_downgrade, events)` of a stopped server downloads the new files, backs up the world and then replaces `server.jar`; on an error the server stays as it was. Which version is older goes by the release times of Mojang (`is_downgrade`); an older one needs `allow_downgrade`, else `ServerError::Downgrade`.
+
+`is_secret_property(key)` tells which properties are passwords and are not to be shown.
 
 ## The background process
 
@@ -92,6 +116,7 @@ The process listens on 127.0.0.1 at a random port. Port and a random 256-bit key
 {"key": "…", "op": "status"}
 {"key": "…", "op": "send", "command": "say hi"}
 {"key": "…", "op": "lines", "after": 12, "wait": 5000}
+{"key": "…", "op": "backup", "keep": 5, "wait": 60000}
 {"key": "…", "op": "stop"}
 {"key": "…", "op": "kill"}
 ```

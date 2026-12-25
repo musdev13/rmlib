@@ -28,6 +28,8 @@ pub enum BackupReason {
     Launch,
     /// Before a restore replaced the world.
     Restore,
+    /// Before a server changed its version.
+    Update,
 }
 
 impl BackupReason {
@@ -36,6 +38,7 @@ impl BackupReason {
             BackupReason::Manual => "manual",
             BackupReason::Launch => "launch",
             BackupReason::Restore => "restore",
+            BackupReason::Update => "update",
         }
     }
 }
@@ -61,7 +64,7 @@ pub struct WorldInfo {
     pub backups: usize,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct BackupInfo {
     /// `YYYYMMDD-HHMMSS` in UTC, with a suffix when taken.
@@ -76,10 +79,12 @@ pub struct BackupInfo {
     pub skipped: Vec<PathBuf>,
 }
 
-/// The worlds of one game directory.
+/// The worlds of one game directory, or of one server.
 #[derive(Debug, Clone)]
 pub struct Worlds {
     dir: PathBuf,
+    /// Where the world folders are.
+    saves: PathBuf,
 }
 
 /// An existing world is named as its folder is: any one path component.
@@ -147,8 +152,18 @@ fn directories(dir: &Path) -> Result<Vec<String>, WorldError> {
 impl Worlds {
     /// The worlds in `<game_dir>/saves`.
     pub fn at(game_dir: impl Into<PathBuf>) -> Self {
+        let dir = game_dir.into();
+        let saves = dir.join("saves");
+        Self { dir, saves }
+    }
+
+    /// The worlds of a server, which are folders of its directory. The backups are
+    /// in the same place under it as for a game directory.
+    pub fn server(server_dir: impl Into<PathBuf>) -> Self {
+        let dir = server_dir.into();
         Self {
-            dir: game_dir.into(),
+            saves: dir.clone(),
+            dir,
         }
     }
 
@@ -158,7 +173,7 @@ impl Worlds {
     }
 
     pub(super) fn saves(&self) -> PathBuf {
-        self.dir.join("saves")
+        self.saves.clone()
     }
 
     pub(super) fn backups_root(&self) -> PathBuf {

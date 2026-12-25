@@ -27,6 +27,13 @@ pub struct Properties {
 }
 
 /// Spaces between the parts of a line.
+/// Whether the value of this property is a password or the like, which is not to
+/// be shown.
+pub fn is_secret_property(key: &str) -> bool {
+    let key = key.to_ascii_lowercase();
+    key.contains("password") || key.contains("secret")
+}
+
 fn space(c: char) -> bool {
     matches!(c, ' ' | '\t' | '\u{c}')
 }
@@ -134,6 +141,8 @@ impl Properties {
         properties.set_address(&Address::Localhost);
         properties.set("server-port", &DEFAULT_PORT.to_string());
         properties.set("online-mode", "true");
+        // New versions turn it on by themselves, and then nobody can join
+        properties.set("white-list", "false");
         properties
     }
 
