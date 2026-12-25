@@ -1,3 +1,5 @@
+#[cfg(all(feature = "instances", feature = "modrinth"))]
+pub(crate) mod compat;
 pub mod dto;
 pub mod error;
 pub mod fields;

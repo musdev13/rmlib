@@ -1,6 +1,8 @@
 //! Upgrading the Modrinth mods, resource packs and shaders of an instance.
 
 mod apply;
+#[cfg(feature = "resman-mods")]
+mod compat;
 mod dto;
 mod error;
 #[cfg(feature = "resman-mods")]

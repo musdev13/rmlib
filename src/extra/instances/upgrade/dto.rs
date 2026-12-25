@@ -152,6 +152,15 @@ pub enum Problem {
         project_id: String,
         title: String,
     },
+    /// `file` declares that it requires another version of the mod or loader `dependency`.
+    /// Only known once the files are downloaded, see `apply_upgrade`.
+    WrongVersion {
+        file: String,
+        dependency: String,
+        /// As in the file: `>=1.0.0`, `[1.0,2.0)`.
+        wanted: String,
+        version: String,
+    },
     /// A required dependency is installed but disabled.
     DisabledDependency { file: String, dependency: String },
 }
@@ -182,6 +191,12 @@ impl fmt::Display for Problem {
                 let name = if title.is_empty() { project_id } else { title };
                 write!(f, "{file} requires {name}, which does not run on servers")
             }
+            Problem::WrongVersion {
+                file,
+                dependency,
+                wanted,
+                version,
+            } => write!(f, "{file} requires {dependency} {wanted}, not {version}"),
             Problem::DisabledDependency { file, dependency } => {
                 write!(f, "{file} requires {dependency}, which is disabled")
             }

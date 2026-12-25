@@ -139,7 +139,7 @@ if plan.problems.is_empty() {
 | `unknown` | Jars Modrinth does not know; left alone |
 | `up_to_date`, `skipped` | Kept, the latter with a reason |
 | `other_loaders` | Required dependencies left out because they are for other loaders |
-| `problems` | `Incompatible`, `MissingDependency`, `DisabledDependency` |
+| `problems` | `Incompatible`, `MissingDependency`, `DisabledDependency`. `WrongVersion` only comes from `apply_upgrade` |
 
 A version published before the installed one is never chosen. Dependencies are followed for the changed, enabled mods.
 
@@ -149,7 +149,9 @@ Modrinth does not tell for which loader of a file a dependency is. If a file for
 
 A dependency installed from somewhere else than Modrinth is not recognized and shows up in `added`.
 
-`apply_upgrade` refuses a plan with problems (`UpgradeError::Blocked`) unless told to ignore them. It downloads and verifies every file into `<instance>/.rml`, checks that nothing changed since the plan, takes an automatic snapshot and swaps the files. A failure restores the snapshot. An existing `mods/rml-mods.lock.json` is updated for the files it lists and for added mods. A `mods` directory that is a symbolic link is refused.
+`apply_upgrade` refuses a plan with problems (`UpgradeError::Blocked`) unless told to ignore them. It downloads and verifies every file into `<instance>/.rml`, checks that the mods accept the versions of each other and that nothing changed since the plan, takes an automatic snapshot and swaps the files. A failure restores the snapshot. An existing `mods/rml-mods.lock.json` is updated for the files it lists and for added mods. A `mods` directory that is a symbolic link is refused.
+
+Which versions a mod accepts is read from its file and compared by the rules of the loader: `depends` and `breaks` of Fabric and Quilt, `dependencies` of NeoForge. Mods that do not fit give `UpgradeError::Blocked` with `Problem::WrongVersion` or `Problem::Incompatible`, before anything is changed. The Minecraft and loader version of the instance count too. Only pairs with a changed mod are reported, and mods that are not found or not readable are left out. Mods inside other files count as present, but what they need themselves is not checked. Neither are the files in which a player overrides dependencies, such as `config/fabric_loader_dependencies.json`: pass `ignore_problems` for these.
 
 `plan_mod_install(name, project_id, channel)` plans a new mod with the required dependencies that are not installed yet, for the same `apply_upgrade`. The requested mod is the first entry of `added` and has an empty `needed_by`; an already installed project gives an empty plan naming the file in `skipped`.
 
