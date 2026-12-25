@@ -35,6 +35,8 @@ Archives are `<game dir>/rml-backups/worlds/<world>/<id>.zip`, with the world un
 
 **Restore.** `restore` verifies and unpacks the archive into a temporary folder in `saves`, refusing unsafe paths, links, sizes that differ from the declared ones, more than 1,000,000 entries or 256 GiB. An existing world needs `replace` (else `WorldError::Exists`), is backed up, and is swapped with two renames; if the second fails it is moved back. A world folder that is a link is `WorldError::Symlink`. `as_name` restores under another name.
 
+**Server worlds.** `Worlds::server(dir)` also backs up and restores the Nether and End beside the world (`<world>_nether`, `<world>_the_end`), as made by Paper, Folia and Purpur up to Minecraft 1.21.11. `Restored::untouched` lists the folders beside the world that the backup knows nothing of, because an older version made them; they are left as they were.
+
 **Interrupted operations.** `Worlds::recover()` returns a `Recovery`: a world that a killed restore had moved to `saves/.rml-old-*` returns to its name (`restored`), stale `.partial-*` archives and `.rml-restore-*` copies are deleted (`removed`), and a replaced world that no backup holds is left alone (`kept`). Running operations hold a shared lock (`saves/.rml-lock`, `rml-backups/worlds/.lock`), so their files are not touched. `recover` is not called by the other methods: call it before them. [`launch`](instances.md#launching) calls it and reports with `LaunchOutput::WorldsRecovered`.
 
 **Linked `saves`.** A `saves` directory that is a symbolic link is followed on purpose.

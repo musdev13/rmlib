@@ -18,7 +18,9 @@ pub(super) enum Event {
     Left(String),
     /// `save-all` is done.
     Saved,
-    /// `save-off` found it off already. Versions before 1.13 do not say.
+    /// `save-off` turned saving off.
+    SavingOff,
+    /// `save-off` found it off already. Not every version says so.
     SavingWasOff,
 }
 
@@ -34,7 +36,8 @@ fn is_time(word: &str) -> bool {
 /// The text of a log entry, without the time, the thread and the level:
 /// - `[12:00:00] [Server thread/INFO]: text` since 1.7,
 /// - `2013-01-01 12:00:00 [INFO] text` before,
-/// - `[12:00:00 INFO]: text` in servers made from Bukkit.
+/// - `[12:00:00 INFO]: text` in servers made from Bukkit,
+/// - `[12:00:00] [Server thread/INFO] [minecraft/MinecraftServer]: text` in NeoForge.
 fn message(line: &str) -> Option<&str> {
     let line = line.trim_end();
     if !line.starts_with('[') {
@@ -81,7 +84,16 @@ pub(super) fn event(line: &str) -> Option<Event> {
     ) {
         return Some(Event::Saved);
     }
-    if answer == "Saving is already turned off" {
+    if matches!(
+        answer,
+        "Automatic saving is now disabled" // since 1.13
+            | "Turned off world auto-saving" // 1.6 to 1.12
+            | "Disabled level saving.." // CraftBukkit and Paper 1.7.10
+            | "Disabling level saving.." // 1.2.5
+    ) {
+        return Some(Event::SavingOff);
+    }
+    if answer.strip_suffix('.').unwrap_or(answer) == "Saving is already turned off" {
         return Some(Event::SavingWasOff);
     }
     if text.starts_with("Done (") {
@@ -123,12 +135,17 @@ pub(super) fn event(line: &str) -> Option<Event> {
     player(name).map(Event::Joined)
 }
 
+/// Removes `§a`, and what colors a terminal: `ESC [ 32 m`.
 fn without_colors(line: &str) -> String {
     let mut out = String::with_capacity(line.len());
     let mut chars = line.chars();
     while let Some(c) = chars.next() {
         if c == '§' {
             chars.next();
+        } else if c == '\u{1b}' {
+            if chars.next() == Some('[') {
+                chars.find(char::is_ascii_alphabetic);
+            }
         } else {
             out.push(c);
         }
@@ -202,13 +219,92 @@ mod tests {
         }
     }
 
+    // Written by real servers: Paper, Folia, Purpur, Fabric, Quilt and NeoForge
+    #[test]
+    fn lines_of_other_cores() {
+        for (line, expected) in [
+            (
+                "[14:56:27 INFO]: Done (24.303s)! For help, type \"help\"",
+                Some(Event::Ready),
+            ),
+            (
+                "\u{1b}[32m[14:56:27 INFO]: Done (24.303s)! For help, type \"help\"\u{1b}[m",
+                Some(Event::Ready),
+            ),
+            (
+                "[14:56:20 INFO]: Done preparing level \"world\" (1.302s)",
+                None,
+            ),
+            ("[14:55:56 INFO]: Saved the game", Some(Event::Saved)),
+            (
+                "[15:07:40 INFO]: System chat: Saved the game",
+                Some(Event::Saved),
+            ),
+            (
+                "[14:55:56 INFO]: ThreadedAnvilChunkStorage: All dimensions are saved",
+                None,
+            ),
+            (
+                "[14:56:28 INFO]: Stopping the server",
+                Some(Event::Stopping),
+            ),
+            ("[14:56:28 INFO]: Stopping server", Some(Event::Stopping)),
+            (
+                "[14:55:56 INFO]: Steve[/127.0.0.1:50000] logged in with entity id 12 at ([world]0.5, 64.0, 0.5)",
+                Some(Event::LoggedIn("Steve".into())),
+            ),
+            (
+                "[14:55:56 INFO]: Steve joined the game",
+                Some(Event::Joined("Steve".into())),
+            ),
+            (
+                "[14:55:56 INFO]: Steve lost connection: Disconnected",
+                Some(Event::Left("Steve".into())),
+            ),
+            // A plugin says so of something of its own
+            ("[14:55:56 INFO]: [Maps] Saved the game", None),
+            ("[14:55:56 INFO]: [Maps] Done (1.0s)!", None),
+            (
+                "[14:57:19] [Server thread/INFO]: Done (12.1s)! For help, type \"help\"",
+                Some(Event::Ready),
+            ),
+            (
+                "[15:02:16] [Server thread/INFO] [minecraft/DedicatedServer]: Done (10.913s)! For help, type \"help\"",
+                Some(Event::Ready),
+            ),
+            (
+                "[15:02:21] [Server thread/INFO] [minecraft/MinecraftServer]: Saved the game",
+                Some(Event::Saved),
+            ),
+            (
+                "[15:02:26] [Server thread/INFO] [minecraft/MinecraftServer]: Stopping server",
+                Some(Event::Stopping),
+            ),
+            (
+                "[15:02:26] [Server thread/INFO] [minecraft/PlayerList]: Steve[/127.0.0.1:50000] logged in with entity id 1 at (0.5, 64.0, 0.5)",
+                Some(Event::LoggedIn("Steve".into())),
+            ),
+            (
+                "[15:02:26] [Server thread/INFO] [minecraft/MinecraftServer]: Steve left the game",
+                Some(Event::Left("Steve".into())),
+            ),
+        ] {
+            assert_eq!(event(line), expected, "{line}");
+        }
+    }
+
     #[test]
     fn answers_about_saving() {
         for (text, expected) in [
             ("Saved the game", Event::Saved),
             ("System chat: Saved the game", Event::Saved),
             ("CONSOLE: Save complete.", Event::Saved),
+            ("Automatic saving is now disabled", Event::SavingOff),
+            ("Turned off world auto-saving", Event::SavingOff),
+            ("Disabled level saving..", Event::SavingOff),
+            ("CONSOLE: Disabling level saving..", Event::SavingOff),
             ("Saving is already turned off", Event::SavingWasOff),
+            ("Saving is already turned off.", Event::SavingWasOff),
             (
                 "System chat: Saving is already turned off",
                 Event::SavingWasOff,
@@ -238,6 +334,10 @@ mod tests {
             "Saved the game",
             "Saved the world",
             "Saving is already turned off",
+            "Saving is already turned off.",
+            "Automatic saving is now disabled",
+            "Turned off world auto-saving",
+            "Disabled level saving..",
         ] {
             for by in [
                 "<Steve> ",
@@ -255,6 +355,9 @@ mod tests {
                     "[12:00:00] [Async Chat Thread - #0/INFO]: ",
                     "2013-01-01 12:00:00 [INFO] ",
                     "[12:00:00 INFO]: ",
+                    "\u{1b}[32m[12:00:00 INFO]: ",
+                    "[12:00:00] [Server thread/INFO] [minecraft/MinecraftServer]: ",
+                    "[25Dec2026 12:00:00.123] [Server thread/INFO] [net.minecraft.server.MinecraftServer/]: ",
                 ] {
                     let line = format!("{head}{by}{text}");
                     assert_eq!(event(&line), None, "{line}");

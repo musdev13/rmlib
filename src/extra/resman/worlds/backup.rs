@@ -85,6 +85,9 @@ pub struct Worlds {
     dir: PathBuf,
     /// Where the world folders are.
     saves: PathBuf,
+    /// Whether the Nether and the End of a world may be in folders beside it, as
+    /// servers made from Bukkit have them. In a game they would be other worlds.
+    pub(super) siblings: bool,
 }
 
 /// An existing world is named as its folder is: any one path component.
@@ -154,16 +157,22 @@ impl Worlds {
     pub fn at(game_dir: impl Into<PathBuf>) -> Self {
         let dir = game_dir.into();
         let saves = dir.join("saves");
-        Self { dir, saves }
+        Self {
+            dir,
+            saves,
+            siblings: false,
+        }
     }
 
     /// The worlds of a server, which are folders of its directory. The backups are
-    /// in the same place under it as for a game directory.
+    /// in the same place under it as for a game directory. What servers made from
+    /// Bukkit keep in `<world>_nether` and `<world>_the_end` is part of the world.
     pub fn server(server_dir: impl Into<PathBuf>) -> Self {
         let dir = server_dir.into();
         Self {
             saves: dir.clone(),
             dir,
+            siblings: true,
         }
     }
 
@@ -194,6 +203,15 @@ impl Worlds {
             let world = saves.join(name);
             world.join("level.dat").is_file() || world.join("level.dat_old").is_file()
         });
+        if self.siblings {
+            let all = names.clone();
+            names.retain(|name| {
+                !archive::SIBLINGS.iter().any(|(suffix, _)| {
+                    name.strip_suffix(suffix)
+                        .is_some_and(|world| all.iter().any(|other| other == world))
+                })
+            });
+        }
         Ok(names)
     }
 
@@ -208,7 +226,7 @@ impl Worlds {
             .map(|name| {
                 let path = self.saves().join(&name);
                 Ok(WorldInfo {
-                    size: Tree::read(&path)?.bytes(),
+                    size: self.tree(&path)?.bytes(),
                     modified: std::fs::metadata(path.join("level.dat"))
                         .and_then(|m| m.modified())
                         .ok(),
@@ -258,6 +276,10 @@ impl Worlds {
         Ok(found.into_iter().map(|(_, info)| info).collect())
     }
 
+    pub(super) fn tree(&self, world: &Path) -> Result<Tree, WorldError> {
+        Tree::read(world, self.siblings)
+    }
+
     fn existing(&self, world: &str) -> Result<PathBuf, WorldError> {
         check_name(world)?;
         let path = self.saves().join(world);
@@ -270,11 +292,21 @@ impl Worlds {
 
     /// Writes a new archive and reads it back before it gets its name.
     pub fn backup(&self, world: &str, options: &BackupOptions) -> Result<BackupInfo, WorldError> {
-        let path = self.existing(world)?;
+        self.existing(world)?;
+        self.backup_what_is_there(world, options)
+    }
+
+    /// Also when the world is gone and only the folders beside it are left.
+    pub(super) fn backup_what_is_there(
+        &self,
+        world: &str,
+        options: &BackupOptions,
+    ) -> Result<BackupInfo, WorldError> {
+        let path = self.saves().join(world);
         if !options.force && in_use(&path) {
             return Err(WorldError::InUse(world.to_string()));
         }
-        let tree = Tree::read(&path)?;
+        let tree = self.tree(&path)?;
         let dir = self.backup_dir(world)?;
         std::fs::create_dir_all(&dir).map_err(WorldError::io(&dir))?;
         // Keeps `recover` of another process off the partial file
@@ -289,7 +321,7 @@ impl Worlds {
             .tempfile_in(&dir)
             .map_err(WorldError::io(&dir))?;
         let temp = partial.path().to_path_buf();
-        archive::write(&path, &tree, &manifest, partial.as_file_mut(), &temp)?;
+        archive::write(&tree, &manifest, partial.as_file_mut(), &temp)?;
         partial
             .as_file()
             .sync_all()
@@ -299,7 +331,7 @@ impl Worlds {
             if in_use(&path) {
                 return Err(WorldError::InUse(world.to_string()));
             }
-            if Tree::read(&path)?.fingerprint() != manifest.fingerprint {
+            if self.tree(&path)?.fingerprint() != manifest.fingerprint {
                 return Err(WorldError::Changed(world.to_string()));
             }
         }
@@ -342,7 +374,7 @@ impl Worlds {
         // would take as long as a backup. A truncated one is not listed
         if let Some(newest) = self.backups(world)?.first()
             && let Ok(manifest) = archive::read_manifest(&newest.path)
-            && manifest.fingerprint == Tree::read(&path)?.fingerprint()
+            && manifest.fingerprint == self.tree(&path)?.fingerprint()
         {
             return Ok(None);
         }

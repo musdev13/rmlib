@@ -6,7 +6,9 @@
 use std::fs::File;
 use std::path::{Path, PathBuf};
 
-use super::archive::{self, Tree};
+use serde::{Deserialize, Serialize};
+
+use super::archive;
 use super::backup::{Worlds, check_name};
 
 /// A backup being written, in the folder of its world.
@@ -17,6 +19,42 @@ pub(super) const STAGING: &str = ".rml-restore-";
 pub(super) const ASIDE: &str = ".rml-old-";
 pub(super) const SAVES_LOCK: &str = ".rml-lock";
 pub(super) const BACKUPS_LOCK: &str = ".lock";
+
+/// Among the replaced folders, if there are several: a [`Journal`].
+pub(super) const JOURNAL: &str = ".swap.json";
+
+/// What a restore of a world with folders beside it replaces.
+#[derive(Serialize, Deserialize)]
+pub(super) struct Journal {
+    pub world: String,
+    /// The world itself is the first.
+    pub parts: Vec<Part>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub(super) struct Part {
+    /// What it adds to the name of the world.
+    pub suffix: String,
+    /// Whether there was one.
+    pub old: bool,
+    /// Whether the backup has one.
+    pub new: bool,
+}
+
+impl Part {
+    pub(super) fn path(&self, world: &Path) -> PathBuf {
+        archive::sibling(world, &self.suffix)
+    }
+}
+
+/// Deletes the replaced folders, and last what tells what they are.
+pub(super) fn discard(aside: &Path) -> bool {
+    let folders = entries(aside).unwrap_or_default().into_iter();
+    folders
+        .filter(|e| e.file_name() != JOURNAL)
+        .all(|e| std::fs::remove_dir_all(e.path()).is_ok())
+        && std::fs::remove_dir_all(aside).is_ok()
+}
 
 /// What [`Worlds::recover`] did.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -85,9 +123,10 @@ fn entries(dir: &Path) -> Option<Vec<std::fs::DirEntry>> {
 }
 
 impl Worlds {
-    /// Whether an intact backup of `name` holds exactly the files in `world`.
+    /// Whether an intact backup of `name` holds exactly the files in `world`, maybe
+    /// beside those of folders that a restore of an older backup left in place.
     fn has_backup_of(&self, name: &str, world: &Path) -> bool {
-        let Ok(tree) = Tree::read(world) else {
+        let Ok(tree) = self.tree(world) else {
             return false;
         };
         // Links are not in backups
@@ -97,13 +136,62 @@ impl Worlds {
         let fingerprint = tree.fingerprint();
         self.backups(name).is_ok_and(|backups| {
             backups.iter().any(|b| {
-                archive::read_manifest(&b.path).is_ok_and(|m| m.fingerprint == fingerprint)
-                    && archive::check(&b.path, None).is_ok()
+                archive::read_manifest(&b.path).is_ok_and(|m| {
+                    m.fingerprint == fingerprint
+                        || m.world_fingerprint.as_ref() == Some(&fingerprint)
+                }) && archive::check(&b.path, None).is_ok()
             })
         })
     }
 
+    fn recover_several(&self, aside: &Path, journal: &Journal, recovery: &mut Recovery) {
+        let target = self.saves().join(&journal.world);
+        let old = aside.join(&journal.world);
+        let known = |part: &Part| archive::part(&part.suffix) != archive::part("");
+        let whole = matches!(&journal.parts[..], [world, beside @ ..]
+            if world.suffix.is_empty() && beside.iter().all(known));
+        if check_name(&journal.world).is_err() || !whole {
+            return;
+        }
+        let is_there = |path: &Path| path.symlink_metadata().is_ok();
+        let moved = || journal.parts.iter().any(|part| is_there(&part.path(&old)));
+        if is_there(&target) {
+            // Nothing was moved yet, or the swap was done
+            if moved() && !self.has_backup_of(&journal.world, &old) {
+                recovery.kept.push(aside.to_path_buf());
+            } else if discard(aside) {
+                recovery.removed.push(aside.to_path_buf());
+            }
+            return;
+        }
+        let undone = journal.parts.iter().rev().all(|part| {
+            let (old, target) = (part.path(&old), part.path(&target));
+            let new = part.new && (is_there(&old) || !part.old);
+            // Unpacked from an archive that is still there
+            (!new || !is_there(&target) || std::fs::remove_dir_all(&target).is_ok())
+                && (!is_there(&old) || std::fs::rename(&old, &target).is_ok())
+        });
+        if !undone {
+            recovery.kept.push(aside.to_path_buf());
+        } else if discard(aside) {
+            recovery.restored.push(journal.world.clone());
+        }
+    }
+
     fn recover_aside(&self, aside: &Path, recovery: &mut Recovery) {
+        if let Ok(journal) = std::fs::read(aside.join(JOURNAL)) {
+            // Not whole: killed while it was written, before anything was moved
+            match serde_json::from_slice(&journal) {
+                Ok(journal) => self.recover_several(aside, &journal, recovery),
+                Err(_) if entries(aside).is_some_and(|found| found.len() == 1) => {
+                    if discard(aside) {
+                        recovery.removed.push(aside.to_path_buf());
+                    }
+                }
+                Err(_) => recovery.kept.push(aside.to_path_buf()),
+            }
+            return;
+        }
         let Some(found) = entries(aside) else {
             return;
         };
@@ -157,10 +245,14 @@ impl Worlds {
             for aside in leftovers(&saves, ASIDE, true) {
                 self.recover_aside(&aside, &mut recovery);
             }
+            let ours = |name: &std::ffi::OsStr| {
+                let mut suffixes = archive::SIBLINGS.iter().map(|(suffix, _)| *suffix);
+                name == "world" || suffixes.any(|s| name == archive::part(s).trim_end_matches('/'))
+            };
             for staging in leftovers(&saves, STAGING, true) {
                 // Unpacked from an archive that is still there
                 let ours = entries(&staging)
-                    .is_some_and(|found| found.iter().all(|e| e.file_name() == "world"));
+                    .is_some_and(|found| found.iter().all(|e| ours(&e.file_name())));
                 if ours && std::fs::remove_dir_all(&staging).is_ok() {
                     recovery.removed.push(staging);
                 }

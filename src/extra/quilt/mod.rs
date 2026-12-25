@@ -4,8 +4,4 @@ mod install;
 pub use fetch_list::{fetch_list, latest};
 pub use install::install;
 
-pub(crate) const META: super::fabric_meta::MetaLoader = super::fabric_meta::MetaLoader {
-    dir: "quilt",
-    title: "Quilt",
-    api: "https://meta.quiltmc.org/v3",
-};
+pub(crate) use super::fabric_meta::QUILT as META;

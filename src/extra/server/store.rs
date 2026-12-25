@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use super::core::CoreChoice;
 use super::error::ServerError;
 use super::properties::Properties;
 use super::state::{HostLock, STATE_DIR};
@@ -149,25 +150,58 @@ impl Server {
     }
 }
 
-/// Writes `rml-server.json`, keeping the keys it does not know.
-fn write_config(dir: &Path, config: &ServerConfig) -> Result<(), ServerError> {
+/// All of `rml-server.json`, also the keys that are not in [`ServerConfig`].
+pub(super) fn read_object(dir: &Path) -> Result<Map<String, Value>, ServerError> {
     let path = dir.join(CONFIG_FILE);
-    let json_error = |source| ServerError::Json {
+    let text = std::fs::read_to_string(&path).map_err(ServerError::io(&path))?;
+    serde_json::from_str(&text).map_err(|source| ServerError::Json { path, source })
+}
+
+pub(super) fn write_object(dir: &Path, object: &Map<String, Value>) -> Result<(), ServerError> {
+    let path = dir.join(CONFIG_FILE);
+    let text = serde_json::to_string_pretty(object).map_err(|source| ServerError::Json {
         path: path.clone(),
         source,
-    };
-    let mut object: Map<String, Value> = std::fs::read(&path)
+    })?;
+    musutils::fs::write_atomic(&path, text).map_err(ServerError::io(&path))
+}
+
+/// Writes `rml-server.json`, keeping the keys it does not know.
+fn write_config(dir: &Path, config: &ServerConfig) -> Result<(), ServerError> {
+    let mut object: Map<String, Value> = std::fs::read(dir.join(CONFIG_FILE))
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default();
+    set_config(&mut object, config).map_err(|source| ServerError::Json {
+        path: dir.join(CONFIG_FILE),
+        source,
+    })?;
+    write_object(dir, &object)
+}
+
+fn set_config(object: &mut Map<String, Value>, config: &ServerConfig) -> serde_json::Result<()> {
     for key in CONFIG_KEYS {
         object.remove(key);
     }
-    if let Value::Object(fields) = serde_json::to_value(config).map_err(json_error)? {
+    if let Value::Object(fields) = serde_json::to_value(config)? {
         object.extend(fields);
     }
-    let text = serde_json::to_string_pretty(&object).map_err(json_error)?;
-    musutils::fs::write_atomic(&path, text).map_err(ServerError::io(&path))
+    Ok(())
+}
+
+/// Stores the settings and the core together.
+pub(super) fn write_choice(
+    dir: &Path,
+    config: &ServerConfig,
+    choice: &CoreChoice,
+) -> Result<(), ServerError> {
+    let mut object = read_object(dir)?;
+    set_config(&mut object, config).map_err(|source| ServerError::Json {
+        path: dir.join(CONFIG_FILE),
+        source,
+    })?;
+    choice.store(&mut object);
+    write_object(dir, &object)
 }
 
 /// The servers of one directory.
@@ -254,7 +288,21 @@ impl Servers {
         config: &ServerConfig,
         properties: &Properties,
     ) -> Result<Server, ServerError> {
+        self.create_with_core(name, config, properties, &CoreChoice::default())
+    }
+
+    /// [`Servers::create`] with a core for mods or plugins. Whether the core has the
+    /// build and supports the version is only found out by [`Servers::install`]; ask
+    /// [`super::core_builds`] before.
+    pub fn create_with_core(
+        &self,
+        name: &str,
+        config: &ServerConfig,
+        properties: &Properties,
+        core: &CoreChoice,
+    ) -> Result<Server, ServerError> {
         config.check()?;
+        core.check()?;
         properties.port()?;
         let target = self.dir(name)?;
         let wanted = name.to_lowercase();
@@ -278,6 +326,7 @@ impl Servers {
             .tempdir_in(&self.root)
             .map_err(ServerError::io(&self.root))?;
         write_config(staging.path(), config)?;
+        write_choice(staging.path(), config, core)?;
         properties.write(&staging.path().join(PROPERTIES_FILE))?;
         // Renaming onto an empty directory would silently replace it
         if target.symlink_metadata().is_ok() {
@@ -343,6 +392,7 @@ impl Server {
 
 #[cfg(test)]
 mod tests {
+    use super::super::ServerCore;
     use super::*;
 
     #[test]
@@ -358,14 +408,23 @@ mod tests {
         assert!(!server.eula_accepted().unwrap());
 
         let file = server.dir.join(CONFIG_FILE);
-        std::fs::write(&file, r#"{"version_id":"1.21.1","ram":"2G","later":[1]}"#).unwrap();
+        std::fs::write(
+            &file,
+            r#"{"version_id":"1.21.1","ram":"2G","core":"paper","core_version":"133","later":[1]}"#,
+        )
+        .unwrap();
         server.config.ram = None;
         server.config.auto_restart = true;
         servers.save(&server).unwrap();
         let stored: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
         assert_eq!(
             stored,
-            serde_json::json!({"version_id": "1.21.1", "later": [1], "auto_restart": true})
+            serde_json::json!({"version_id": "1.21.1", "core": "paper", "core_version": "133",
+                "later": [1], "auto_restart": true})
+        );
+        assert_eq!(
+            servers.core("my").unwrap(),
+            CoreChoice::new(ServerCore::Paper, Some("133"))
         );
 
         for (name, taken) in [("MY", true), ("../x", false), (".x", false), ("", false)] {

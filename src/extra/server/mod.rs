@@ -3,12 +3,14 @@
 //! which any number of clients can reach through [`Servers::status`] and
 //! [`Servers::connect`].
 //!
-//! Nothing here prints. Everything but [`Servers::install`] and [`host`] blocks.
+//! Nothing here prints. What is not `async` blocks.
 
 mod backup;
+mod change;
 mod client;
 mod console;
 mod control;
+mod core;
 mod datapacks;
 mod error;
 mod host;
@@ -22,13 +24,15 @@ mod state;
 mod store;
 
 pub use backup::{SAVE_TIMEOUT, ServerBackup};
+pub use change::{ChangeWarning, ServerChange, VersionChange};
 pub use client::{ConsoleLines, ServerClient};
+pub use core::{CoreBuild, CoreChoice, ServerCore, core_builds, default_build};
 pub use datapacks::Datapack;
 pub use error::ServerError;
 pub use host::host;
 pub use icon::ServerIcon;
 pub(crate) use install::java_in_use;
-pub use install::{ServerEvent, VersionChange};
+pub use install::{InstalledCore, ServerEvent};
 pub use players::{PlayerAction, PlayerDone, PlayerEntry, PlayerList};
 pub use properties::{Address, Properties, is_secret_property};
 pub use state::{ServerState, ServerStatus};

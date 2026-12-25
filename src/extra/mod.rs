@@ -4,7 +4,9 @@ mod dir_name;
 pub mod ely;
 #[cfg(feature = "fabric")]
 pub mod fabric;
-#[cfg(any(feature = "fabric", feature = "quilt"))]
+#[cfg(any(feature = "fabric", feature = "quilt", feature = "server"))]
+// A server needs only a part of it
+#[cfg_attr(not(any(feature = "fabric", feature = "quilt")), allow(dead_code))]
 mod fabric_meta;
 #[cfg(feature = "instances")]
 pub mod instances;
@@ -12,6 +14,8 @@ pub mod instances;
 pub mod modrinth;
 #[cfg(feature = "neoforge")]
 pub mod neoforge;
+#[cfg(any(feature = "neoforge", feature = "server"))]
+mod neoforge_meta;
 #[cfg(feature = "profiles")]
 pub mod profiles;
 #[cfg(feature = "quilt")]

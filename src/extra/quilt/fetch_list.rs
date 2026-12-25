@@ -2,6 +2,7 @@ use musutils::http::HttpError;
 
 use super::META;
 use crate::core::version::ErrorType;
+use crate::extra::fabric_meta::newest_first;
 
 /// Quilt Loader versions for a Minecraft version, newest first. A version that
 /// Quilt does not know has none.
@@ -21,19 +22,6 @@ pub fn latest(releases: &[String]) -> Option<&String> {
         .iter()
         .find(|v| !v.contains('-'))
         .or_else(|| releases.first())
-}
-
-fn newest_first(list: &mut [String]) {
-    list.sort_by_cached_key(|v| std::cmp::Reverse(order(v)));
-}
-
-/// `0.20.0-beta.9`: the numbers, then whether it is stable, then the beta.
-fn order(version: &str) -> (Vec<u64>, bool, String, u64) {
-    let (core, preview) = version.split_once('-').unwrap_or((version, ""));
-    let numbers = core.split('.').map(|n| n.parse().unwrap_or(0)).collect();
-    let (kind, number) = preview.split_once('.').unwrap_or((preview, ""));
-    let number = number.parse().unwrap_or(0);
-    (numbers, preview.is_empty(), kind.to_string(), number)
 }
 
 #[cfg(test)]

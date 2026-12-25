@@ -17,8 +17,8 @@ use common::TempDir;
 use rmlib::core::icons;
 use rmlib::extra::instances::{CleanCategory, CleanDirs, CleanOptions, Instances, plan_cleanup};
 use rmlib::extra::server::{
-    Address, PlayerAction, PlayerDone, PlayerList, Properties, Server, ServerConfig, ServerError,
-    ServerEvent, ServerIcon, ServerState, Servers, host,
+    Address, PlayerAction, PlayerDone, PlayerList, Properties, Server, ServerConfig, ServerCore,
+    ServerError, ServerEvent, ServerIcon, ServerState, Servers, host,
 };
 
 const TESTS: &[(&str, fn())] = &[
@@ -41,6 +41,14 @@ const TESTS: &[(&str, fn())] = &[
     (
         "saving_is_turned_on_again_whatever_happens",
         saving_is_turned_on_again_whatever_happens,
+    ),
+    (
+        "a_save_typed_before_is_not_that_of_the_backup",
+        a_save_typed_before_is_not_that_of_the_backup,
+    ),
+    (
+        "servers_made_from_bukkit_have_folders_beside_the_world",
+        servers_made_from_bukkit_have_folders_beside_the_world,
     ),
     ("players_are_managed", players_are_managed),
     (
@@ -1024,6 +1032,79 @@ fn a_running_server_is_backed_up_and_restored() {
     home.start();
     home.servers.connect(NAME).unwrap().stop().unwrap();
     home.ended(true);
+}
+
+/// Makes the installed server one of `core`, without its download.
+fn a_save_typed_before_is_not_that_of_the_backup() {
+    let mut home = Home::new("save_before");
+    home.mode("saves_slowly");
+    home.start();
+    home.send("save-all").unwrap();
+    home.servers
+        .backup(NAME, None, Duration::from_secs(30))
+        .unwrap();
+    saving_again(&home);
+    // Both saves were done before saving was turned on again
+    let log = std::fs::read_to_string(home.server().console_log()).unwrap();
+    let before = log.split("> save-on").next().unwrap();
+    assert_eq!(before.matches("Saved the game").count(), 2, "{log}");
+}
+
+fn set_core(home: &Home, core: &str) {
+    for (file, key) in [
+        ("rml-server.json", None),
+        ("rml-host/installed.json", Some("7")),
+    ] {
+        let path = home.path(file);
+        let mut json: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        json["core"] = core.into();
+        if let Some(build) = key {
+            json["build"] = build.into();
+        }
+        std::fs::write(&path, json.to_string()).unwrap();
+    }
+}
+
+fn servers_made_from_bukkit_have_folders_beside_the_world() {
+    let mut home = Home::new("bukkit");
+    set_core(&home, "paper");
+    home.start();
+    let status = home.servers.status(NAME).unwrap();
+    assert_eq!(status.core, ServerCore::Paper);
+    assert_eq!(status.build.as_deref(), Some("7"));
+    let started = std::fs::read_to_string(home.path("starts")).unwrap();
+    assert!(started.contains("-Dterminal.jline=false"), "{started}");
+    let nether = home.path("world_nether/DIM-1/region/r.0.0.mca");
+    common::write_file(&nether, b"first");
+    common::write_file(&home.path("world/level.dat"), b"first");
+    let made = home.servers.backup(NAME, None, WAIT).unwrap();
+    saving_again(&home);
+    assert_eq!(commands(&home), ["save-off", "save-all flush", "save-on"]);
+    home.servers.connect(NAME).unwrap().stop().unwrap();
+    home.ended(true);
+
+    std::fs::write(&nether, "second").unwrap();
+    common::write_file(&home.path("world_the_end/DIM1/region/r.0.0.mca"), b"new");
+    let done = home.servers.restore(NAME, Some(&made.backup.id)).unwrap();
+    assert!(done.untouched.is_empty());
+    assert_eq!(std::fs::read(&nether).unwrap(), b"first");
+    // There was none
+    assert!(!home.path("world_the_end").exists());
+    home.servers
+        .restore(NAME, Some(&done.replaced.unwrap().id))
+        .unwrap();
+    assert_eq!(std::fs::read(&nether).unwrap(), b"second");
+    assert!(home.path("world_the_end/DIM1/region/r.0.0.mca").is_file());
+
+    // It has no command to save
+    set_core(&home, "folia");
+    home.start();
+    let refused = home.servers.backup(NAME, None, WAIT).unwrap_err();
+    assert!(refused.to_string().contains("Folia"), "{refused}");
+    home.servers.connect(NAME).unwrap().stop().unwrap();
+    home.ended(true);
+    home.servers.backup(NAME, None, WAIT).unwrap();
 }
 
 fn saving_is_turned_on_again_whatever_happens() {
