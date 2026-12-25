@@ -9,6 +9,8 @@ mod game_handle;
 pub(crate) use game_handle::CREATE_NO_WINDOW;
 #[cfg(all(unix, feature = "instances"))]
 pub(crate) use game_handle::descendants;
+#[cfg(all(test, windows, feature = "instances"))]
+pub(crate) use game_handle::spawn_argv;
 mod get_library_group_artifact;
 mod launch_extras;
 mod launch_files;
