@@ -11,6 +11,8 @@ pub enum UpgradeKind {
     Mods,
     ResourcePacks,
     Shaders,
+    /// The plugins of a server; instances have none.
+    Plugins,
 }
 
 impl UpgradeKind {
@@ -20,12 +22,18 @@ impl UpgradeKind {
             UpgradeKind::Mods => "mods",
             UpgradeKind::ResourcePacks => "resourcepacks",
             UpgradeKind::Shaders => "shaderpacks",
+            UpgradeKind::Plugins => "plugins",
         }
+    }
+
+    /// Jars, which have dependencies.
+    pub(super) fn is_code(self) -> bool {
+        matches!(self, UpgradeKind::Mods | UpgradeKind::Plugins)
     }
 
     pub(super) fn extension(self) -> &'static str {
         match self {
-            UpgradeKind::Mods => "jar",
+            UpgradeKind::Mods | UpgradeKind::Plugins => "jar",
             UpgradeKind::ResourcePacks | UpgradeKind::Shaders => "zip",
         }
     }
@@ -37,6 +45,7 @@ impl fmt::Display for UpgradeKind {
             UpgradeKind::Mods => "mods",
             UpgradeKind::ResourcePacks => "resource packs",
             UpgradeKind::Shaders => "shaders",
+            UpgradeKind::Plugins => "plugins",
         })
     }
 }
@@ -63,7 +72,7 @@ impl Default for UpgradeOptions {
 
 /// A file as the plan saw it or as it has to be downloaded.
 #[derive(Debug, Clone)]
-pub(super) struct Download {
+pub(crate) struct Download {
     pub url: String,
     pub sha1: String,
     pub sha512: String,
@@ -79,8 +88,8 @@ pub struct ModUpgrade {
     pub project_id: String,
     pub from_version: String,
     pub to_version: String,
-    pub(super) old_sha1: String,
-    pub(super) download: Download,
+    pub(crate) old_sha1: String,
+    pub(crate) download: Download,
 }
 
 /// A required dependency that is not installed yet.
@@ -91,7 +100,7 @@ pub struct NewMod {
     pub project_id: String,
     pub version: String,
     pub needed_by: String,
-    pub(super) download: Download,
+    pub(crate) download: Download,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -136,6 +145,12 @@ pub enum Problem {
         /// The name of the project, empty if it is not known.
         title: String,
     },
+    /// The required project does not run on servers.
+    ClientOnlyDependency {
+        file: String,
+        project_id: String,
+        title: String,
+    },
     /// A required dependency is installed but disabled.
     DisabledDependency { file: String, dependency: String },
 }
@@ -158,6 +173,14 @@ impl fmt::Display for Problem {
                 }
                 f.write_str(", which cannot be installed")
             }
+            Problem::ClientOnlyDependency {
+                file,
+                project_id,
+                title,
+            } => {
+                let name = if title.is_empty() { project_id } else { title };
+                write!(f, "{file} requires {name}, which does not run on servers")
+            }
             Problem::DisabledDependency { file, dependency } => {
                 write!(f, "{file} requires {dependency}, which is disabled")
             }
@@ -170,6 +193,7 @@ impl fmt::Display for Problem {
 #[non_exhaustive]
 pub struct UpgradePlan {
     pub kind: UpgradeKind,
+    /// The name of the instance, or of the server.
     pub instance: String,
     pub game_version: String,
     /// `minecraft` for resource packs; for shaders the loaders of the installed
@@ -184,6 +208,8 @@ pub struct UpgradePlan {
     pub skipped: Vec<SkippedMod>,
     pub other_loaders: Vec<OtherLoaderDependency>,
     pub problems: Vec<Problem>,
+    /// The directory of the server it was made for; `None` for an instance.
+    pub(crate) server: Option<std::path::PathBuf>,
 }
 
 impl UpgradePlan {

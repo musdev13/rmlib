@@ -38,14 +38,17 @@ fn pack_settings(info: &MrpackInfo) -> Result<InstanceConfig, InstanceError> {
             "no minecraft version in dependencies".into(),
         ));
     };
-    // NeoForge releases for 1.20.1 carry the game version in their name
-    if minecraft == "1.20.1"
-        && let Some(loader) = &mut config.neoforge
-        && loader.starts_with("47.")
-    {
-        *loader = format!("1.20.1-{loader}");
+    if let Some(loader) = &mut config.neoforge {
+        name_neoforge(minecraft, loader);
     }
     Ok(config)
+}
+
+/// NeoForge releases for 1.20.1 carry the game version in their name.
+pub(crate) fn name_neoforge(minecraft: &str, loader: &mut String) {
+    if minecraft == "1.20.1" && loader.starts_with("47.") {
+        *loader = format!("1.20.1-{loader}");
+    }
 }
 
 impl Instances {

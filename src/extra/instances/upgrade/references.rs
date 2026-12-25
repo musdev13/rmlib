@@ -19,7 +19,7 @@ pub(super) struct References {
 
 fn settings_files(kind: UpgradeKind) -> &'static [&'static str] {
     match kind {
-        UpgradeKind::Mods => &[],
+        UpgradeKind::Mods | UpgradeKind::Plugins => &[],
         UpgradeKind::ResourcePacks => &["options.txt"],
         // OptiFine, Iris and its port to NeoForge
         UpgradeKind::Shaders => &[

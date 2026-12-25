@@ -8,6 +8,7 @@ Resource manager for locally installed Minecraft content.
 |---|---|---|
 | `resman::mods` | `resman-mods` | Scan, inspect and toggle mods. |
 | `resman::resourcepacks` | `resman-resourcepacks` | Scan and inspect resource packs. |
+| `resman::plugins` | `resman-plugins` | Scan, inspect and toggle the plugins of a server. |
 | `resman::shaders` | `resman-shaders` | Scan, inspect and toggle ZIP or folder shader packs; Modrinth lookup is optional. |
 | `resman::worlds` | `resman-worlds` | List, back up and restore the worlds of a game directory. |
 | `resman::screenshots` | `resman-screenshots` | List and delete the screenshots of a game directory. |
@@ -52,6 +53,7 @@ src/extra/resman/
 │   └── toggle.rs          # enable / disable / toggle / is_enabled
 ├── resourcepacks/         # feature = "resman-resourcepacks"
 │   └── ...
+├── plugins/               # feature = "resman-plugins"
 └── shaders/               # feature = "resman-shaders"
     ├── dto.rs             # ShaderInfo
     ├── info.rs            # info_from_path
@@ -78,6 +80,7 @@ See the submodule pages for the full API:
 
 - [resman::mods](resman-mods.md)
 - [resman::resourcepacks](resman-resourcepacks.md)
+- [resman::plugins](resman-plugins.md)
 - [resman::shaders](resman-shaders.md)
 - [resman::worlds](resman-worlds.md)
 

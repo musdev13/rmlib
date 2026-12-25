@@ -55,6 +55,8 @@ impl Servers {
         let held = Maintenance::try_take(&server.dir)?
             .ok_or_else(|| ServerError::Busy(server.name.clone()))?;
         check_orphan(&server.name, &server.dir)?;
+        // A change of its mods or plugins may have been killed
+        super::content::recover(&server.dir)?;
         Ok(held)
     }
 

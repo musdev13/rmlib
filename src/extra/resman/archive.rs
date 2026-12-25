@@ -1,22 +1,33 @@
 use std::io::{Read, Seek};
 
 // A small archive can unpack into gigabytes
+#[cfg(any(feature = "resman-mods", feature = "resman-resourcepacks"))]
 const MAX_ENTRY_SIZE: u64 = 8 * 1024 * 1024;
 
+#[cfg(any(feature = "resman-mods", feature = "resman-resourcepacks"))]
 pub(crate) fn read_entry<R: Read + Seek>(
     zip: &mut zip::ZipArchive<R>,
     name: &str,
 ) -> Option<Vec<u8>> {
+    read_entry_up_to(zip, name, MAX_ENTRY_SIZE)
+}
+
+/// `None` also for one that is larger than `limit`.
+pub(crate) fn read_entry_up_to<R: Read + Seek>(
+    zip: &mut zip::ZipArchive<R>,
+    name: &str,
+    limit: u64,
+) -> Option<Vec<u8>> {
     let mut buf = Vec::new();
     zip.by_name(name)
         .ok()?
-        .take(MAX_ENTRY_SIZE + 1)
+        .take(limit + 1)
         .read_to_end(&mut buf)
         .ok()?;
-    (buf.len() as u64 <= MAX_ENTRY_SIZE).then_some(buf)
+    (buf.len() as u64 <= limit).then_some(buf)
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(feature = "resman-mods", feature = "resman-resourcepacks")))]
 mod tests {
     use super::*;
     use std::io::{Cursor, Write};

@@ -21,6 +21,8 @@ pub use facets::{
     FacetBuilder, build_query, normalize_limit, page_to_offset, search_index_from_str,
 };
 pub use install::{MrpackInfo, install_mrpack, install_mrpack_with, read_mrpack_info};
+#[cfg(feature = "server")]
+pub(crate) use install::{PackSide, install_side};
 pub use loaders::{compatible_loaders, fallback_loaders, prefer_loader, replaces};
 pub use search::{SearchOptions, search};
 pub use update::latest_versions_from_hashes;

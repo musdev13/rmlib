@@ -28,6 +28,13 @@ pub enum UpgradeError {
     NoSuchPack(String),
     /// This build of the library lacks the feature for it.
     Unsupported(UpgradeKind),
+    /// The project does not run on servers.
+    ClientOnly {
+        project_id: String,
+        title: String,
+    },
+    /// A plan for a server; `Servers::apply_content` applies it.
+    ServerPlan,
     /// The game would overwrite the chosen packs when it closes.
     Running(String),
     /// The folder, or a settings file that names a pack, leads out of the instance.
@@ -64,6 +71,11 @@ impl fmt::Display for UpgradeError {
             UpgradeError::NoSuchMod(file) => write!(f, "no mod file named {file:?}"),
             UpgradeError::NoSuchPack(file) => write!(f, "no zipped pack named {file:?}"),
             UpgradeError::Unsupported(kind) => write!(f, "this build cannot upgrade {kind}"),
+            UpgradeError::ClientOnly { project_id, title } => {
+                let name = if title.is_empty() { project_id } else { title };
+                write!(f, "{name} does not run on servers, only on clients")
+            }
+            UpgradeError::ServerPlan => f.write_str("this plan was made for a server"),
             UpgradeError::Running(name) => write!(
                 f,
                 "instance '{name}' is running; close the game before upgrading its packs"
