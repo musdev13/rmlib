@@ -366,3 +366,24 @@ Functions that can fail return `musutils::fs::config::ConfigError`:
 
 - [Installation](../getting-started/installation.md)
 - [core::run — Paths](run/paths.md) — how these strings are used at launch time.
+
+## Sizes of the directories
+
+`core::dir_size` tells what the data takes.
+
+```rust
+pub fn data_dirs() -> Result<Vec<(DataDir, PathBuf)>, ConfigError>
+pub fn dir_size(dir: &Path, cancel: &CancellationToken) -> Option<DirSize>
+```
+
+`DataDir` is `Versions`, `Assets`, `Libraries`, `Runtimes`, `Instances` or `Servers`. `DirSize` has `bytes` (file lengths), `files` and `unreadable` (entries that could not be read and are left out). Links inside the directory are not followed; a missing directory is empty. It blocks: run it on a blocking thread, and cancel the token to get `None`.
+
+```rust
+use rmlib::core::{cancellation::CancellationToken, dir_size::{data_dirs, dir_size}};
+
+let cancel = CancellationToken::new();
+for (kind, dir) in data_dirs()? {
+    let Some(size) = dir_size(&dir, &cancel) else { break };
+    println!("{kind:?}: {} bytes in {} files", size.bytes, size.files);
+}
+```
