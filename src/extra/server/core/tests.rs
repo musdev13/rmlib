@@ -504,7 +504,29 @@ async fn a_core_is_changed_with_all_that_belongs_to_it() {
     write("mods/a.jar");
     write("mods/config.txt");
 
-    let done = home.change(change(ServerCore::Paper)).await.unwrap();
+    // Another Java given with the change is the one it is made with
+    let java = server.config.java.clone();
+    let mut lost = home.servers.get("my").unwrap();
+    lost.config.java = Some(home.tmp.path().join("gone/java"));
+    home.servers.save(&lost).unwrap();
+    assert!(home.change(change(ServerCore::Paper)).await.is_err());
+    let mut to_paper = change(ServerCore::Paper);
+    to_paper.java = Some(java.clone());
+    // What is saved meanwhile stays
+    let events = |event: ServerEvent| {
+        if matches!(event, ServerEvent::ChosenBuild { .. }) {
+            let mut other = home.servers.get("my").unwrap();
+            other.config.ram = Some("3G".into());
+            home.servers.save(&other).unwrap();
+        }
+    };
+    let done = home
+        .servers
+        .change_from(&home.context, "my", &to_paper, &events)
+        .await
+        .unwrap();
+    let config = home.servers.get("my").unwrap().config;
+    assert_eq!((config.java, config.ram), (java, Some("3G".into())));
     assert_eq!(
         (done.from_core, done.to_core),
         (ServerCore::Vanilla, ServerCore::Paper)

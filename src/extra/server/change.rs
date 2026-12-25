@@ -9,7 +9,7 @@ use super::error::ServerError;
 use super::install::{
     Context, Events, Installed, ServerEvent, Wanted, is_downgrade, is_installed, prepare,
 };
-use super::store::{Servers, write_choice};
+use super::store::{Server, Servers, write_choice};
 use crate::extra::resman::worlds::{BackupInfo, BackupOptions, BackupReason};
 
 /// What [`Servers::change`] is to change; the rest stays.
@@ -25,6 +25,9 @@ pub struct ServerChange {
     pub build: Option<String>,
     /// Without it a Minecraft version that is not newer is refused.
     pub allow_downgrade: bool,
+    /// The Java of the settings, or `None` in it for the one the version needs. The
+    /// change is made with it, and it is stored if that succeeds.
+    pub java: Option<Option<PathBuf>>,
 }
 
 /// What [`Servers::change`] and [`Servers::change_version`] did.
@@ -161,6 +164,9 @@ impl Servers {
         let _stopped = self.stopped(&server)?;
         // Read again: it may have been changed before it was held
         server = self.get(name)?;
+        if let Some(java) = &change.java {
+            server.config.java.clone_from(java);
+        }
         let current = server.core()?;
         let from = server.config.version_id.clone();
         let to = change.version.clone().unwrap_or_else(|| from.clone());
@@ -198,13 +204,22 @@ impl Servers {
                 Some(found.build.id)
             }
         };
+        // Read again: other settings may have been saved during the downloads
+        let store = |server: &Server| {
+            let mut config = self.get(name)?.config;
+            config.version_id.clone_from(&to);
+            if let Some(java) = &change.java {
+                config.java.clone_from(java);
+            }
+            write_choice(&server.dir, &config, &choice)
+        };
         let exactly = CoreChoice {
             core,
             build: build.clone(),
         };
         if is_installed(&server, &to, &exactly).await {
             // Only whether the build is chosen can still differ
-            write_choice(&server.dir, &config, &choice)?;
+            store(&server)?;
             return Ok(VersionChange {
                 from,
                 to,
@@ -247,7 +262,7 @@ impl Servers {
             None
         };
         let stable = staged.installed.stable;
-        staged.commit(&server, || write_choice(&server.dir, &config, &choice))?;
+        staged.commit(&server, || store(&server))?;
         Ok(VersionChange {
             from,
             to,
