@@ -1,7 +1,13 @@
-#[cfg(any(feature = "resman-mods", feature = "resman-resourcepacks"))]
+#[cfg(any(
+    feature = "resman-mods",
+    feature = "resman-resourcepacks",
+    feature = "resman-plugins"
+))]
 mod archive;
 #[cfg(feature = "resman-mods")]
 pub mod mods;
+#[cfg(feature = "resman-plugins")]
+pub mod plugins;
 #[cfg(feature = "resman-resourcepacks")]
 pub mod resourcepacks;
 #[cfg(feature = "resman-screenshots")]
@@ -10,7 +16,11 @@ pub mod screenshots;
 pub mod servers;
 #[cfg(feature = "resman-shaders")]
 pub mod shaders;
-#[cfg(any(feature = "resman-mods", feature = "resman-resourcepacks"))]
+#[cfg(any(
+    feature = "resman-mods",
+    feature = "resman-resourcepacks",
+    feature = "resman-plugins"
+))]
 mod toggle;
 #[cfg(feature = "resman-worlds")]
 pub mod worlds;

@@ -62,6 +62,7 @@ nav:
       - resman: pages/extra/resman.md
       - resman::mods: pages/extra/resman-mods.md
       - resman::resourcepacks: pages/extra/resman-resourcepacks.md
+      - resman::plugins: pages/extra/resman-plugins.md
       - resman::shaders: pages/extra/resman-shaders.md
       - resman::worlds: pages/extra/resman-worlds.md
       - resman::screenshots: pages/extra/resman-screenshots.md

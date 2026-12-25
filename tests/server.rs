@@ -1176,7 +1176,10 @@ fn players_are_managed() {
     assert!(act(&home, PlayerAction::Ban, "Steve", Some("x\nop Eve")).is_err());
     let sent = act(&home, PlayerAction::Kick, "Steve", Some("bye now")).unwrap();
     assert!(matches!(sent, PlayerDone::Sent(_)));
-    until("not sent", || home.path("commands").is_file());
+    // The file is there a moment before the line in it
+    until("not sent", || {
+        std::fs::read_to_string(home.path("commands")).is_ok_and(|text| text.ends_with('\n'))
+    });
     assert_eq!(commands(&home), ["kick Steve bye now"]);
     home.servers.connect(NAME).unwrap().stop().unwrap();
     home.ended(true);

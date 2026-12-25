@@ -4,6 +4,10 @@ use std::path::{Path, PathBuf};
 use super::{EULA_URL, ServerCore};
 use crate::core::version::ErrorType;
 use crate::extra::instances::InstanceError;
+#[cfg(feature = "modrinth")]
+use crate::extra::instances::UpgradeError;
+#[cfg(feature = "modrinth")]
+use crate::extra::modrinth::ModrinthError;
 use crate::extra::resman::worlds::WorldError;
 
 #[derive(Debug)]
@@ -66,6 +70,15 @@ pub enum ServerError {
         from: String,
         to: String,
     },
+    /// The server is vanilla, which loads no mods or plugins.
+    NoContent(String),
+    /// A modpack that cannot become a server.
+    Pack(String),
+    /// Planning or applying a change of mods or plugins.
+    #[cfg(feature = "modrinth")]
+    Content(Box<UpgradeError>),
+    #[cfg(feature = "modrinth")]
+    Modrinth(ModrinthError),
     World(WorldError),
     /// The core has nothing for this Minecraft version, or not this `build`.
     NoCoreBuild {
@@ -166,6 +179,15 @@ impl fmt::Display for ServerError {
                 "Minecraft {to} is not newer than {from}: an older version may damage the world"
             ),
             ServerError::World(e) => write!(f, "{e}"),
+            ServerError::NoContent(name) => write!(
+                f,
+                "server '{name}' is vanilla, which loads no mods or plugins: choose a core first"
+            ),
+            ServerError::Pack(reason) => write!(f, "modpack: {reason}"),
+            #[cfg(feature = "modrinth")]
+            ServerError::Content(e) => write!(f, "{e}"),
+            #[cfg(feature = "modrinth")]
+            ServerError::Modrinth(e) => write!(f, "{e}"),
             ServerError::NoCoreBuild {
                 core,
                 version,
@@ -191,6 +213,10 @@ impl std::error::Error for ServerError {
             ServerError::Config(e) => Some(e),
             ServerError::Version(e) => Some(e),
             ServerError::World(e) => Some(e),
+            #[cfg(feature = "modrinth")]
+            ServerError::Content(e) => Some(e.as_ref()),
+            #[cfg(feature = "modrinth")]
+            ServerError::Modrinth(e) => Some(e),
             _ => None,
         }
     }
@@ -199,6 +225,20 @@ impl std::error::Error for ServerError {
 impl From<musutils::fs::config::ConfigError> for ServerError {
     fn from(e: musutils::fs::config::ConfigError) -> Self {
         ServerError::Config(e)
+    }
+}
+
+#[cfg(feature = "modrinth")]
+impl From<UpgradeError> for ServerError {
+    fn from(e: UpgradeError) -> Self {
+        ServerError::Content(Box::new(e))
+    }
+}
+
+#[cfg(feature = "modrinth")]
+impl From<ModrinthError> for ServerError {
+    fn from(e: ModrinthError) -> Self {
+        ServerError::Modrinth(e)
     }
 }
 

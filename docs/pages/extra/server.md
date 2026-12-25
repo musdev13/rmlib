@@ -116,6 +116,7 @@ Paper, Folia and Purpur keep the Nether and End beside the world, in `<world>_ne
 | `core` | The core; `None` keeps the current one |
 | `build` | The build; `None` is the newest stable one, also if the server has an older build |
 | `allow_downgrade` | Without it an older Minecraft version is `ServerError::Downgrade`. Going by the release times of Mojang (`is_downgrade`) |
+| `java` | Another Java to make the change with, stored if it succeeds; `Some(None)` is the one the version needs |
 
 An empty `ServerChange` updates the server: with nothing to change but a newer build, this is how to update a core.
 
@@ -187,6 +188,28 @@ The process listens on 127.0.0.1 at a random port. Port and a random 256-bit key
 ```
 
 The answer has `"ok": true` and the fields of the result, or `"ok": false` and an `error`.
+
+## Mods and plugins
+
+With the feature `modrinth`. Files go to `ServerCore::content_dir()`: `mods` or `plugins`. A vanilla server is refused with `NoContent`.
+
+| `Servers` | |
+|---|---|
+| `plan_content_install(name, project_ids, channel)` | The newest versions for the Minecraft version and core of the server, with the dependencies they require. Takes IDs, not slugs |
+| `plan_content_version_install(name, project_id, version_id)` | This version; another one that is installed is replaced |
+| `plan_content_upgrade(name, files, channel)` | All files if none are named |
+| `apply_content(&plan, ignore_problems, on_event)` | Of a stopped server. Downloads and checks everything first, then changes the directory; a failure puts it back |
+| `recover_content(name)` | Undoes a change that was killed. Starting, and every other change, does it too |
+
+Plans are the [`UpgradePlan`](instances-snapshots.md) of instances and change nothing. A project that Modrinth marks as unsupported on servers is an error (`UpgradeError::ClientOnly`); as a dependency it is a problem of the plan, which blocks `apply_content` unless `ignore_problems` is set.
+
+`ContentReport::replaced` is where the replaced files are kept, `rml-host/replaced`, until the next change that replaces something. The data directories of plugins are not touched.
+
+## Modpacks
+
+`Servers::import_mrpack(archive, name, on_progress)` makes a server of an `.mrpack`: its Minecraft version, its loader as the core, the files that are not only for the client, `overrides` and then `server-overrides`. Accept the EULA and call `install` afterwards.
+
+The `server.properties` of the pack is kept, but address, port and `online-mode` are those of a new server, and RCON and the management server are turned off. A pack that brings `rml-server.json`, `rml-host`, `eula.txt` or `server.jar` is refused.
 
 ## Icon
 

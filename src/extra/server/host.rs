@@ -42,6 +42,7 @@ pub async fn host(servers: &Servers, name: &str) -> Result<(), ServerError> {
         .ok_or_else(|| ServerError::AlreadyRunning(name.to_string()))?;
     // From here on, so that none ends this process while Java runs
     let signals = Signals::new().map_err(ServerError::io(&server.dir))?;
+    super::content::recover(&server.dir)?;
     // Left by a killed process
     let control = server.state_file(CONTROL);
     let _ = std::fs::remove_file(&control);

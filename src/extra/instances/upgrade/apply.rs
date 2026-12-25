@@ -19,16 +19,16 @@ const STAGING_PREFIX: &str = "upgrade-";
 type Events<'a> = &'a (dyn Fn(UpgradeEvent) + Send + Sync);
 
 /// A verified download and where it goes.
-pub(super) struct Staged {
+pub(crate) struct Staged {
     /// The file it replaces.
     pub old: Option<String>,
     pub name: String,
-    staged: PathBuf,
+    pub(crate) staged: PathBuf,
     #[cfg(feature = "resman-mods")]
     pub sha1: String,
 }
 
-fn check_unchanged(dir: &Path, plan: &UpgradePlan) -> Result<(), UpgradeError> {
+pub(crate) fn check_unchanged(dir: &Path, plan: &UpgradePlan) -> Result<(), UpgradeError> {
     for upgrade in &plan.upgrades {
         let path = dir.join(&upgrade.file);
         if path.is_symlink() || !hash::sha1_file(&path).is_ok_and(|h| h == upgrade.old_sha1) {
@@ -76,7 +76,7 @@ fn remove_leftovers(store: &Path) {
     }
 }
 
-async fn stage(
+pub(crate) async fn stage(
     plan: &UpgradePlan,
     staging: &Path,
     on_event: Events<'_>,
@@ -124,6 +124,9 @@ impl Instances {
         ignore_problems: bool,
         on_event: impl Fn(UpgradeEvent) + Send + Sync,
     ) -> Result<UpgradeReport, UpgradeError> {
+        if plan.server.is_some() {
+            return Err(UpgradeError::ServerPlan);
+        }
         if !plan.problems.is_empty() && !ignore_problems {
             return Err(UpgradeError::Blocked(plan.problems.clone()));
         }

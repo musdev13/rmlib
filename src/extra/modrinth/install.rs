@@ -662,6 +662,26 @@ pub async fn install_mrpack_with(
     game_dir: &Path,
     on_progress: impl Fn(usize, usize) + Send + Sync,
 ) -> Result<Vec<PathBuf>, ModrinthError> {
+    install_side(archive, game_dir, PackSide::Client, &[], &on_progress).await
+}
+
+/// Who a pack is installed for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PackSide {
+    Client,
+    #[cfg(feature = "server")]
+    Server,
+}
+
+/// [`install_mrpack_with`] for one side. A pack with a path that begins with a
+/// name in `reserved` is refused before anything is downloaded.
+pub(crate) async fn install_side(
+    archive: &Path,
+    game_dir: &Path,
+    side: PackSide,
+    reserved: &[&str],
+    on_progress: &(dyn Fn(usize, usize) + Send + Sync),
+) -> Result<Vec<PathBuf>, ModrinthError> {
     use serde::Deserialize;
     use std::io::Read;
 
@@ -680,6 +700,8 @@ pub async fn install_mrpack_with(
     #[derive(Deserialize)]
     struct Env {
         client: Option<String>,
+        #[cfg(feature = "server")]
+        server: Option<String>,
     }
     fn safe_path(raw: &str) -> Result<PathBuf, ModrinthError> {
         let p = Path::new(raw);
@@ -709,10 +731,16 @@ pub async fn install_mrpack_with(
     let mut jobs: Vec<PackJob> = Vec::new();
     let mut seen = HashSet::new();
     for entry in manifest.files {
-        if entry.env.as_ref().and_then(|e| e.client.as_deref()) == Some("unsupported") {
+        let support = entry.env.as_ref().and_then(|env| match side {
+            PackSide::Client => env.client.as_deref(),
+            #[cfg(feature = "server")]
+            PackSide::Server => env.server.as_deref(),
+        });
+        if support == Some("unsupported") {
             continue;
         }
         let relative = safe_path(&entry.path)?;
+        check_reserved(&relative, reserved)?;
         // Windows and macOS ignore case; components also drop `//` and `/./`
         let key = relative
             .components()
@@ -751,11 +779,15 @@ pub async fn install_mrpack_with(
     }
 
     let prefix = safe_path(manifest.overrides.as_deref().unwrap_or("overrides"))?;
-    let client_prefix = PathBuf::from("client-overrides");
-    // Order matters: a client override replaces a common one
+    let side_prefix = PathBuf::from(match side {
+        PackSide::Client => "client-overrides",
+        #[cfg(feature = "server")]
+        PackSide::Server => "server-overrides",
+    });
+    // Order matters: an override of the side replaces a common one
     let mut prefixes = vec![&prefix];
-    if prefix != client_prefix {
-        prefixes.push(&client_prefix);
+    if prefix != side_prefix {
+        prefixes.push(&side_prefix);
     }
     let mut overrides = Vec::new();
     for prefix in prefixes {
@@ -770,12 +802,14 @@ pub async fn install_mrpack_with(
             if relative.as_os_str().is_empty() {
                 continue;
             }
-            let target = game_dir.join(safe_path(&relative.to_string_lossy())?);
+            let relative = safe_path(&relative.to_string_lossy())?;
+            check_reserved(&relative, reserved)?;
+            let target = game_dir.join(relative);
             overrides.push((i, target));
         }
     }
 
-    download_pack(jobs, &on_progress).await?;
+    download_pack(jobs, on_progress).await?;
 
     for (i, target) in overrides {
         let mut entry = zip.by_index(i).map_err(zip_error)?;
@@ -794,6 +828,19 @@ pub async fn install_mrpack_with(
         }
     }
     Ok(installed)
+}
+
+fn check_reserved(path: &Path, reserved: &[&str]) -> Result<(), ModrinthError> {
+    let first = path.components().next().map(|c| c.as_os_str());
+    let first = first.unwrap_or_default().to_string_lossy();
+    // Windows drops dots and spaces at the end, and ignores case
+    let first = first.trim_end_matches(['.', ' ']);
+    if reserved.iter().any(|name| first.eq_ignore_ascii_case(name)) {
+        return Err(ModrinthError::InvalidArgument(format!(
+            "the pack must not bring {first}"
+        )));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

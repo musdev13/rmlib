@@ -9,6 +9,9 @@ mod backup;
 mod change;
 mod client;
 mod console;
+mod content;
+#[cfg(feature = "modrinth")]
+mod content_plan;
 mod control;
 mod core;
 mod datapacks;
@@ -17,6 +20,8 @@ mod host;
 mod icon;
 mod install;
 mod log_line;
+#[cfg(feature = "modrinth")]
+mod mrpack;
 mod players;
 mod process;
 mod properties;
@@ -26,6 +31,8 @@ mod store;
 pub use backup::{SAVE_TIMEOUT, ServerBackup};
 pub use change::{ChangeWarning, ServerChange, VersionChange};
 pub use client::{ConsoleLines, ServerClient};
+#[cfg(feature = "modrinth")]
+pub use content_plan::ContentReport;
 pub use core::{CoreBuild, CoreChoice, ServerCore, core_builds, default_build};
 pub use datapacks::Datapack;
 pub use error::ServerError;
@@ -33,6 +40,8 @@ pub use host::host;
 pub use icon::ServerIcon;
 pub(crate) use install::java_in_use;
 pub use install::{InstalledCore, ServerEvent};
+#[cfg(feature = "modrinth")]
+pub use mrpack::ServerPackImport;
 pub use players::{PlayerAction, PlayerDone, PlayerEntry, PlayerList};
 pub use properties::{Address, Properties, is_secret_property};
 pub use state::{ServerState, ServerStatus};

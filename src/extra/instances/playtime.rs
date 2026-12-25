@@ -141,7 +141,8 @@ fn records(dir: &Path) -> Vec<(PathBuf, PathBuf, Record)> {
         any(
             feature = "resman-mods",
             feature = "resman-resourcepacks",
-            feature = "resman-shaders"
+            feature = "resman-shaders",
+            feature = "server"
         )
     )
 ))]

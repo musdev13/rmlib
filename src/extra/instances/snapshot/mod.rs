@@ -20,7 +20,8 @@ pub use store::{KEEP_AUTOMATIC, Snapshots};
     any(
         feature = "resman-mods",
         feature = "resman-resourcepacks",
-        feature = "resman-shaders"
+        feature = "resman-shaders",
+        feature = "server"
     )
 ))]
 pub(crate) use store::{Locked, TransactionError};

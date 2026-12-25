@@ -30,6 +30,12 @@ fn release(version: &Version) -> Vec<String> {
         .to_lowercase()
         .replace(QUILT, " ")
         .replace("fabric", " ")
+        // Loaders of plugins
+        .replace("paper", " ")
+        .replace("spigot", " ")
+        .replace("bukkit", " ")
+        .replace("purpur", " ")
+        .replace("folia", " ")
         .split(|c: char| !c.is_alphanumeric())
         .filter(|part| !part.is_empty())
         .map(str::to_string)

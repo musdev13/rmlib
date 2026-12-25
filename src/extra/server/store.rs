@@ -11,7 +11,7 @@ use crate::extra::dir_name::problem;
 use crate::extra::resman::worlds::Worlds;
 
 pub(super) const CONFIG_FILE: &str = "rml-server.json";
-const PROPERTIES_FILE: &str = "server.properties";
+pub(super) const PROPERTIES_FILE: &str = "server.properties";
 const EULA_FILE: &str = "eula.txt";
 const STAGING_PREFIX: &str = ".rml-tmp-";
 const TRASH_PREFIX: &str = ".rml-del-";
@@ -304,15 +304,30 @@ impl Servers {
         config.check()?;
         core.check()?;
         properties.port()?;
-        let target = self.dir(name)?;
+        self.check_free(name)?;
+        let staging = self.staging()?;
+        write_config(staging.path(), config)?;
+        write_choice(staging.path(), config, core)?;
+        properties.write(&staging.path().join(PROPERTIES_FILE))?;
+        self.commit(staging, name)
+    }
+
+    /// That `name` is valid and no other server or file has it.
+    pub(super) fn check_free(&self, name: &str) -> Result<(), ServerError> {
+        self.dir(name)?;
         let wanted = name.to_lowercase();
-        if let Some(existing) = self
+        match self
             .entries()?
             .into_iter()
             .find(|entry| entry.to_lowercase() == wanted)
         {
-            return Err(ServerError::AlreadyExists(existing));
+            Some(existing) => Err(ServerError::AlreadyExists(existing)),
+            None => Ok(()),
         }
+    }
+
+    /// Where a new server is put together, out of the way until [`Servers::commit`].
+    pub(super) fn staging(&self) -> Result<tempfile::TempDir, ServerError> {
         std::fs::create_dir_all(&self.root).map_err(ServerError::io(&self.root))?;
         let mut builder = tempfile::Builder::new();
         builder.prefix(STAGING_PREFIX);
@@ -322,12 +337,17 @@ impl Servers {
             use std::os::unix::fs::PermissionsExt;
             builder.permissions(std::fs::Permissions::from_mode(0o777));
         }
-        let staging = builder
+        builder
             .tempdir_in(&self.root)
-            .map_err(ServerError::io(&self.root))?;
-        write_config(staging.path(), config)?;
-        write_choice(staging.path(), config, core)?;
-        properties.write(&staging.path().join(PROPERTIES_FILE))?;
+            .map_err(ServerError::io(&self.root))
+    }
+
+    pub(super) fn commit(
+        &self,
+        staging: tempfile::TempDir,
+        name: &str,
+    ) -> Result<Server, ServerError> {
+        let target = self.dir(name)?;
         // Renaming onto an empty directory would silently replace it
         if target.symlink_metadata().is_ok() {
             return Err(ServerError::AlreadyExists(name.to_string()));
