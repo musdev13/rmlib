@@ -17,7 +17,7 @@ let report = snapshots.rollback(plan.target.id, |event| eprintln!("{event:?}"))?
 | `Snapshots` method | Notes |
 |---|---|
 | `create(message, on_event)` | A manual snapshot |
-| `list()` | Oldest first, as `SnapshotInfo` |
+| `list()` | Oldest first, as `SnapshotInfo`; one whose manifest cannot be read is left out, and no stored file is removed while it is there |
 | `plan_rollback(id)` | The `Change`s a rollback would make; `None` picks the newest snapshot |
 | `rollback(id, on_event)` | Restores a snapshot; disabled mods (`.disabled`) come back disabled |
 | `delete(id, on_event)` | Also frees the files no other snapshot uses |

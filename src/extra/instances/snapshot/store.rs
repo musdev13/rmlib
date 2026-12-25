@@ -165,12 +165,11 @@ impl Snapshots {
         Ok(manifest)
     }
 
-    /// Oldest first.
+    /// Oldest first. A snapshot whose manifest cannot be read is left out; its file
+    /// stays, and while it does no stored file is removed.
     pub fn list(&self) -> Result<Vec<SnapshotInfo>, SnapshotError> {
-        self.ids()?
-            .into_iter()
-            .map(|id| self.manifest(id).map(|m| m.info()))
-            .collect()
+        let readable = |id| self.manifest(id).ok().map(|m| m.info());
+        Ok(self.ids()?.into_iter().filter_map(readable).collect())
     }
 
     pub(crate) fn lock(&self) -> Result<Locked<'_>, SnapshotError> {

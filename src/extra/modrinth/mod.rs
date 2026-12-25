@@ -23,12 +23,12 @@ pub use facets::{
 #[cfg(feature = "server")]
 pub(crate) use install::install_side;
 #[cfg(feature = "instances")]
-#[cfg(feature = "instances")]
 pub(crate) use install::server_only_files;
 pub use install::{
     MrpackFile, MrpackInfo, install_mrpack, install_mrpack_with, install_mrpack_without,
     read_mrpack_files, read_mrpack_info,
 };
+#[cfg(feature = "instances")]
 pub(crate) use install::{Pack, PackJob, PackSide, download_pack, skip_files, with_slashes};
 pub use loaders::{compatible_loaders, fallback_loaders, prefer_loader, replaces};
 pub use search::{SearchOptions, search};
