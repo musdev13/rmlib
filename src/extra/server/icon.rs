@@ -7,7 +7,7 @@ use serde_json::{Map, Value};
 use sha1::{Digest, Sha1};
 
 use super::error::ServerError;
-use super::store::{CONFIG_FILE, Servers};
+use super::store::{CONFIG_FILE, Servers, read_object, write_object};
 use crate::core::icons;
 
 const KEY: &str = "icon";
@@ -28,21 +28,6 @@ pub enum ServerIcon {
     WrongSize,
     /// No icon, or [`icons::UNKNOWN`]: there is no copy.
     NothingToCopy,
-}
-
-fn read(dir: &Path) -> Result<Map<String, Value>, ServerError> {
-    let path = dir.join(CONFIG_FILE);
-    let text = std::fs::read_to_string(&path).map_err(ServerError::io(&path))?;
-    serde_json::from_str(&text).map_err(|source| ServerError::Json { path, source })
-}
-
-fn write(dir: &Path, object: &Map<String, Value>) -> Result<(), ServerError> {
-    let path = dir.join(CONFIG_FILE);
-    let text = serde_json::to_string_pretty(object).map_err(|source| ServerError::Json {
-        path: path.clone(),
-        source,
-    })?;
-    musutils::fs::write_atomic(&path, text).map_err(ServerError::io(&path))
 }
 
 fn icon_of(object: &Map<String, Value>) -> Result<Option<String>, ServerError> {
@@ -103,7 +88,7 @@ fn present(path: &Path, written: Option<&str>) -> Result<Present, ServerError> {
 impl Servers {
     /// The name of the chosen icon; its file may be gone.
     pub fn icon(&self, name: &str) -> Result<Option<String>, ServerError> {
-        icon_of(&read(&self.get(name)?.dir)?)
+        icon_of(&read_object(&self.get(name)?.dir)?)
     }
 
     /// The picture of the server: the chosen icon, else its `server-icon.png`, else
@@ -111,7 +96,7 @@ impl Servers {
     /// name counts as none.
     pub fn icon_path(&self, name: &str) -> Result<Option<PathBuf>, ServerError> {
         let dir = self.get(name)?.dir;
-        let chosen = icon_of(&read(&dir)?).unwrap_or_default();
+        let chosen = icon_of(&read_object(&dir)?).unwrap_or_default();
         Ok(icons::resolve(chosen.as_deref(), Some(&dir.join(PICTURE))))
     }
 
@@ -128,7 +113,7 @@ impl Servers {
             None => None,
         };
         let dir = self.get(name)?.dir;
-        let mut object = read(&dir)?;
+        let mut object = read_object(&dir)?;
         let target = dir.join(PICTURE);
         let old = object.remove(HASH_KEY);
         let present = present(&target, old.as_ref().and_then(Value::as_str))?;
@@ -155,19 +140,19 @@ impl Servers {
             if present == Present::Ours {
                 std::fs::remove_file(&target).map_err(ServerError::io(&target))?;
             }
-            write(&dir, &object)?;
+            write_object(&dir, &object)?;
             return Ok(outcome);
         };
         // The hash first: a copy without it would pass for the user's
         object.insert(HASH_KEY.into(), hash(&bytes).into());
-        write(&dir, &object)?;
+        write_object(&dir, &object)?;
         if let Err(e) = musutils::fs::write_atomic(&target, bytes) {
             // The old copy stays ours
             match old {
                 Some(old) => object.insert(HASH_KEY.into(), old),
                 None => object.remove(HASH_KEY),
             };
-            write(&dir, &object)?;
+            write_object(&dir, &object)?;
             return Err(ServerError::io(&target)(e));
         }
         Ok(outcome)

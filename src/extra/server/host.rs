@@ -113,10 +113,14 @@ impl Run<'_> {
     async fn all(mut self, control: &Path) -> Result<(), ServerError> {
         let properties = self.server.properties()?;
         let version = self.server.config.version_id.clone();
+        let choice = self.server.core()?;
+        let build = self.server.installed_build(&choice);
         let (address, port) = (properties.address().to_string(), properties.port()?);
         self.host.update(|inner| {
             inner.status.state = ServerState::Starting;
             inner.status.version = version;
+            inner.status.core = choice.core;
+            inner.status.build = build;
             inner.status.address = address;
             inner.status.port = port;
         });

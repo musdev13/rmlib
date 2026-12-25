@@ -20,6 +20,7 @@ musutils = { version = "0.9", path = "../musutils", features = ["fs", "http", "o
 clap = { optional=true, version = "4.6", features = ["derive"] }
 zip = "9.1"
 sha1 = "0.11.0"
+md-5 = { version = "0.11", optional = true }
 sha2 = "0.10"
 flate2 = "1.1"
 base64 = { version = "0.23", optional = true }
@@ -85,5 +86,5 @@ resman-shaders = ["resman"]
 resman-worlds = ["resman", "dep:libc"]
 resman-screenshots = ["resman"]
 resman-servers = ["resman", "dep:base64"]
-server = ["instances", "resman-worlds", "tokio/net", "tokio/signal", "dep:libc", "dep:windows-sys"]
+server = ["instances", "resman-worlds", "tokio/net", "tokio/signal", "dep:libc", "dep:windows-sys", "dep:md-5"]
 ffi = ["core"]

@@ -62,7 +62,7 @@ Named instances: a game directory per name with its own `rml.json`, installed an
 
 ### `server`
 
-Minecraft servers of one's own: creating them, their settings and files, a background process that runs them, and a client to control it. Implies `instances` (for Java) and `resman-worlds`. Not to be confused with `resman-servers`, the multiplayer list of the game. See [server](../extra/server.md).
+Minecraft servers of one's own, vanilla or with a core (Fabric, Quilt, NeoForge, Paper, Folia, Purpur): creating them, their settings and files, changing version or core, a background process that runs them, and a client to control it. Implies `instances` (for Java) and `resman-worlds`. Not to be confused with `resman-servers`, the multiplayer list of the game. See [server](../extra/server.md).
 
 ### `modrinth`
 

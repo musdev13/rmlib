@@ -9,6 +9,7 @@ use tokio::time::{Instant, timeout};
 
 use super::client::ServerClient;
 use super::control::{Host, Op};
+use super::core::ServerCore;
 use super::error::ServerError;
 use super::log_line::{self, Event};
 use super::state::{HostLock, Maintenance, ServerState, check_orphan};
@@ -58,7 +59,8 @@ impl Servers {
     }
 
     /// Backs up the world, also of a running server, and then keeps only the `keep`
-    /// newest backups if that is given. `wait` is how long a running server may take
+    /// newest backups if that is given. A running Folia is refused: it has no
+    /// `save-all`. `wait` is how long a running server may take
     /// to save, usually [`SAVE_TIMEOUT`].
     pub fn backup(
         &self,
@@ -153,10 +155,22 @@ impl Host {
             if inner.status.state != ServerState::Running {
                 return Err("the server is not ready: try again when it runs".into());
             }
+            if inner.status.core == ServerCore::Folia {
+                return Err(
+                    "Folia cannot save its world when asked to: stop the server to back it up"
+                        .into(),
+                );
+            }
             (inner.status.pid, inner.console.last())
         };
         let mut was_off = false;
-        let saved = match self.type_line("save-off").await {
+        let save = if self.flush {
+            "save-all flush"
+        } else {
+            "save-all"
+        };
+        // As one, so that no command of a client gets between them
+        let saved = match self.type_lines(&["save-off", save]).await {
             Ok(()) => self.save(cursor, wait, &mut was_off).await,
             failed => failed,
         };
@@ -166,7 +180,7 @@ impl Host {
         };
         // Whatever happened; a server that ended has nothing left to turn on
         if !was_off && self.lock().status.pid == pid {
-            let on = self.type_line("save-on").await;
+            let on = self.type_lines(&["save-on"]).await;
             if let (Err(e), Ok(_)) = (on, &made) {
                 return Err(format!("the backup was made, but saving is still off: {e}"));
             }
@@ -177,31 +191,31 @@ impl Host {
         })
     }
 
-    async fn type_line(&self, command: &str) -> Result<(), String> {
+    async fn type_lines(&self, commands: &[&str]) -> Result<(), String> {
         let input = self.lock().input.clone();
         let input = input.ok_or("the server is not running now")?;
-        match timeout(TYPE_TIME, input.send(command.to_string())).await {
+        match timeout(TYPE_TIME, input.send(commands.join("\n"))).await {
             Ok(Ok(())) => {
-                self.update(|inner| inner.console.push(format!("> {command}")));
+                self.update(|inner| {
+                    for command in commands {
+                        inner.console.push(format!("> {command}"));
+                    }
+                });
                 Ok(())
             }
             _ => Err("the server does not read its commands".into()),
         }
     }
 
-    /// Has the world written and waits until the server says that it is.
+    /// Waits until the server says that the world is written.
     async fn save(
         &self,
         mut cursor: u64,
         wait: Duration,
         was_off: &mut bool,
     ) -> Result<(), String> {
-        let command = if self.flush {
-            "save-all flush"
-        } else {
-            "save-all"
-        };
-        self.type_line(command).await?;
+        // Until saving is off, "saved" is the answer to an earlier command
+        let mut off = false;
         let until = Instant::now() + wait;
         loop {
             let left = until.saturating_duration_since(Instant::now());
@@ -210,8 +224,9 @@ impl Host {
             let lines = found["lines"].as_array().into_iter().flatten();
             for line in lines.filter_map(|line| line.as_str()) {
                 match log_line::event(line) {
-                    Some(Event::SavingWasOff) => *was_off = true,
-                    Some(Event::Saved) => return Ok(()),
+                    Some(Event::SavingOff) => off = true,
+                    Some(Event::SavingWasOff) => (off, *was_off) = (true, true),
+                    Some(Event::Saved) if off => return Ok(()),
                     _ => {}
                 }
             }

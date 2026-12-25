@@ -12,6 +12,7 @@ use std::time::Duration;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+use super::core::ServerCore;
 use super::error::ServerError;
 use super::process::{Life, ProcessId};
 
@@ -83,6 +84,9 @@ pub struct ServerStatus {
     pub restarts: u32,
     /// How the last run ended.
     pub exit: Option<String>,
+    pub core: ServerCore,
+    /// The installed build of the core; `None` for vanilla, and until it is installed.
+    pub build: Option<String>,
 }
 
 /// How the last run ended.

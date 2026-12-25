@@ -1,7 +1,7 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use super::EULA_URL;
+use super::{EULA_URL, ServerCore};
 use crate::core::version::ErrorType;
 use crate::extra::instances::InstanceError;
 use crate::extra::resman::worlds::WorldError;
@@ -67,12 +67,27 @@ pub enum ServerError {
         to: String,
     },
     World(WorldError),
+    /// The core has nothing for this Minecraft version, or not this `build`.
+    NoCoreBuild {
+        core: ServerCore,
+        version: String,
+        build: Option<String>,
+    },
+    /// The files of a core could not be found, downloaded or installed.
+    Core {
+        core: ServerCore,
+        reason: String,
+    },
 }
 
 impl ServerError {
     pub(super) fn io(path: &Path) -> impl FnOnce(std::io::Error) -> Self {
         let path = path.to_path_buf();
         move |source| ServerError::Io { path, source }
+    }
+
+    pub(super) fn core(core: ServerCore) -> impl FnOnce(String) -> Self {
+        move |reason| ServerError::Core { core, reason }
     }
 }
 
@@ -151,6 +166,19 @@ impl fmt::Display for ServerError {
                 "Minecraft {to} is not newer than {from}: an older version may damage the world"
             ),
             ServerError::World(e) => write!(f, "{e}"),
+            ServerError::NoCoreBuild {
+                core,
+                version,
+                build: Some(build),
+            } => write!(
+                f,
+                "{} has no build {build} for Minecraft {version}",
+                core.title()
+            ),
+            ServerError::NoCoreBuild { core, version, .. } => {
+                write!(f, "{} has no build for Minecraft {version}", core.title())
+            }
+            ServerError::Core { core, reason } => write!(f, "{}: {reason}", core.title()),
         }
     }
 }

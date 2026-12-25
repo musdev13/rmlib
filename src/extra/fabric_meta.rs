@@ -17,6 +17,20 @@ pub(crate) struct MetaLoader {
     pub api: &'static str,
 }
 
+#[cfg(any(feature = "fabric", feature = "server"))]
+pub(crate) const FABRIC: MetaLoader = MetaLoader {
+    dir: "fabric",
+    title: "Fabric",
+    api: "https://meta.fabricmc.net/v2",
+};
+
+#[cfg(any(feature = "quilt", feature = "server"))]
+pub(crate) const QUILT: MetaLoader = MetaLoader {
+    dir: "quilt",
+    title: "Quilt",
+    api: "https://meta.quiltmc.org/v3",
+};
+
 impl MetaLoader {
     /// Loader versions for a Minecraft version, in the order of the server.
     pub(crate) async fn fetch_list(&self, version_id: &str) -> Result<Vec<String>, ErrorType> {
@@ -38,7 +52,7 @@ impl MetaLoader {
         // The server of Quilt lacks the profiles of some versions that it lists,
         // but not what they are made of
         let profile = match musutils::http::get_json_str(url).await {
-            Ok(entry) => make_profile(&serde_json::from_str(&entry)?, version_id),
+            Ok(entry) => make_profile(&serde_json::from_str(&entry)?, version_id, "client"),
             Err(HttpError::Status(404)) => None,
             Err(e) => return Err(e.into()),
         };
@@ -62,8 +76,24 @@ impl MetaLoader {
     }
 }
 
-/// What the server of Quilt makes of a loader version, for the client.
-fn make_profile(entry: &Value, version_id: &str) -> Option<Value> {
+/// Sorts versions of Quilt Loader, which its server gives in no order.
+#[cfg(any(feature = "quilt", feature = "server"))]
+pub(crate) fn newest_first(list: &mut [String]) {
+    list.sort_by_cached_key(|v| std::cmp::Reverse(order(v)));
+}
+
+#[cfg(any(feature = "quilt", feature = "server"))]
+/// `0.20.0-beta.9`: the numbers, then whether it is stable, then the beta.
+fn order(version: &str) -> (Vec<u64>, bool, String, u64) {
+    let (core, preview) = version.split_once('-').unwrap_or((version, ""));
+    let numbers = core.split('.').map(|n| n.parse().unwrap_or(0)).collect();
+    let (kind, number) = preview.split_once('.').unwrap_or((preview, ""));
+    let number = number.parse().unwrap_or(0);
+    (numbers, preview.is_empty(), kind.to_string(), number)
+}
+
+/// What the server of Quilt makes of a loader version, for the `client` or `server`.
+pub(crate) fn make_profile(entry: &Value, version_id: &str, side: &str) -> Option<Value> {
     const QUILT_MAVEN: &str = "https://maven.quiltmc.org/repository/release/";
     const FABRIC_MAVEN: &str = "https://maven.fabricmc.net/";
 
@@ -75,7 +105,7 @@ fn make_profile(entry: &Value, version_id: &str) -> Option<Value> {
     let meta = &entry["launcherMeta"];
     let mut libraries = meta["libraries"]["common"].as_array()?.clone();
     libraries.extend(
-        meta["libraries"]["client"]
+        meta["libraries"][side]
             .as_array()
             .into_iter()
             .flatten()
@@ -89,7 +119,7 @@ fn make_profile(entry: &Value, version_id: &str) -> Option<Value> {
         "id": format!("quilt-loader-{release}-{version_id}"),
         "inheritsFrom": version_id,
         "type": "release",
-        "mainClass": meta["mainClass"]["client"].as_str()?,
+        "mainClass": meta["mainClass"][side].as_str()?,
         "arguments": {
             "game": [],
             "jvm": ["-XX:+UnlockDiagnosticVMOptions", "-XX:-UseBASE64Intrinsics"],
@@ -320,8 +350,13 @@ mod tests {
         let mut mapped: Value = serde_json::from_str(LISTED).unwrap();
         mapped["hashed"] = json!({"maven": "org.quiltmc:hashed:1.21.11"});
         mapped["intermediary"] = json!({"maven": "net.fabricmc:intermediary:1.21.11"});
-        let profile = make_profile(&mapped, "1.21.11").unwrap();
+        let profile = make_profile(&mapped, "1.21.11", "client").unwrap();
         assert_eq!(profile["libraries"].as_array().unwrap().len(), 4);
+
+        // For a server, which has another main class
+        mapped["launcherMeta"]["mainClass"]["server"] = json!("KnotServer");
+        let server = make_profile(&mapped, "1.21.11", "server").unwrap();
+        assert_eq!(server["mainClass"], "KnotServer");
 
         let missing = loader.fetch_profile("26.4.1", "9.9").await.unwrap_err();
         assert!(matches!(missing, ErrorType::Http(HttpError::Status(404))));

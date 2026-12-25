@@ -163,6 +163,7 @@ impl Servers {
             }
         }
         let properties = server.properties()?;
+        let choice = server.core()?;
         let last: Last = read_json(&server.state_file(LAST)).unwrap_or_default();
         let mut status = ServerStatus {
             state: last.state,
@@ -170,6 +171,8 @@ impl Servers {
             address: properties.address().to_string(),
             port: properties.port().unwrap_or_default(),
             exit: last.exit,
+            core: choice.core,
+            build: server.installed_build(&choice),
             ..ServerStatus::default()
         };
         if let Some((java, _)) = orphan(&server.dir) {
