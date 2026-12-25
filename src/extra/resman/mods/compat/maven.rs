@@ -100,7 +100,8 @@ fn parse(version: &str) -> Vec<Item> {
             };
             add(&mut lists, found);
             start = at + 1;
-            if c == '-' {
+            // Lists are compared and dropped by recursion: a jar must not choose the depth
+            if c == '-' && lists.len() < 64 {
                 lists.push(Vec::new());
             }
         } else if c.is_ascii_digit() {
