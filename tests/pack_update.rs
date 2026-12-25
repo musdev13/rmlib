@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex};
 use common::{HomeGuard, TempDir, write_file};
 use rmlib::extra::instances::{
     InstanceError, Instances, KeptReason, PackError, PackEvent, PackPlan, PackRepairOptions,
-    PackReport, PackUpdateOptions, ReplacedReason, SnapshotEvent,
+    PackReport, PackUpdateOptions, ReplacedReason,
 };
 use rmlib::extra::modrinth::hash;
 use rmlib::extra::resman::mods::{create_lock, load_lock, save_lock};
@@ -1054,7 +1054,7 @@ fn a_game_started_during_the_snapshot_stops_the_update() {
     let result = block_on(fixture.instances.apply_pack(&plan, |event| {
         if matches!(
             event,
-            PackEvent::Snapshot(SnapshotEvent::LinkNotFollowed(_))
+            PackEvent::Snapshot(rmlib::extra::instances::SnapshotEvent::LinkNotFollowed(_))
         ) {
             let sessions = dir.join("rml-playtime/sessions");
             fs::create_dir_all(&sessions).unwrap();
