@@ -8,7 +8,9 @@ use super::archive;
 use super::backup::{BackupInfo, BackupOptions, BackupReason, Worlds, check_name};
 use super::error::WorldError;
 use super::in_use::in_use;
+use super::progress::{Work, WorldProgress};
 use super::recover::{ASIDE, JOURNAL, Journal, Part, SAVES_LOCK, STAGING, busy, discard};
+use crate::core::cancellation::CancellationToken;
 use crate::core::disk::check_space;
 use crate::extra::dir_name;
 
@@ -41,6 +43,10 @@ pub struct Restored {
 
 type Rename<'a> = &'a dyn Fn(&Path, &Path) -> io::Result<()>;
 
+fn rename(from: &Path, to: &Path) -> io::Result<()> {
+    std::fs::rename(from, to)
+}
+
 impl Worlds {
     /// The backup [`Worlds::restore`] would use.
     pub fn find_backup(&self, world: &str, id: Option<&str>) -> Result<BackupInfo, WorldError> {
@@ -57,14 +63,38 @@ impl Worlds {
     }
 
     pub fn restore(&self, world: &str, options: &RestoreOptions) -> Result<Restored, WorldError> {
-        self.restore_with(world, options, &|from, to| std::fs::rename(from, to))
+        self.restore_by(world, options, &rename, &Work::silent())
     }
 
+    /// [`Worlds::restore`] with progress and cancellation. It cannot be cancelled any
+    /// more once it replaces the world.
+    pub fn restore_with_cancel(
+        &self,
+        world: &str,
+        options: &RestoreOptions,
+        cancellation: &CancellationToken,
+        on_progress: impl Fn(WorldProgress),
+    ) -> Result<Restored, WorldError> {
+        let work = Work::new(cancellation, &on_progress);
+        self.restore_by(world, options, &rename, &work)
+    }
+
+    #[cfg(test)]
     fn restore_with(
         &self,
         world: &str,
         options: &RestoreOptions,
         rename: Rename<'_>,
+    ) -> Result<Restored, WorldError> {
+        self.restore_by(world, options, rename, &Work::silent())
+    }
+
+    fn restore_by(
+        &self,
+        world: &str,
+        options: &RestoreOptions,
+        rename: Rename<'_>,
+        work: &Work<'_>,
     ) -> Result<Restored, WorldError> {
         check_name(world)?;
         let name = match &options.as_name {
@@ -116,9 +146,15 @@ impl Worlds {
                 return Err(WorldError::InUse(name()));
             }
         }
+        let unpacked = archive::unpacked_size(&from.path)?;
+        let replaced = match exists {
+            true => self.tree(&target)?.bytes(),
+            false => 0,
+        };
+        work.expect(unpacked.saturating_add(replaced.saturating_mul(2)));
         // Only the unpacked world has a known size; the backup of the replaced one
         // is compressed
-        check_space(&saves, archive::unpacked_size(&from.path)?).map_err(WorldError::io(&saves))?;
+        check_space(&saves, unpacked).map_err(WorldError::io(&saves))?;
         std::fs::create_dir_all(&saves).map_err(WorldError::io(&saves))?;
         // Keeps `recover` of another process off the folders made here
         let _busy = busy(&saves.join(SAVES_LOCK));
@@ -128,14 +164,14 @@ impl Worlds {
             .tempdir_in(&saves)
             .map_err(WorldError::io(&saves))?;
         // Checked and unpacked in one pass; nothing is touched if it fails
-        archive::check(&from.path, Some(staging.path()))?;
+        archive::check(&from.path, Some(staging.path()), work)?;
 
         let replaced = if exists {
             let safety = BackupOptions {
                 force: options.force,
                 reason: BackupReason::Restore,
             };
-            Some(self.backup_what_is_there(name, &safety)?)
+            Some(self.backup_what_is_there(name, &safety, work)?)
         } else {
             None
         };

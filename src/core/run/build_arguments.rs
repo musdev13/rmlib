@@ -1,3 +1,4 @@
+use crate::core::log4j::Protection;
 use crate::core::run::build_classpath::ClasspathData;
 use crate::core::run::dto::LaunchContext;
 use crate::core::run::load_version_data::VersionData;
@@ -62,6 +63,11 @@ pub(crate) fn build_arguments_with(
     jvm_args.push(format!("-Xmx{}", ram_count));
 
     jvm_args.push(format!("-Djava.library.path={}", paths.native.display()));
+
+    // Before the arguments of the player, who may have a configuration of their own
+    if let Some(protection) = Protection::of(&version_data.version_json, Some(&paths.libs)) {
+        jvm_args.push(protection.argument(&paths.assets));
+    }
 
     if ely {
         if !betafix {

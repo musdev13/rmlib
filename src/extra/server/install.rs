@@ -14,6 +14,7 @@ use super::state::{STATE_DIR, read_json, write_json};
 use super::store::{Server, Servers};
 use crate::core::config::Paths;
 use crate::core::java::{JavaRequirement, required_java};
+use crate::core::log4j::{FILTERING, LITERAL, LogConfig, NO_LOOKUPS};
 use crate::core::version::install::InstallEvent;
 use crate::extra::instances::{PlayEvent, Shared, chosen_java};
 
@@ -92,23 +93,17 @@ struct InstalledFile {
 }
 
 /// What Mojang gives servers of 1.7 to 1.16.5 against Log4Shell, with which a chat
-/// message could run a program: the address and the SHA-1. Later versions have a
-/// property for it, see [`Server::command`], or are not affected.
-fn log_config(release_time: &str) -> Option<(&'static str, &'static str)> {
+/// message could run a program. Later versions have a property for it, see
+/// [`Server::command`], or are not affected.
+fn log_config(release_time: &str) -> Option<&'static LogConfig> {
     // The dates begin with the year, so they are in the order of their text. The
     // first is before the first version with Log4j, the second of a newer Log4j
     if !("2013-09-01".."2021-06-08").contains(&release_time) {
         None
     } else if release_time < "2017-04-12" {
-        Some((
-            "https://launcher.mojang.com/v1/objects/4bb89a97a66f350bc9f73b3ca8509632682aea2e/log4j2_17-111.xml",
-            "4bb89a97a66f350bc9f73b3ca8509632682aea2e",
-        ))
+        Some(&FILTERING)
     } else {
-        Some((
-            "https://launcher.mojang.com/v1/objects/02937d122c86ce73319ef9975b58896fc1b491d1/log4j2_112-116.xml",
-            "02937d122c86ce73319ef9975b58896fc1b491d1",
-        ))
+        Some(&LITERAL)
     }
 }
 
@@ -440,11 +435,11 @@ pub(super) async fn prepare(
 
     let built = resolved.as_ref().map_or("", |r| r.built.as_str());
     let own_config = core.is_bukkit() && own_log_config(&installed.release_time, built);
-    if let Some((url, sha1)) = log_config(&installed.release_time).filter(|_| !own_config) {
+    if let Some(config) = log_config(&installed.release_time).filter(|_| !own_config) {
         let file = RemoteFile {
-            url: url.to_string(),
+            url: config.url.to_string(),
             sums: Sums {
-                sha1: Some(sha1.to_string()),
+                sha1: Some(config.sha1.to_string()),
                 ..Sums::default()
             },
             size: None,
@@ -637,7 +632,7 @@ impl Server {
         let mut args = vec![
             format!("-Xmx{}", self.config.memory()?),
             // Log4Shell in 1.17 and 1.18; other versions do not know it
-            "-Dlog4j2.formatMsgNoLookups=true".to_string(),
+            NO_LOOKUPS.to_string(),
         ];
         // Relative to where Java starts, in the directory of the server
         let mut needed = Vec::new();
@@ -761,7 +756,7 @@ mod tests {
 
     #[test]
     fn servers_open_to_log4shell_get_the_file_of_mojang() {
-        let file = |time| log_config(time).map(|(url, _)| url.rsplit('/').next().unwrap());
+        let file = |time| log_config(time).map(|config| config.url.rsplit('/').next().unwrap());
         for (time, expected) in [
             ("2012-03-29T22:00:00+00:00", None),                      // 1.2.5
             ("2013-10-25T13:00:00+00:00", Some("log4j2_17-111.xml")), // 1.7.2

@@ -3,6 +3,7 @@ use std::process::ExitStatus;
 use crate::core::run::GameStream;
 use crate::core::run::game_handle::spawn_client_with;
 use crate::core::run::launch_files::load_launch;
+use crate::core::run::log_config::prepare_log_config;
 use crate::core::run::{LaunchExtras, LaunchOptions, build_argv_with};
 use std::path::Path;
 use tokio::io::AsyncWriteExt;
@@ -23,6 +24,7 @@ pub async fn run_client_with(
     opts: &LaunchOptions,
     extras: &LaunchExtras,
 ) -> Result<ExitStatus, String> {
+    prepare_log_config(opts).await?;
     let argv = build_argv_with(opts, extras, false)?;
     print_launch_info(opts, java_of(&argv, extras));
     println!(
@@ -65,6 +67,7 @@ pub async fn run_client_to_log_with(
             .await
             .map_err(|e| format!("could not create log directory: {e}"))?;
     }
+    prepare_log_config(opts).await?;
     let argv = build_argv_with(opts, extras, false)?;
     print_launch_info(opts, java_of(&argv, extras));
     let game = spawn_client_with(opts, extras, true).await?;

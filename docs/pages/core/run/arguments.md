@@ -257,15 +257,16 @@ Assembles the JVM and game argument vectors for a launch.
 
 1. `-Xmx<ram_count>` — heap size.
 2. `-Djava.library.path=<paths.native>` — native library directory.
-3. If `ely == true`:
+3. For 1.7–1.18.1, the protection from Log4Shell: `-Dlog4j.configurationFile=<paths.assets>/log_configs/<file>` (as a `file:` address if needed) or `-Dlog4j2.formatMsgNoLookups=true`, see [`prepare_log_config`](command.md#prepare_log_config). The file is not checked here.
+4. If `ely == true`:
    - If `betafix == false`: if `paths.libs/authlib-injector.jar` exists, `-javaagent:<path>=ely.by`; otherwise a warning is printed.
    - If `betafix == true`: `-Dhttp.proxyHost=127.0.0.1 -Dhttp.proxyPort=43523 -Dhttp.nonProxyHosts=localhost|127.0.0.1`.
-4. If `ely == false` and `betafix == true`: `-Dhttp.proxyHost=betacraft.uk`.
-5. From `version_data.version_json.arguments.jvm` (if present) — parsed by `parse_argument_list`.
-6. From `version_data.modloader_json.arguments.jvm` (if present) — parsed by `parse_argument_list`.
-7. If `neoforge_version.is_some()` and neither `-p`/`--module-path` nor `-cp`/`-classpath` already appear in `jvm_args`, appends `-cp <classpath>`.
-8. If `neoforge_version.is_none()` and no `-cp`/`-classpath` already appears, appends `-cp <classpath>`.
-9. All `custom_jvm_args`, in order.
+5. If `ely == false` and `betafix == true`: `-Dhttp.proxyHost=betacraft.uk`.
+6. From `version_data.version_json.arguments.jvm` (if present) — parsed by `parse_argument_list`.
+7. From `version_data.modloader_json.arguments.jvm` (if present) — parsed by `parse_argument_list`.
+8. If `neoforge_version.is_some()` and neither `-p`/`--module-path` nor `-cp`/`-classpath` already appear in `jvm_args`, appends `-cp <classpath>`.
+9. If `neoforge_version.is_none()` and no `-cp`/`-classpath` already appears, appends `-cp <classpath>`.
+10. All `custom_jvm_args`, in order.
 
 ### What goes into `game_args`, in order
 

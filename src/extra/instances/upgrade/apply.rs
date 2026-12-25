@@ -4,10 +4,10 @@ use std::path::{Path, PathBuf};
 
 use super::dto::{Download, UpgradeEvent, UpgradeKind, UpgradePlan, UpgradeReport};
 use super::error::UpgradeError;
-#[cfg(feature = "resman-mods")]
-use super::lock;
 use super::plan::folder;
 use super::references::References;
+#[cfg(feature = "resman-mods")]
+use super::{compat, lock};
 use crate::core::disk::check_space;
 use crate::extra::instances::Instances;
 use crate::extra::instances::playtime::running;
@@ -104,7 +104,8 @@ impl Instances {
     /// Applies a plan: downloads and verifies every file, takes an automatic
     /// snapshot and only then changes the instance. A failure restores the
     /// snapshot; after a crash the next recovery does. A plan with problems is
-    /// refused unless `ignore_problems` is set.
+    /// refused unless `ignore_problems` is set, and so are mods that by their files
+    /// do not accept the versions of each other.
     ///
     /// Settings that name a renamed resource pack or shader follow it. The game
     /// writes them too, so packs are not upgraded while it runs.
@@ -148,6 +149,17 @@ impl Instances {
             .tempdir_in(&store)
             .map_err(UpgradeError::io(&store))?;
         let files = stage(plan, staging.path(), &on_event).await?;
+
+        #[cfg(feature = "resman-mods")]
+        if plan.kind == UpgradeKind::Mods && !ignore_problems {
+            let new = files
+                .iter()
+                .map(|f| (f.old.as_deref(), f.name.as_str(), &*f.staged));
+            let problems = compat::problems(&instance, &dir, plan, new)?;
+            if !problems.is_empty() {
+                return Err(UpgradeError::Blocked(problems));
+            }
+        }
 
         // Fails before anything changes: a stale plan or an unreadable lock
         check_running()?;

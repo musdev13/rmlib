@@ -18,7 +18,7 @@ use crate::extra::modrinth::{MrpackFile, skip_files};
 use crate::extra::profiles::InstanceConfig;
 
 const DISABLED: &str = ".disabled";
-const LOOKUP_BATCH: usize = 500;
+pub(super) const LOOKUP_BATCH: usize = 500;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Found {

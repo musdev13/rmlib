@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use super::archive;
 use super::backup::{Worlds, check_name};
+use super::progress::Work;
 
 /// A backup being written, in the folder of its world.
 pub(super) const PARTIAL: &str = ".partial-";
@@ -139,7 +140,7 @@ impl Worlds {
                 archive::read_manifest(&b.path).is_ok_and(|m| {
                     m.fingerprint == fingerprint
                         || m.world_fingerprint.as_ref() == Some(&fingerprint)
-                }) && archive::check(&b.path, None).is_ok()
+                }) && archive::check(&b.path, None, &Work::silent()).is_ok()
             })
         })
     }

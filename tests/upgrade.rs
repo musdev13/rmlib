@@ -5,6 +5,7 @@ mod catalog;
 mod common;
 
 use std::fs;
+use std::io::Write;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -18,7 +19,7 @@ use rmlib::extra::instances::{
 use rmlib::extra::modrinth::{VersionType, hash};
 use rmlib::extra::profiles::InstanceConfig;
 use rmlib::extra::resman::mods::{create_lock, load_lock, save_lock, verify_lock};
-use serde_json::json;
+use serde_json::{Value, json};
 
 struct Fixture {
     instances: Instances,
@@ -244,6 +245,54 @@ fn incompatibilities_block_unless_ignored() {
     assert_eq!(f.snapshots(), 0);
     block_on(f.instances.apply_upgrade(&plan, true, |_| {})).unwrap();
     assert_eq!(f.files(), ["a-2.jar", "b-2.jar", "own.jar"]);
+}
+
+#[test]
+fn a_mod_is_installed_before_the_first_launch() {
+    let f = fixture("up_first");
+    fs::remove_dir_all(&f.mods).unwrap();
+    let plan = block_on(
+        f.instances
+            .plan_mod_install("fun", "B", VersionType::Release),
+    );
+    block_on(f.instances.apply_upgrade(&plan.unwrap(), false, |_| {})).unwrap();
+    assert_eq!(f.files(), ["b-2.jar"]);
+}
+
+#[test]
+fn mods_that_do_not_accept_each_other_block_unless_ignored() {
+    let f = fixture("up_versions");
+    let mod_jar = |metadata: Value| {
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        zip.start_file("fabric.mod.json", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(metadata.to_string().as_bytes()).unwrap();
+        zip.finish().unwrap().into_inner()
+    };
+    let new = mod_jar(json!({"id": "a", "version": "2.0+mc1.21"}));
+    let hashes = json!({"sha1": hash::sha1_bytes(&new), "sha512": hash::sha512_bytes(&new)});
+    {
+        let mut catalog = f.catalog.lock().unwrap();
+        catalog.files.insert("/files/a-2.jar".into(), new);
+        let version = catalog.versions.iter_mut().find(|v| v["id"] == "a2");
+        version.unwrap()["files"][0]["hashes"] = hashes;
+    }
+    let own = json!({"id": "own", "version": "1", "depends": {"a": "1.x"}});
+    fs::write(f.mods.join("own.jar"), mod_jar(own)).unwrap();
+
+    let plan = f.plan();
+    assert!(plan.problems.is_empty());
+    let error = block_on(f.instances.apply_upgrade(&plan, false, |_| {})).unwrap_err();
+    let UpgradeError::Blocked(problems) = &error else {
+        panic!("{error}")
+    };
+    let lines: Vec<String> = problems.iter().map(|p| p.to_string()).collect();
+    assert_eq!(lines, ["own.jar requires a 1.x, not 2.0+mc1.21"]);
+    f.assert_untouched();
+    assert_eq!(f.snapshots(), 0);
+
+    block_on(f.instances.apply_upgrade(&plan, true, |_| {})).unwrap();
+    assert!(f.files().contains(&"a-2.jar".to_string()));
 }
 
 /// One file for several loaders requires what each of them needs.

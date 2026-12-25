@@ -148,3 +148,50 @@ fn missing_libraries_of_a_json_are_counted() {
     tmp.write("libs/a/b/1/b-1.jar", b"");
     assert_eq!(missing_libraries(&json, &libs).unwrap(), 1);
 }
+
+#[test]
+fn an_old_version_does_not_start_without_its_protection() {
+    let tmp = TempDir::new("files_log4shell");
+    let opts = LaunchOptions {
+        custom_jvm_args: vec!["-Dlog4j.configurationFile=own.xml".into()],
+        ..installed(&tmp)
+    };
+    let with_log4j = |version: &str| {
+        let json = r#"{"id":"v","mainClass":"Main","libraries":[
+            {"name":"org.apache.logging.log4j:log4j-core:LOG4J"}]}"#;
+        tmp.write(
+            "versions/v/v.json",
+            json.replace("LOG4J", version).as_bytes(),
+        );
+    };
+    let args = || -> Vec<String> {
+        let argv = build_argv(&opts, true).unwrap();
+        argv.into_iter()
+            .filter(|a| a.contains("log4j2") || a.contains("log4j.c"))
+            .collect()
+    };
+
+    for (version, name) in [
+        ("2.0-beta9", "log4j2_17-111.xml"),
+        ("2.8.1", "log4j2_112-116.xml"),
+    ] {
+        with_log4j(version);
+        let refused = || {
+            let error = build_argv(&opts, true).unwrap_err();
+            assert!(
+                error.contains(name) && error.contains("Log4Shell"),
+                "{error}"
+            );
+        };
+        refused();
+        // Log4j would only warn about a damaged one
+        tmp.write(&format!("assets/log_configs/{name}"), b"<Configuration");
+        refused();
+    }
+    with_log4j("2.14.1");
+    // The last one counts
+    let own = "-Dlog4j.configurationFile=own.xml";
+    assert_eq!(args(), ["-Dlog4j2.formatMsgNoLookups=true", own]);
+    with_log4j("2.17.0");
+    assert_eq!(args(), [own]);
+}

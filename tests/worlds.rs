@@ -2,18 +2,20 @@
 
 mod common;
 
+use std::cell::RefCell;
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::Path;
 use std::time::Duration;
 
 use common::TempDir;
+use rmlib::core::cancellation::CancellationToken;
 #[cfg(feature = "instances")]
 use rmlib::extra::instances::Instances;
 #[cfg(feature = "instances")]
 use rmlib::extra::profiles::InstanceConfig;
 use rmlib::extra::resman::worlds::{
-    BackupOptions, BackupReason, RestoreOptions, WorldError, Worlds,
+    BackupOptions, BackupReason, RestoreOptions, WorldError, WorldProgress, Worlds,
 };
 
 fn world(tmp: &TempDir, name: &str) {
@@ -467,4 +469,62 @@ fn a_replaced_world_is_deleted_only_if_a_backup_has_it() {
     assert!(recovery.restored.is_empty() && recovery.kept.is_empty());
     assert!(!tmp.join("saves/.rml-old-bbbbbb").exists());
     assert_eq!(read(&tmp, "saves/w/level.dat"), "restored");
+}
+
+#[test]
+fn backups_and_restores_have_progress_and_can_be_cancelled() {
+    let tmp = TempDir::new("w_progress");
+    world(&tmp, "w");
+    tmp.write("saves/w/region/r.1.0.mca", &[8; 900_000]);
+    let worlds = Worlds::at(tmp.path());
+    let token = CancellationToken::new();
+    let told = RefCell::new(Vec::new());
+    let tell = |p: WorldProgress| told.borrow_mut().push((p.done, p.total));
+    // Goes up to the end in many steps
+    let check = |size: u64| {
+        let told = told.take();
+        assert!(told.len() > 10, "{told:?}");
+        assert!(told.windows(2).all(|w| w[0].0 < w[1].0), "{told:?}");
+        assert!(told.iter().all(|t| t.1 == size), "{told:?}");
+        assert_eq!(told.last(), Some(&(size, size)));
+    };
+    let size = 9 + 100_000 + 900_000;
+
+    worlds
+        .backup_with_cancel("w", &manual(), &token, tell)
+        .unwrap();
+    check(2 * size);
+    let same = worlds.backup_if_changed_with_cancel("w", &manual(), &token, tell);
+    assert!(same.unwrap().is_none() && told.borrow().is_empty());
+    tmp.write("saves/w/level.dat", b"level two");
+    // Unpacks the old one, then backs up the one that is replaced
+    worlds
+        .restore_with_cancel("w", &replace(), &token, tell)
+        .unwrap();
+    check(3 * size);
+    assert_eq!(read(&tmp, "saves/w/level.dat"), "level one");
+
+    let before = entries(&tmp.join("rml-backups/worlds/w"));
+    tmp.write("saves/w/level.dat", b"level new");
+    for percent in [0, 30, 70, 100] {
+        let token = CancellationToken::new();
+        let end = |p: WorldProgress| {
+            if p.percent() >= percent {
+                token.cancel();
+            }
+        };
+        let backup = worlds.backup_with_cancel("w", &manual(), &token, end);
+        assert!(matches!(backup, Err(WorldError::Cancelled)), "{percent}");
+        let token = CancellationToken::new();
+        let end = |p: WorldProgress| {
+            if p.percent() >= percent {
+                token.cancel();
+            }
+        };
+        let restore = worlds.restore_with_cancel("w", &replace(), &token, end);
+        assert!(matches!(restore, Err(WorldError::Cancelled)), "{percent}");
+    }
+    assert_eq!(read(&tmp, "saves/w/level.dat"), "level new");
+    assert_eq!(entries(&tmp.join("saves")), ["w"]);
+    assert_eq!(entries(&tmp.join("rml-backups/worlds/w")), before);
 }

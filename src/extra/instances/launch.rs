@@ -19,7 +19,7 @@ use crate::core::run::NEOFORGE_JAR;
 use crate::core::run::descendants;
 use crate::core::run::{
     GameHandle, GameLine, GameStream, LaunchExtras, LaunchOptions, given_version, launch_files,
-    spawn_client_with, split_args,
+    prepare_log_config, require_log_config, spawn_client_with, split_args,
 };
 use crate::core::version::install::InstallEvent;
 use crate::extra::profiles::{
@@ -354,6 +354,12 @@ impl Instances {
             version_json,
             client_jar,
         };
+        let protected = if play.offline {
+            require_log_config(&options)
+        } else {
+            prepare_log_config(&options).await
+        };
+        protected.map_err(InstanceError::Launch)?;
         Ok(PreparedLaunch {
             latest_log: log_path(&instance),
             options,

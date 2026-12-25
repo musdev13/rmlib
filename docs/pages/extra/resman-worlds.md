@@ -29,6 +29,7 @@ Archives are `<game dir>/rml-backups/worlds/<world>/<id>.zip`, with the world un
 | `rotate(world, keep, reason)` | Deletes all but the `keep` (at least 1) newest, optionally only those of one `BackupReason` |
 | `remove_older(world, age, reason)` | Deletes the backups older than `age`, also the last one, optionally only those of one `BackupReason`. Nothing does this by itself: a player may not have seen the world since |
 | `find_backup(world, id)`, `restore(world, &RestoreOptions)` | See below |
+| `backup_with_cancel`, `backup_if_changed_with_cancel`, `restore_with_cancel` | The same with a `CancellationToken` and a function that gets a `WorldProgress`. See below |
 
 `BackupReason` is `Manual`, `Launch` (before a launch or a server start), `Restore` (made by a restore) or `Update` (before a server changed its version or an instance its modpack). `BackupOptions::force` allows a world that is open or changing.
 
@@ -45,5 +46,20 @@ Archives are `<game dir>/rml-backups/worlds/<world>/<id>.zip`, with the world un
 **Linked `saves`.** A `saves` directory that is a symbolic link is followed on purpose.
 
 **Setting.** `Instances::world_backup_keep(name)` and `set_world_backup_keep(name, keep)` store `world_backup_keep` in `rml.json` (feature `instances`); [`launch`](instances.md#launching) follows it. A build with `instances` but without `resman-worlds` refuses to prepare or launch an instance that has it set.
+
+**Progress.** The functions with `_with_cancel` tell how far they are and can be cancelled:
+
+```rust
+use rmlib::core::cancellation::CancellationToken;
+
+let token = CancellationToken::new(); // `token.cancel()` from another thread cancels it
+let backup = worlds.backup_with_cancel("New World", &BackupOptions::default(), &token, |p| {
+    println!("{}%", p.percent());
+})?;
+```
+
+`WorldProgress` has `done` and `total` in bytes. A backup reads the world and then its archive, so `total` is twice the size of the world. A restore that replaces a world counts the backup of that world too. The function is called at most about a thousand times, on the same thread.
+
+After `cancel()` the result is `WorldError::Cancelled` and nothing is changed: the partial files are removed. A restore cannot be cancelled any more once it has begun to replace the world.
 
 Errors are the `WorldError` enum.
