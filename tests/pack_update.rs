@@ -23,7 +23,7 @@ use rmlib::extra::instances::{
 };
 use rmlib::extra::modrinth::hash;
 use rmlib::extra::resman::mods::{create_lock, load_lock, save_lock};
-use rmlib::extra::resman::worlds::{BackupReason, WorldError, Worlds};
+use rmlib::extra::resman::worlds::{BackupReason, Worlds};
 use serde_json::{Value, json};
 
 /// A pack in the making. The content of a downloaded file is its name in the address.
@@ -582,22 +582,37 @@ fn a_failure_leaves_the_instance_as_it_was() {
     assert!(matches!(error, PackError::Changed(_)), "{error}");
 }
 
+/// Locks `session.lock` as Java does.
+#[cfg(target_os = "linux")]
+fn lock_world(file: &fs::File) {
+    use std::os::fd::AsRawFd;
+    // An OFD lock also conflicts within this process
+    let mut lock: libc::flock = unsafe { std::mem::zeroed() };
+    lock.l_type = libc::F_WRLCK as _;
+    let result = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_OFD_SETLK, &lock) };
+    assert_eq!(result, 0);
+}
+
+#[cfg(windows)]
+fn lock_world(file: &fs::File) {
+    file.lock().unwrap();
+}
+
+#[cfg(any(target_os = "linux", windows))]
 #[test]
-fn worlds_are_backed_up_first() {
-    let f = fixture("pack_worlds");
+fn a_world_open_in_a_game_stops_the_update() {
+    use rmlib::extra::resman::worlds::WorldError;
+    let f = fixture("pack_open_world");
     f.import(f.first(), &[]);
     f.set("saves/w/level.dat", "level");
     f.set("saves/w/session.lock", "x");
-    let worlds = Worlds::at(&f.dir);
-    let count = || worlds.backups("w").unwrap().len();
-
-    // Open in a game that rml did not start
-    let lock = fs::OpenOptions::new()
+    let game = fs::OpenOptions::new()
         .read(true)
         .write(true)
         .open(f.dir.join("saves/w/session.lock"))
         .unwrap();
-    lock.lock().unwrap();
+    lock_world(&game);
+
     let plan = f.plan(f.second(), &defaults()).unwrap();
     let before = f.files();
     let error = f.apply(&plan).unwrap_err();
@@ -605,8 +620,21 @@ fn worlds_are_backed_up_first() {
         matches!(error, PackError::World(WorldError::InUse(_))),
         "{error}"
     );
-    assert_eq!((f.files(), f.snapshots(), count()), (before, 0, 0));
-    drop(lock);
+    assert_eq!((f.files(), f.snapshots()), (before, 0));
+    assert!(Worlds::at(&f.dir).backups("w").unwrap().is_empty());
+
+    drop(game);
+    f.apply(&plan).unwrap();
+}
+
+#[test]
+fn worlds_are_backed_up_first() {
+    let f = fixture("pack_worlds");
+    f.import(f.first(), &[]);
+    f.set("saves/w/level.dat", "level");
+    let worlds = Worlds::at(&f.dir);
+    let count = || worlds.backups("w").unwrap().len();
+    let plan = f.plan(f.second(), &defaults()).unwrap();
 
     let events = Mutex::new(Vec::new());
     let apply = f.instances.apply_pack(&plan, |event| {
