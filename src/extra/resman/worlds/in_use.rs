@@ -5,7 +5,7 @@
 
 use std::path::Path;
 
-pub(super) fn in_use(world: &Path) -> bool {
+pub(crate) fn in_use(world: &Path) -> bool {
     locked(&world.join("session.lock"))
 }
 

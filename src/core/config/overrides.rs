@@ -12,6 +12,7 @@ pub struct PathOverrides {
     pub auth: Option<PathBuf>,
     pub runtime: Option<PathBuf>,
     pub instances: Option<PathBuf>,
+    pub servers: Option<PathBuf>,
 }
 
 static OVERRIDES: RwLock<PathOverrides> = RwLock::new(PathOverrides {
@@ -21,6 +22,7 @@ static OVERRIDES: RwLock<PathOverrides> = RwLock::new(PathOverrides {
     auth: None,
     runtime: None,
     instances: None,
+    servers: None,
 });
 
 /// Replaces the overrides of the whole process; the default value removes them.

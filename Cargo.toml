@@ -41,7 +41,7 @@ libc = { version = "0.2", optional = true }
 
 [target.'cfg(windows)'.dependencies]
 aes-gcm = { version = "0.11", optional = true }
-windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Security_Cryptography"], optional = true }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_System_Threading"], optional = true }
 
 [dev-dependencies]
 aes-gcm = "0.11"
@@ -51,8 +51,14 @@ serde_json = "1.0.154"
 zip = "9.1"
 musutils = { version = "0.9", path = "../musutils", features = ["fs", "http", "os", "types", "color", "vec"] }
 
+# Its executable also plays the Java of the servers under test
+[[test]]
+name = "server"
+harness = false
+required-features = ["server"]
+
 [features]
-default = ["core", "ely", "fabric", "quilt", "neoforge", "profiles", "modrinth", "instances", "resman", "resman-mods", "resman-resourcepacks", "resman-shaders", "resman-worlds", "resman-screenshots", "resman-servers"]
+default = ["core", "ely", "fabric", "quilt", "neoforge", "profiles", "modrinth", "instances", "resman", "resman-mods", "resman-resourcepacks", "resman-shaders", "resman-worlds", "resman-screenshots", "resman-servers", "server"]
 core = []
 ely = [
     "core",
@@ -79,4 +85,5 @@ resman-shaders = ["resman"]
 resman-worlds = ["resman", "dep:libc"]
 resman-screenshots = ["resman"]
 resman-servers = ["resman", "dep:base64"]
+server = ["instances", "resman-worlds", "tokio/net", "tokio/signal", "dep:libc", "dep:windows-sys"]
 ffi = ["core"]

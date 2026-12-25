@@ -1,0 +1,103 @@
+# extra::server
+
+Feature `server` (on by default; implies `instances` and `resman-worlds`). Runs Minecraft servers of one's own: vanilla ones, each in a directory `<servers_path>/<name>`. The multiplayer list of the game is [resman::servers](resman-servers.md).
+
+```rust
+use rmlib::extra::server::{Properties, ServerConfig, Servers, host};
+
+let servers = Servers::load()?;
+let server = servers.create("my", &ServerConfig::new("1.21.1"), &Properties::new_server())?;
+// Only if the user accepted it: rmlib::extra::server::EULA_URL
+server.accept_eula()?;
+
+servers.check_start("my")?;
+servers.install("my", |event| eprintln!("{event:?}")).await?;
+// In a process of its own, which nothing else runs in:
+host(&servers, "my").await?;
+```
+
+From any other process:
+
+```rust
+let client = servers.connect("my")?;
+let cursor = client.send("list")?;
+let output = client.lines(cursor, std::time::Duration::from_secs(5))?;
+client.stop()?;
+```
+
+Nothing is printed. Everything but `install` and `host` blocks for a moment.
+
+## Directory
+
+| File | Content |
+|---|---|
+| `rml-server.json` | `ServerConfig`: `version_id`, `ram`, `java`, `jvm_args`, `auto_restart`. Unknown keys are kept |
+| `server.properties`, `eula.txt`, the world | Those of Minecraft |
+| `server.jar` | From Mojang; replaced by `install` if it is not the one of the version |
+| `logs/rml-console.log` | Output of the last start, at most 5 MiB; what was before is `rml-console.1.log` |
+| `rml-host/` | State of the background process: its lock, how to reach it, the process of Java, the installed version |
+
+## Servers
+
+| Item | Notes |
+|---|---|
+| `Servers::at(dir)`, `load()` | `load` uses `servers_path`. `root()`, `dir(name)`, `names()`, `get(name)` as for instances |
+| `create(name, &config, &properties)` | Names follow the rules of instances. Installs nothing |
+| `save(&server)` | Checks and stores the settings. A running server uses them from its next start |
+| `delete(name)` | With its worlds. A running server is refused |
+| `install(name, on_event)` | `server.jar` with its size and SHA-1 checked, and Java as for instances. Without `java` in the settings it is the one Mojang names for the version, installed if absent. Needs no network when all is there. `NoServerFile` for versions before 1.2.5 |
+| `check_start(name)` | Whether it could start now: not running, EULA accepted, world not open elsewhere, port free |
+| `status(name)` | `ServerStatus`, also of a stopped server |
+| `connect(name)` | A `ServerClient`, or `NotRunning` / `Orphaned` |
+| `kill(name)` | Ends it by force and waits until it is gone |
+| `wait_stopped(name, time)` | Whether it was gone within that time |
+| `Server::properties()`, `save_properties` | `server.properties` |
+| `Server::eula_accepted()`, `accept_eula()` | The EULA is never accepted by itself |
+| `Server::world()`, `console_log()` | Paths |
+
+`Properties` edits the format of `java.util.Properties`: `get`, `set`, `remove`, `iter`. Comments, order, unknown keys and everything that is not changed are written back as they were. `Properties::new_server()` listens on `localhost`, port 25565, with `online-mode` on. `Address` is `localhost` (`server-ip=127.0.0.1`), `0.0.0.0` or an IP address or host name. `open_to_anyone()` tells that others can join without an account.
+
+## The background process
+
+`host` runs until the server ends. It holds a lock that the system frees however it ends, owns the console of Java, and stops the server properly on `SIGTERM`, `SIGINT` and `SIGHUP`; if that takes over a minute it uses force. On Windows a process without a console gets no such signals.
+
+| `ServerState` | |
+|---|---|
+| `Starting` | Until `Done (` in the log, or before another start after a crash |
+| `Running`, `Stopping` | |
+| `Stopped` | Asked to end, or ended by `stop` in the game |
+| `Crashed` | Exited with an error, before it was ready, or after a crash message. Minecraft often exits with 0 then |
+| `Orphaned` | The background process was killed, but its Java still runs |
+
+With `auto_restart` a crashed server is started again after 2 seconds, at most 3 times in 10 minutes, and never after a stop that was asked for.
+
+Players are taken from the server's own log messages. Chat is always logged after the name of its writer, so it cannot imitate them.
+
+The Java of an orphaned server is recognised by its process number and start time, so another process that got the number later is never touched. A second start is refused; `kill` ends it, on Unix with `SIGTERM` first, on which Minecraft saves the world. On systems that do not tell the start time (other than Linux, macOS and Windows) `Orphaned::verified` is false and nothing is ended. If the record is gone too, the world's `session.lock` still prevents a second start.
+
+## ServerClient
+
+| Method | Notes |
+|---|---|
+| `status()` | |
+| `send(command)` | One line without control characters. Returns the cursor its output begins at |
+| `lines(after, wait)` | The lines after a cursor, 0 for all that are kept (2000). Without any it waits up to `wait`, at most 20 seconds. `next` is the cursor for the next call. The text is as the server wrote it: remove control characters before showing it |
+| `stop()` | Asks the server to save and end; does not wait. See `Servers::wait_stopped` and `STOP_TIMEOUT` |
+
+## Protocol
+
+The process listens on 127.0.0.1 at a random port. Port and a random 256-bit key are in `rml-host/control.json`, readable by the owner only and removed at exit. A connection carries one request and one answer, each a line of JSON; a request has at most 32 KiB and 5 seconds.
+
+```json
+{"key": "…", "op": "status"}
+{"key": "…", "op": "send", "command": "say hi"}
+{"key": "…", "op": "lines", "after": 12, "wait": 5000}
+{"key": "…", "op": "stop"}
+{"key": "…", "op": "kill"}
+```
+
+The answer has `"ok": true` and the fields of the result, or `"ok": false` and an `error`.
+
+## Old versions
+
+Log4j in the servers of 1.7 to 1.18 has a hole that players can use through the chat (Log4Shell). `install` gets the [log configuration of Mojang](https://www.minecraft.net/en-us/article/important-message--security-vulnerability-java-edition) that closes it for 1.7 to 1.16.5, and `host` starts them with it; 1.17 and 1.18 get a JVM option.

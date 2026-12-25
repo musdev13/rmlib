@@ -3,13 +3,14 @@ use musutils::fs::config::{Config, ConfigError};
 use super::paths::{APP_NAME, DEFAULT_PATHS_CONFIG, FILE_NAME};
 
 /// The keys of `paths.json`.
-pub const PATH_KEYS: [&str; 6] = [
+pub const PATH_KEYS: [&str; 7] = [
     "versions_path",
     "assets_path",
     "libs_path",
     "auth_path",
     "runtime_path",
     "instances_path",
+    "servers_path",
 ];
 
 /// Writes one of [`PATH_KEYS`] to `paths.json`; `None` puts its default back.

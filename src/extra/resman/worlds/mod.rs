@@ -12,5 +12,7 @@ mod restore;
 
 pub use backup::{BackupInfo, BackupOptions, BackupReason, WorldInfo, Worlds};
 pub use error::WorldError;
+#[cfg(feature = "server")]
+pub(crate) use in_use::in_use;
 pub use recover::Recovery;
 pub use restore::{RestoreOptions, Restored};

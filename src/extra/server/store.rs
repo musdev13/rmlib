@@ -1,0 +1,394 @@
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+use super::error::ServerError;
+use super::properties::Properties;
+use super::state::{HostLock, STATE_DIR};
+use crate::extra::dir_name::problem;
+
+pub(super) const CONFIG_FILE: &str = "rml-server.json";
+const PROPERTIES_FILE: &str = "server.properties";
+const EULA_FILE: &str = "eula.txt";
+const STAGING_PREFIX: &str = ".rml-tmp-";
+const TRASH_PREFIX: &str = ".rml-del-";
+/// Every key of [`ServerConfig`]: other keys of `rml-server.json` are kept on save.
+const CONFIG_KEYS: [&str; 5] = ["version_id", "ram", "java", "jvm_args", "auto_restart"];
+
+/// What `rml` knows about a server, `rml-server.json`. The rest is in `server.properties`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServerConfig {
+    pub version_id: String,
+    /// `4G` or `512M`; a number alone means gigabytes. [`super::DEFAULT_RAM`] if absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ram: Option<String>,
+    /// A runtime name, a path or a command, as in the settings of an instance.
+    /// The one Mojang names for the version if absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub java: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jvm_args: Option<String>,
+    /// Start again after a crash, at most 3 times in 10 minutes.
+    #[serde(default)]
+    pub auto_restart: bool,
+}
+
+impl ServerConfig {
+    pub fn new(version_id: impl Into<String>) -> Self {
+        Self {
+            version_id: version_id.into(),
+            ..Self::default()
+        }
+    }
+
+    /// The value of `-Xmx`.
+    pub(super) fn memory(&self) -> Result<String, ServerError> {
+        let ram = self.ram.as_deref().unwrap_or(super::DEFAULT_RAM).trim();
+        let (number, unit) = match ram.strip_suffix(|c: char| "kKmMgG".contains(c)) {
+            Some(number) => (number, &ram[number.len()..]),
+            None => (ram, "G"),
+        };
+        if number.bytes().all(|b| b.is_ascii_digit()) && number.parse::<u32>().is_ok_and(|n| n > 0)
+        {
+            Ok(format!("{number}{unit}"))
+        } else {
+            Err(ServerError::InvalidSettings(format!(
+                "invalid memory size {ram:?}: expected a number like 4G or 512M"
+            )))
+        }
+    }
+
+    pub(super) fn arguments(&self) -> Result<Vec<String>, ServerError> {
+        crate::core::run::split_args(self.jvm_args.as_deref().unwrap_or(""))
+            .map_err(|e| ServerError::InvalidSettings(format!("invalid JVM arguments: {e}")))
+    }
+
+    fn check(&self) -> Result<(), ServerError> {
+        let id = &self.version_id;
+        if !crate::core::safe_name(id) || id == ".." {
+            return Err(ServerError::InvalidSettings(format!(
+                "invalid version identifier: {id:?}"
+            )));
+        }
+        self.memory()?;
+        self.arguments().map(drop)
+    }
+}
+
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct Server {
+    pub name: String,
+    pub dir: PathBuf,
+    pub config: ServerConfig,
+}
+
+impl Server {
+    pub fn properties_file(&self) -> PathBuf {
+        self.dir.join(PROPERTIES_FILE)
+    }
+
+    pub fn properties(&self) -> Result<Properties, ServerError> {
+        Properties::read(&self.properties_file())
+    }
+
+    /// A running server reads them at its next start, and may write its own before.
+    pub fn save_properties(&self, properties: &Properties) -> Result<(), ServerError> {
+        properties.write(&self.properties_file())
+    }
+
+    pub fn eula_accepted(&self) -> Result<bool, ServerError> {
+        let eula = Properties::read(&self.dir.join(EULA_FILE))?;
+        Ok(eula
+            .get("eula")
+            .is_some_and(|value| value.trim().eq_ignore_ascii_case("true")))
+    }
+
+    /// Only for a user who said that they accept the EULA at [`super::EULA_URL`].
+    pub fn accept_eula(&self) -> Result<(), ServerError> {
+        let path = self.dir.join(EULA_FILE);
+        let mut eula = Properties::read(&path)?;
+        eula.set("eula", "true");
+        eula.write(&path)
+    }
+
+    /// The directory of the world, `level-name` in `server.properties`.
+    pub fn world(&self) -> Result<PathBuf, ServerError> {
+        let properties = self.properties()?;
+        let name = properties.get("level-name").filter(|name| !name.is_empty());
+        Ok(self.dir.join(name.unwrap_or("world")))
+    }
+
+    /// The output of the last start; the one before is `rml-console.1.log`.
+    pub fn console_log(&self) -> PathBuf {
+        self.dir.join(super::console::LOG)
+    }
+}
+
+/// Writes `rml-server.json`, keeping the keys it does not know.
+fn write_config(dir: &Path, config: &ServerConfig) -> Result<(), ServerError> {
+    let path = dir.join(CONFIG_FILE);
+    let json_error = |source| ServerError::Json {
+        path: path.clone(),
+        source,
+    };
+    let mut object: Map<String, Value> = std::fs::read(&path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default();
+    for key in CONFIG_KEYS {
+        object.remove(key);
+    }
+    if let Value::Object(fields) = serde_json::to_value(config).map_err(json_error)? {
+        object.extend(fields);
+    }
+    let text = serde_json::to_string_pretty(&object).map_err(json_error)?;
+    musutils::fs::write_atomic(&path, text).map_err(ServerError::io(&path))
+}
+
+/// The servers of one directory.
+#[derive(Debug, Clone)]
+pub struct Servers {
+    root: PathBuf,
+}
+
+impl Servers {
+    pub fn at(root: impl Into<PathBuf>) -> Self {
+        Self {
+            root: musutils::fs::expand(root.into()),
+        }
+    }
+
+    /// The directory from `servers_path` in `paths.json`.
+    pub fn load() -> Result<Self, ServerError> {
+        Ok(Self::at(crate::core::config::get_servers_path()?))
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// Where the server `name` is or would be.
+    pub fn dir(&self, name: &str) -> Result<PathBuf, ServerError> {
+        match problem(name) {
+            None => Ok(self.root.join(name)),
+            Some(reason) => Err(ServerError::InvalidName {
+                name: name.to_string(),
+                reason,
+            }),
+        }
+    }
+
+    fn entries(&self) -> Result<Vec<String>, ServerError> {
+        let entries = match std::fs::read_dir(&self.root) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(ServerError::io(&self.root)(e)),
+        };
+        entries
+            .map(|entry| {
+                let entry = entry.map_err(ServerError::io(&self.root))?;
+                Ok(entry.file_name().to_string_lossy().into_owned())
+            })
+            .collect()
+    }
+
+    /// Sorted names of the directories that hold an `rml-server.json`.
+    pub fn names(&self) -> Result<Vec<String>, ServerError> {
+        let mut names = self.entries()?;
+        names.retain(|name| {
+            problem(name).is_none() && self.root.join(name).join(CONFIG_FILE).is_file()
+        });
+        names.sort();
+        Ok(names)
+    }
+
+    pub fn get(&self, name: &str) -> Result<Server, ServerError> {
+        let dir = self.dir(name)?;
+        if !dir.is_dir() {
+            return Err(ServerError::NotFound(name.to_string()));
+        }
+        let path = dir.join(CONFIG_FILE);
+        if !path.is_file() {
+            return Err(ServerError::NotAServer(dir));
+        }
+        let bytes = std::fs::read(&path).map_err(ServerError::io(&path))?;
+        let config =
+            serde_json::from_slice(&bytes).map_err(|source| ServerError::Json { path, source })?;
+        Ok(Server {
+            name: name.to_string(),
+            dir,
+            config,
+        })
+    }
+
+    /// Creates the server `name`; [`Servers::install`] then gets its files. Start with
+    /// [`Properties::new_server`] for a server that only this computer can join.
+    pub fn create(
+        &self,
+        name: &str,
+        config: &ServerConfig,
+        properties: &Properties,
+    ) -> Result<Server, ServerError> {
+        config.check()?;
+        properties.port()?;
+        let target = self.dir(name)?;
+        let wanted = name.to_lowercase();
+        if let Some(existing) = self
+            .entries()?
+            .into_iter()
+            .find(|entry| entry.to_lowercase() == wanted)
+        {
+            return Err(ServerError::AlreadyExists(existing));
+        }
+        std::fs::create_dir_all(&self.root).map_err(ServerError::io(&self.root))?;
+        let mut builder = tempfile::Builder::new();
+        builder.prefix(STAGING_PREFIX);
+        // Temporary directories are private by default, a server is an ordinary one
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            builder.permissions(std::fs::Permissions::from_mode(0o777));
+        }
+        let staging = builder
+            .tempdir_in(&self.root)
+            .map_err(ServerError::io(&self.root))?;
+        write_config(staging.path(), config)?;
+        properties.write(&staging.path().join(PROPERTIES_FILE))?;
+        // Renaming onto an empty directory would silently replace it
+        if target.symlink_metadata().is_ok() {
+            return Err(ServerError::AlreadyExists(name.to_string()));
+        }
+        std::fs::rename(staging.path(), &target).map_err(ServerError::io(&target))?;
+        // The path no longer exists: nothing left to remove
+        let _ = staging.keep();
+        self.get(name)
+    }
+
+    /// Stores changed settings of an existing server. A running one uses them from
+    /// its next start.
+    pub fn save(&self, server: &Server) -> Result<(), ServerError> {
+        server.config.check()?;
+        let dir = self.get(&server.name)?.dir;
+        write_config(&dir, &server.config)
+    }
+
+    /// Removes a server and everything in it, its worlds included. A running one
+    /// is refused, and so is a directory without `rml-server.json`.
+    pub fn delete(&self, name: &str) -> Result<(), ServerError> {
+        let dir = self.dir(name)?;
+        let metadata = dir
+            .symlink_metadata()
+            .map_err(|_| ServerError::NotFound(name.to_string()))?;
+        if !dir.join(CONFIG_FILE).is_file() {
+            return Err(ServerError::NotAServer(dir));
+        }
+        if let Ok(server) = self.get(name) {
+            self.check_no_host(&server)?;
+        }
+        // Held until the directory is gone, so that nothing starts meanwhile
+        let lock = HostLock::try_take(&dir)?
+            .ok_or_else(|| ServerError::AlreadyRunning(name.to_string()))?;
+        super::state::check_orphan(name, &dir)?;
+        if metadata.file_type().is_symlink() {
+            // Windows does not remove what is open
+            drop(lock);
+            // A link to a directory is removed with `remove_dir` on Windows
+            return std::fs::remove_file(&dir)
+                .or_else(|_| std::fs::remove_dir(&dir))
+                .map_err(ServerError::io(&dir));
+        }
+        // Renamed first, so that a failure part way leaves no half server behind
+        let trash = tempfile::Builder::new()
+            .prefix(TRASH_PREFIX)
+            .tempdir_in(&self.root)
+            .map_err(ServerError::io(&self.root))?;
+        let doomed = trash.path().join("server");
+        let lock = cfg!(unix).then_some(lock);
+        std::fs::rename(&dir, &doomed).map_err(ServerError::io(&dir))?;
+        drop(lock);
+        std::fs::remove_dir_all(&doomed).map_err(ServerError::io(&doomed))
+    }
+}
+
+impl Server {
+    pub(super) fn state_file(&self, name: &str) -> PathBuf {
+        self.dir.join(STATE_DIR).join(name)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unknown_keys_are_kept_and_names_checked() {
+        let temp = tempfile::tempdir().unwrap();
+        let servers = Servers::at(temp.path().join("servers"));
+        assert!(servers.names().unwrap().is_empty());
+        let config = ServerConfig::new("1.21.1");
+        let properties = Properties::new_server();
+        let mut server = servers.create("my", &config, &properties).unwrap();
+        assert_eq!(server.config, config);
+        assert_eq!(server.world().unwrap(), server.dir.join("world"));
+        assert!(!server.eula_accepted().unwrap());
+
+        let file = server.dir.join(CONFIG_FILE);
+        std::fs::write(&file, r#"{"version_id":"1.21.1","ram":"2G","later":[1]}"#).unwrap();
+        server.config.ram = None;
+        server.config.auto_restart = true;
+        servers.save(&server).unwrap();
+        let stored: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        assert_eq!(
+            stored,
+            serde_json::json!({"version_id": "1.21.1", "later": [1], "auto_restart": true})
+        );
+
+        for (name, taken) in [("MY", true), ("../x", false), (".x", false), ("", false)] {
+            let error = servers.create(name, &config, &properties).unwrap_err();
+            assert_eq!(matches!(error, ServerError::AlreadyExists(_)), taken);
+        }
+        std::fs::create_dir(temp.path().join("servers/other")).unwrap();
+        assert!(matches!(
+            servers.delete("other"),
+            Err(ServerError::NotAServer(_))
+        ));
+        assert_eq!(servers.names().unwrap(), ["my"]);
+
+        let lock = HostLock::try_take(&server.dir).unwrap().unwrap();
+        assert!(matches!(
+            servers.delete("my"),
+            Err(ServerError::AlreadyRunning(_))
+        ));
+        drop(lock);
+        servers.delete("my").unwrap();
+        assert!(matches!(servers.get("my"), Err(ServerError::NotFound(_))));
+        assert_eq!(std::fs::read_dir(servers.root()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn settings_are_checked() {
+        let with = |change: fn(&mut ServerConfig)| {
+            let mut config = ServerConfig::new("1.21.1");
+            change(&mut config);
+            config
+        };
+        for (ram, memory) in [("4", "4G"), ("4G", "4G"), ("512m", "512m")] {
+            let mut config = ServerConfig::new("1");
+            config.ram = Some(ram.into());
+            assert_eq!(config.memory().unwrap(), memory);
+        }
+        for bad in [
+            with(|c| c.version_id = "../x".into()),
+            with(|c| c.version_id.clear()),
+            with(|c| c.ram = Some("lots".into())),
+            with(|c| c.ram = Some("0G".into())),
+            with(|c| c.ram = Some("".into())),
+            with(|c| c.ram = Some("4G -javaagent:x".into())),
+            with(|c| c.jvm_args = Some("\"open".into())),
+        ] {
+            assert!(bad.check().is_err(), "{bad:?}");
+        }
+    }
+}

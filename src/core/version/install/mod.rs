@@ -25,7 +25,7 @@ pub use resolve_version_data::resolve_version_data;
 pub(crate) use verify::sha1_file;
 pub use verify::{InstallVerification, verify_installation, verify_installation_with};
 
-async fn cached(path: &std::path::Path, expected: Option<&str>) -> bool {
+pub(crate) async fn cached(path: &std::path::Path, expected: Option<&str>) -> bool {
     use sha1::{Digest, Sha1};
     use tokio::io::AsyncReadExt;
     let Some(hash) = expected else {

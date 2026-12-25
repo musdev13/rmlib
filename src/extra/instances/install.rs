@@ -11,15 +11,29 @@ use crate::core::run::legacy_assets::LegacyAssets;
 use crate::core::run::{dto::LaunchContext, resolve_environment, verify_libraries::artifacts};
 use crate::core::version::install::{InstallOptions, install_with};
 
-pub(super) type Events<'a> = &'a (dyn Fn(PlayEvent) + Send + Sync);
+pub(crate) type Events<'a> = &'a (dyn Fn(PlayEvent) + Send + Sync);
 
 /// The shared directories of one launch.
-pub(super) struct Shared {
+pub(crate) struct Shared {
     pub versions: PathBuf,
     pub assets: PathBuf,
     pub libs: PathBuf,
     pub runtime: PathBuf,
     pub offline: bool,
+}
+
+/// The Java named in the settings of an instance or a server.
+pub(crate) fn chosen_java(java: &Path, runtime: &Path) -> Result<PathBuf, InstanceError> {
+    crate::core::java::resolve_java(&java.to_string_lossy(), runtime)
+        // A relative path must work from another directory too
+        .map(|path| {
+            if path.components().count() > 1 {
+                musutils::fs::expand(path)
+            } else {
+                path
+            }
+        })
+        .map_err(InstanceError::Java)
 }
 
 fn read_json(path: &Path) -> Option<Value> {
@@ -273,9 +287,9 @@ impl Shared {
         Ok(())
     }
 
-    /// The Java that runs a loader installer when the instance names none.
-    #[cfg(feature = "neoforge")]
-    pub(super) fn installed_java(&self, json: &Value) -> PathBuf {
+    /// The Java that runs a server or a loader installer when the settings name none.
+    #[cfg(any(feature = "neoforge", feature = "server"))]
+    pub(crate) fn installed_java(&self, json: &Value) -> PathBuf {
         let req = crate::core::java::required_java(json);
         crate::core::java::find_java(&req.component, &self.runtime)
             .or_else(|| crate::core::java::find_system_java(req.major))
@@ -283,7 +297,7 @@ impl Shared {
     }
 
     /// Installs the Java the version asks for, unless one is already there.
-    pub(super) async fn java(&self, json: &Value, events: Events<'_>) -> Result<(), InstanceError> {
+    pub(crate) async fn java(&self, json: &Value, events: Events<'_>) -> Result<(), InstanceError> {
         let req = crate::core::java::required_java(json);
         if crate::core::java::find_java(&req.component, &self.runtime).is_some()
             || crate::core::java::find_system_java(req.major).is_some()
