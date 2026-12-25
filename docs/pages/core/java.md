@@ -51,6 +51,10 @@ pub fn required_java(version_json: &Value) -> JavaRequirement
 
 Reads `javaVersion` from a version JSON. A JSON without it is an old version, and the result is `jre-legacy`, Java 8 — the same choice the official launcher makes.
 
+## `java_major`
+
+`java_major(versions, version_id).await` is the Java major version a version runs on: from `versions/<id>/<id>.json` if it is installed, following `inheritsFrom` where it states none, else from the JSON fetched from Mojang. A JSON without `javaVersion` means 8.
+
 ## `find_java`
 
 ```rust

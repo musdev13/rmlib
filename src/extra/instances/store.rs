@@ -371,6 +371,17 @@ impl Instances {
         })
     }
 
+    /// The instances set to the version `version_id`, sorted. Ones that cannot be
+    /// read are left out.
+    pub fn version_users(&self, version_id: &str) -> Result<Vec<String>, InstanceError> {
+        let mut users = self.names()?;
+        users.retain(|name| {
+            self.get(name)
+                .is_ok_and(|i| i.config.version_id.as_deref() == Some(version_id))
+        });
+        Ok(users)
+    }
+
     /// Fails if an entry of the directory has this name in any case.
     pub(super) fn check_free(&self, name: &str) -> Result<(), InstanceError> {
         self.check_free_except(name, "")

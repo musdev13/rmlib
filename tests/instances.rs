@@ -1094,3 +1094,14 @@ mod modpacks {
         ));
     }
 }
+
+#[test]
+fn version_users_names_the_instances_of_a_version() {
+    let tmp = TempDir::new("inst_users");
+    let instances = Instances::at(tmp.join("instances"));
+    instances.create("b", &config("1.0")).unwrap();
+    instances.create("a", &config("1.0")).unwrap();
+    instances.create("c", &config("2.0")).unwrap();
+    assert_eq!(instances.version_users("1.0").unwrap(), ["a", "b"]);
+    assert!(instances.version_users("3.0").unwrap().is_empty());
+}
