@@ -17,6 +17,7 @@ pub use dto::*;
 pub use error::ElySkinsError;
 pub use manage::{MAX_SKIN_SIZE, png_dimensions};
 pub use session::{
-    ELY_COOKIE_ENV, ElySession, delete_session_at, load_session_at, resolve_session,
-    save_session_at, session_path_at,
+    ELY_COOKIE_ENV, ElySession, SiteAccounts, add_site_at, delete_session_at, forget_site_at,
+    is_unnamed_site, link_site_at, load_session_at, name_current_site_at, resolve_session,
+    save_session_at, select_site_at, session_path_at, site_accounts_at, site_session_at,
 };
