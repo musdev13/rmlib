@@ -1,6 +1,6 @@
 # extra::resman::servers
 
-Feature `resman-servers` (on by default; `instances` is not needed). The multiplayer server list of a game directory, `servers.dat`. Nothing is printed.
+Feature `resman-servers` (on by default; `instances` is not needed). The multiplayer server list of a game directory, `servers.dat`. Nothing is printed. To run a server yourself see [server](server.md).
 
 ```rust
 use rmlib::extra::instances::Instances;

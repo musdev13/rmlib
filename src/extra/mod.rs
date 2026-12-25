@@ -18,3 +18,5 @@ pub mod profiles;
 pub mod quilt;
 #[cfg(feature = "resman")]
 pub mod resman;
+#[cfg(feature = "server")]
+pub mod server;

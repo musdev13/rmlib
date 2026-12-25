@@ -56,6 +56,7 @@ nav:
       - Snapshots and upgrades: pages/extra/instances-snapshots.md
       - Instance sharing and upkeep: pages/extra/instances-tools.md
       - instances::crash: pages/extra/instances-crash.md
+      - Server: pages/extra/server.md
       - Modrinth: pages/extra/modrinth.md
       - resman: pages/extra/resman.md
       - resman::mods: pages/extra/resman-mods.md

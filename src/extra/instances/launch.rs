@@ -8,7 +8,7 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 
 use super::error::InstanceError;
-use super::install::{Events, Shared};
+use super::install::{Events, Shared, chosen_java};
 use super::playtime::{HEARTBEAT, Session};
 use super::settings::load_launch_settings;
 use super::store::{Instance, Instances, Loader, one_loader};
@@ -218,18 +218,7 @@ impl Instances {
         let java_path = config
             .java
             .as_ref()
-            .map(|java| {
-                crate::core::java::resolve_java(&java.to_string_lossy(), &shared.runtime)
-                    // A relative path must work from the installer's directory too
-                    .map(|path| {
-                        if path.components().count() > 1 {
-                            musutils::fs::expand(path)
-                        } else {
-                            path
-                        }
-                    })
-                    .map_err(InstanceError::Java)
-            })
+            .map(|java| chosen_java(java, &shared.runtime))
             .transpose()?;
 
         if let Some((loader, wanted)) = &mut loader

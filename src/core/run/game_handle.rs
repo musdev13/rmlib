@@ -12,7 +12,7 @@ use crate::core::run::legacy_assets::prepare_resources;
 use crate::core::run::{LaunchExtras, LaunchOptions};
 
 #[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+pub(crate) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]

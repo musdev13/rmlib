@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 
 use common::{HomeGuard, TempDir};
 use rmlib::core::config::{
-    PathOverrides, Paths, configured_instances_path, get_instances_path, get_runtime_path,
-    path_overrides, set_path_overrides,
+    PathOverrides, Paths, configured_instances_path, configured_servers_path, get_instances_path,
+    get_runtime_path, get_servers_path, path_overrides, set_path_overrides,
 };
 
 /// Removes the overrides even if the test fails.
@@ -41,6 +41,7 @@ fn overrides_apply_to_reads_and_leave_paths_json_alone() {
         auth: Some(at("auth").into()),
         runtime: Some("~/runtime".into()),
         instances: Some(at("instances").into()),
+        servers: Some(at("servers").into()),
     };
     set_path_overrides(overrides.clone());
     assert_eq!(path_overrides(), overrides);
@@ -51,10 +52,12 @@ fn overrides_apply_to_reads_and_leave_paths_json_alone() {
     assert_eq!(paths.auth_pathbuf(), Path::new(&at("auth")));
     assert_eq!(paths.runtime_pathbuf(), tmp.join("runtime"));
     assert_eq!(get_instances_path().unwrap(), at("instances"));
+    assert_eq!(get_servers_path().unwrap(), at("servers"));
 
     // What is configured stays readable
     assert_eq!(Paths::configured().unwrap().versions, "~/rml/versions");
     assert_eq!(configured_instances_path().unwrap(), "~/rml/instances");
+    assert_eq!(configured_servers_path().unwrap(), "~/rml/servers");
     assert_eq!(fs::read(&file).unwrap(), before);
 
     // A broken file does not bring back the default runtime

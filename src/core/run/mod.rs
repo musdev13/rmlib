@@ -5,6 +5,8 @@ mod build_command;
 mod build_launch_context;
 mod check_rules;
 mod game_handle;
+#[cfg(all(windows, feature = "server"))]
+pub(crate) use game_handle::CREATE_NO_WINDOW;
 #[cfg(all(unix, feature = "instances"))]
 pub(crate) use game_handle::descendants;
 mod get_library_group_artifact;

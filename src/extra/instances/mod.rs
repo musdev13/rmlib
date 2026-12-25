@@ -38,6 +38,8 @@ pub use clean::{
 pub use error::InstanceError;
 #[cfg(feature = "modrinth")]
 pub use export::{ExportError, ExportOptions, ExportReport};
+#[cfg(feature = "server")]
+pub(crate) use install::{Shared, chosen_java};
 pub use launch::{
     LaunchOutput, PlayEvent, PlayOptions, PreparedLaunch, Stop, launch, launch_stoppable,
 };
