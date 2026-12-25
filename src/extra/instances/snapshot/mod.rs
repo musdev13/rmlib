@@ -14,6 +14,7 @@ mod store;
 
 pub use dto::{Change, RollbackPlan, RollbackReport, SnapshotEvent, SnapshotInfo, SnapshotKind};
 pub use error::SnapshotError;
+pub(super) use store::pending;
 pub use store::{KEEP_AUTOMATIC, Snapshots};
 #[cfg(feature = "modrinth")]
 pub(crate) use store::{Locked, STAGING_PREFIX, TransactionError, remove_leftovers};

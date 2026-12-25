@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex};
 use common::{HomeGuard, TempDir, write_file};
 use rmlib::extra::instances::{
     InstanceError, Instances, KeptReason, PackError, PackEvent, PackPlan, PackRepairOptions,
-    PackReport, PackUpdateOptions,
+    PackReport, PackUpdateOptions, SnapshotEvent,
 };
 use rmlib::extra::modrinth::hash;
 use rmlib::extra::resman::mods::{create_lock, load_lock, save_lock};
@@ -1008,4 +1008,32 @@ fn a_backup_made_at_a_launch_does_not_count() {
     worlds.backup("w", &launch).unwrap();
     let report = f.apply(&f.plan(f.second(), &defaults()).unwrap()).unwrap();
     assert_eq!(report.worlds.len(), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_game_started_during_the_snapshot_stops_the_update() {
+    let fixture = fixture("pack_started");
+    fixture.import(fixture.first(), &[]);
+    let dir = fixture.dir.clone();
+    let plan = fixture.plan(fixture.second(), &defaults()).unwrap();
+    // A link is reported while the snapshot is taken, after the earlier checks
+    std::os::unix::fs::symlink("same.toml", dir.join("config/link")).unwrap();
+    let before = fixture.files();
+    let session = std::sync::Mutex::new(None);
+    let result = block_on(fixture.instances.apply_pack(&plan, |event| {
+        if matches!(
+            event,
+            PackEvent::Snapshot(SnapshotEvent::LinkNotFollowed(_))
+        ) {
+            let sessions = dir.join("rml-playtime/sessions");
+            fs::create_dir_all(&sessions).unwrap();
+            let file = fs::File::create(sessions.join("a.lock")).unwrap();
+            file.lock().unwrap();
+            *session.lock().unwrap() = Some(file);
+        }
+    }));
+    assert!(session.lock().unwrap().is_some());
+    assert!(matches!(result, Err(PackError::Running(_))));
+    assert_eq!(fixture.files(), before);
 }

@@ -226,6 +226,8 @@ impl Instances {
         });
         let touched: Vec<String> = listed.chain(changed).cloned().collect();
         let result = locked.transaction(label, &touched, &forward, || {
+            // The snapshot took a while too; nothing is changed yet
+            check_running()?;
             // First, so that a way back knows the new files
             if let Some(record) = &plan.record {
                 record.write(dir)?;
@@ -250,6 +252,8 @@ impl Instances {
                 Ok(report)
             }
             Err(TransactionError::Before(e)) => Err(e.into()),
+            // Refused before the first change
+            Err(TransactionError::Change(e @ PackError::Running(_))) => Err(e),
             Err(TransactionError::Change(e)) => Err(PackError::RolledBack(Box::new(e))),
             Err(TransactionError::Unrestored {
                 cause,

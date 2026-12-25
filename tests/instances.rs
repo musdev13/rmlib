@@ -1105,3 +1105,20 @@ fn version_users_names_the_instances_of_a_version() {
     assert_eq!(instances.version_users("1.0").unwrap(), ["a", "b"]);
     assert!(instances.version_users("3.0").unwrap().is_empty());
 }
+
+#[cfg(unix)]
+#[test]
+fn launch_refuses_a_change_interrupted_after_prepare() {
+    let tmp = TempDir::new("inst_pending");
+    let _home = HomeGuard::new(tmp.path());
+    let instances = Instances::at(tmp.join("instances"));
+    let fun = instances.create("fun", &installed(&tmp)).unwrap();
+    let prepared = prepare(&instances, "fun", true).0.unwrap();
+    tmp.write(
+        "instances/fun/.rml/snapshots/journal.json",
+        br#"{"before":1}"#,
+    );
+    let result = block_on(launch(&prepared, None, |_| {}));
+    assert!(matches!(result, Err(InstanceError::Interrupted(name)) if name == fun.name));
+    assert!(!prepared.latest_log.exists());
+}

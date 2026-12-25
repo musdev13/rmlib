@@ -41,6 +41,14 @@ pub(crate) fn remove_leftovers(store: &Path) {
     }
 }
 
+/// [`Snapshots::pending`] of the game directory `instance`.
+pub(crate) fn pending(instance: &Path) -> bool {
+    Snapshots {
+        instance: instance.to_path_buf(),
+    }
+    .pending()
+}
+
 /// The snapshots of one instance.
 #[derive(Debug, Clone)]
 pub struct Snapshots {

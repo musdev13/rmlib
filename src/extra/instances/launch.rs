@@ -554,6 +554,12 @@ pub async fn launch_stoppable(
     if stops.try_recv().is_ok() {
         return Err(InstanceError::Stopped);
     }
+    // A rollback or an upgrade may have been interrupted since `prepare`
+    let game_dir = Path::new(&prepared.options.game_path);
+    if super::snapshot::pending(game_dir) {
+        let name = game_dir.file_name().unwrap_or_default().to_string_lossy();
+        return Err(InstanceError::Interrupted(name.into_owned()));
+    }
     let game = spawn_client_with(&prepared.options, &prepared.extras, true)
         .await
         .map_err(InstanceError::Launch)?;
@@ -581,7 +587,6 @@ pub async fn launch_stoppable(
         }
     }
     // Time is counted for instances only, and never stops the game
-    let game_dir = Path::new(&prepared.options.game_path);
     let session = game_dir
         .join(DEFAULT_INSTANCE_FILE)
         .is_file()
