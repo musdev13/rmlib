@@ -1123,6 +1123,20 @@ fn launch_refuses_a_change_interrupted_after_prepare() {
     assert!(!prepared.latest_log.exists());
 }
 
+#[cfg(unix)]
+#[test]
+fn launch_refuses_an_instance_renamed_after_prepare() {
+    let tmp = TempDir::new("inst_renamed");
+    let _home = HomeGuard::new(tmp.path());
+    let instances = Instances::at(tmp.join("instances"));
+    instances.create("fun", &installed(&tmp)).unwrap();
+    let prepared = prepare(&instances, "fun", true).0.unwrap();
+    instances.rename("fun", "other").unwrap();
+    let result = block_on(launch(&prepared, None, |_| {}));
+    assert!(matches!(result, Err(InstanceError::NotFound(name)) if name == "fun"));
+    assert!(!prepared.latest_log.exists());
+}
+
 #[test]
 fn an_instance_without_a_name_plays_as_the_default_account() {
     let tmp = TempDir::new("inst_default");

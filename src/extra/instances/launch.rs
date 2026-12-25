@@ -564,6 +564,12 @@ pub async fn launch_stoppable(
     if stops.try_recv().is_ok() {
         return Err(InstanceError::Stopped);
     }
+    // Renamed or deleted since `prepare`: the game would start in a new, empty directory
+    let instance = prepared.latest_log.parent().and_then(Path::parent);
+    if let Some(dir) = instance.filter(|dir| !dir.join(DEFAULT_INSTANCE_FILE).is_file()) {
+        let name = dir.file_name().unwrap_or_default().to_string_lossy();
+        return Err(InstanceError::NotFound(name.into_owned()));
+    }
     // A rollback or an upgrade may have been interrupted since `prepare`
     let game_dir = Path::new(&prepared.options.game_path);
     if super::snapshot::pending(game_dir) {

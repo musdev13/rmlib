@@ -83,10 +83,12 @@ pub fn delete_profile_at(
     username: &str,
 ) -> Result<(), ProfileError> {
     let path = profile_path_at(auth_dir, kind, username)?;
+    // First, or a failure would leave a default without its profile
+    super::accounts::forget_profile(auth_dir, kind, username)?;
     if path.exists() {
         std::fs::remove_file(&path)?;
     }
-    super::accounts::forget_profile(auth_dir, kind, username)
+    Ok(())
 }
 
 pub fn list_profiles_at(

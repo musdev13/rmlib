@@ -11,6 +11,7 @@ use super::instance::InstanceConfig;
 use super::store::{profile_path_at, resolve_auth_dir, validate_username};
 
 const FILE: &str = "accounts.json";
+const LOCK: &str = "accounts.lock";
 
 /// The account of a launch that names none.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -59,6 +60,27 @@ fn write(auth_dir: Option<&Path>, accounts: &Accounts) -> Result<(), ProfileErro
     Ok(())
 }
 
+/// Reads, changes and writes under a lock, so that two programs do not lose each
+/// other's changes. Nothing is written unless `edit` returns true.
+fn change(
+    auth_dir: Option<&Path>,
+    edit: impl FnOnce(&mut Accounts) -> bool,
+) -> Result<(), ProfileError> {
+    let dir = resolve_auth_dir(auth_dir)?;
+    std::fs::create_dir_all(&dir)?;
+    let lock = std::fs::File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(dir.join(LOCK))?;
+    lock.lock()?;
+    let mut accounts = read(auth_dir)?;
+    if edit(&mut accounts) {
+        write(auth_dir, &accounts)?;
+    }
+    Ok(())
+}
+
 pub fn default_account_at(auth_dir: Option<&Path>) -> Result<Option<DefaultAccount>, ProfileError> {
     Ok(read(auth_dir)?.default)
 }
@@ -74,17 +96,14 @@ pub fn set_default_account_at(
     {
         return Err(ProfileError::NotFound(username.clone()));
     }
-    let mut accounts = read(auth_dir)?;
-    accounts.default = Some(account.clone());
-    write(auth_dir, &accounts)
+    change(auth_dir, |accounts| {
+        accounts.default = Some(account.clone());
+        true
+    })
 }
 
 pub fn clear_default_account_at(auth_dir: Option<&Path>) -> Result<(), ProfileError> {
-    let mut accounts = read(auth_dir)?;
-    if accounts.default.take().is_some() {
-        write(auth_dir, &accounts)?;
-    }
-    Ok(())
+    change(auth_dir, |accounts| accounts.default.take().is_some())
 }
 
 /// In the order they were added.
@@ -95,12 +114,13 @@ pub fn offline_players_at(auth_dir: Option<&Path>) -> Result<Vec<String>, Profil
 /// A name that is stored already stays where it is.
 pub fn add_offline_player_at(auth_dir: Option<&Path>, username: &str) -> Result<(), ProfileError> {
     validate_username(username)?;
-    let mut accounts = read(auth_dir)?;
-    if !accounts.offline.iter().any(|name| name == username) {
-        accounts.offline.push(username.to_string());
-        write(auth_dir, &accounts)?;
-    }
-    Ok(())
+    change(auth_dir, |accounts| {
+        let new = !accounts.offline.iter().any(|name| name == username);
+        if new {
+            accounts.offline.push(username.to_string());
+        }
+        new
+    })
 }
 
 /// Whether the name was stored. A default that is this offline name is cleared.
@@ -108,39 +128,44 @@ pub fn remove_offline_player_at(
     auth_dir: Option<&Path>,
     username: &str,
 ) -> Result<bool, ProfileError> {
-    let mut accounts = read(auth_dir)?;
-    let before = accounts.offline.len();
-    accounts.offline.retain(|name| name != username);
-    let removed = accounts.offline.len() < before;
-    let was_default = matches!(&accounts.default,
-        Some(DefaultAccount::Offline { username: name }) if name == username);
-    if was_default {
-        accounts.default = None;
-    }
-    if removed || was_default {
-        write(auth_dir, &accounts)?;
-    }
+    let mut removed = false;
+    change(auth_dir, |accounts| {
+        let before = accounts.offline.len();
+        accounts.offline.retain(|name| name != username);
+        removed = accounts.offline.len() < before;
+        let was_default = matches!(&accounts.default,
+            Some(DefaultAccount::Offline { username: name }) if name == username);
+        if was_default {
+            accounts.default = None;
+        }
+        removed || was_default
+    })?;
     Ok(removed)
 }
 
-/// Of a deleted profile. An unreadable file does not stop the deletion.
+/// Of a profile about to be deleted. An unreadable file does not stop the deletion.
 pub(super) fn forget_profile(
     auth_dir: Option<&Path>,
     kind: ProfileKind,
     username: &str,
 ) -> Result<(), ProfileError> {
-    let Ok(mut accounts) = read(auth_dir) else {
+    let Ok(accounts) = read(auth_dir) else {
         return Ok(());
     };
     let gone = DefaultAccount::Profile {
         kind,
         username: username.to_string(),
     };
-    if accounts.default.as_ref() == Some(&gone) {
-        accounts.default = None;
-        write(auth_dir, &accounts)?;
+    if accounts.default.as_ref() != Some(&gone) {
+        return Ok(());
     }
-    Ok(())
+    change(auth_dir, |accounts| {
+        let is_default = accounts.default.as_ref() == Some(&gone);
+        if is_default {
+            accounts.default = None;
+        }
+        is_default
+    })
 }
 
 pub fn default_account() -> Result<Option<DefaultAccount>, ProfileError> {
@@ -188,5 +213,24 @@ impl InstanceConfig {
             }
             DefaultAccount::Offline { .. } => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod lock_tests {
+    use super::*;
+
+    #[test]
+    fn accounts_changed_at_once_are_all_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let auth = dir.path();
+        std::thread::scope(|scope| {
+            for i in 0..16 {
+                scope.spawn(move || {
+                    add_offline_player_at(Some(auth), &format!("Player{i}")).unwrap()
+                });
+            }
+        });
+        assert_eq!(offline_players_at(Some(auth)).unwrap().len(), 16);
     }
 }
