@@ -9,7 +9,6 @@ use super::archive::{self, Manifest, Tree};
 use super::error::WorldError;
 use super::in_use::in_use;
 use super::recover::{BACKUPS_LOCK, PARTIAL, busy};
-use crate::core::disk::check_space;
 #[cfg(feature = "instances")]
 use crate::extra::instances::Instance;
 
@@ -309,8 +308,8 @@ impl Worlds {
         }
         let tree = self.tree(&path)?;
         let dir = self.backup_dir(world)?;
-        // The archive is smaller, but how much is not known before
-        check_space(&dir, tree.bytes()).map_err(WorldError::io(&dir))?;
+        // No check of free space: the archive is smaller than the world by an unknown
+        // amount, so a disk that is really full is told by the write
         std::fs::create_dir_all(&dir).map_err(WorldError::io(&dir))?;
         // Keeps `recover` of another process off the partial file
         let _busy = busy(&self.backups_root().join(BACKUPS_LOCK));
