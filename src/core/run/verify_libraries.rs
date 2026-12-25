@@ -10,6 +10,7 @@ pub(crate) struct Artifact<'a> {
     pub path: String,
     pub url: String,
     pub sha1: Option<String>,
+    pub size: Option<u64>,
     pub key: String,
     pub native: bool,
     pub excludes: Vec<&'a str>,
@@ -92,6 +93,7 @@ pub(crate) fn artifacts<'a>(
                     native,
                     excludes,
                     sha1: item["sha1"].as_str().map(String::from),
+                    size: item["size"].as_u64(),
                 });
                 Ok(())
             };

@@ -12,10 +12,12 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 use zip::ZipArchive;
 
+use super::clean::size_of;
 use super::error::InstanceError;
 use super::name::sanitize_name;
 use super::settings::{LaunchSettings, write_settings};
 use super::store::{Instance, Instances, one_loader, write_config};
+use crate::core::disk::{check_copy, check_space};
 use crate::core::run::{Resolution, split_args};
 use crate::extra::profiles::{DEFAULT_INSTANCE_FILE, InstanceConfig};
 
@@ -503,6 +505,7 @@ impl Directory {
                 "the game directory is a link that leads out of the instance".into(),
             ));
         }
+        check_copy(&game, to, size_of(&game)).map_err(io(to))?;
         let mut budget = Budget::new();
         let mut ancestors = vec![game.clone()];
         let mut files = 0;
@@ -569,6 +572,7 @@ struct Archive {
     zip: ZipArchive<File>,
     /// Entries of the game directory: index and path inside it.
     game: Vec<(usize, PathBuf)>,
+    size: u64,
     /// Names of entries that are left out for their absolute paths.
     absolute: Vec<String>,
 }
@@ -581,10 +585,12 @@ impl Archive {
         }
         // Every name and size is checked before anything is written
         let mut names = Vec::with_capacity(zip.len());
+        let mut sizes = Vec::with_capacity(zip.len());
         let mut total = 0u64;
         let mut absolute = Vec::new();
         for i in 0..zip.len() {
             let entry = zip.by_index_raw(i)?;
+            sizes.push(entry.size());
             let raw = entry.name_raw();
             if raw.starts_with(b"/")
                 || raw.starts_with(b"\\")
@@ -646,7 +652,7 @@ impl Archive {
             .iter()
             .map(|dir| prefix.join(dir))
             .find(|dir| names.iter().any(|n| n.starts_with(dir)));
-        let game = match game_dir {
+        let game: Vec<(usize, PathBuf)> = match game_dir {
             Some(dir) => names
                 .iter()
                 .enumerate()
@@ -658,6 +664,8 @@ impl Archive {
         Ok((
             Self {
                 zip,
+                // Not over `MAX_TOTAL`, see above
+                size: game.iter().map(|(i, _)| sizes[*i]).sum(),
                 game,
                 absolute,
             },
@@ -671,6 +679,7 @@ impl Archive {
     }
 
     fn copy(&mut self, to: &Path, skipped: &mut Vec<Skipped>) -> Result<usize, PrismError> {
+        check_space(to, self.size).map_err(io(to))?;
         let mut budget = Budget::new();
         let mut files = 0;
         for (index, name) in &self.game {

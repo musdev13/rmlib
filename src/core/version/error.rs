@@ -64,7 +64,10 @@ pub(crate) fn with_path(path: &Path) -> impl FnOnce(std::io::Error) -> ErrorType
 
 impl From<HttpError> for ErrorType {
     fn from(e: HttpError) -> Self {
-        ErrorType::Http(e)
+        match e {
+            HttpError::Io(e) if e.kind() == std::io::ErrorKind::StorageFull => ErrorType::Io(e),
+            e => ErrorType::Http(e),
+        }
     }
 }
 

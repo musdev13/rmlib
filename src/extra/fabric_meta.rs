@@ -236,12 +236,7 @@ pub(crate) async fn install_loader(
 
     let parsed_json: Value = serde_json::from_str(&json_str)?;
 
-    crate::core::version::install::download_libraries(&parsed_json, &loader_libs_dir, "", 150, true)
-        .await
-        .map_err(|errors| ErrorType::Incomplete {
-            libraries: errors.len(),
-            assets: 0,
-        })
+    crate::core::version::install::download_loader_libraries(&parsed_json, &loader_libs_dir).await
 }
 
 #[cfg(test)]

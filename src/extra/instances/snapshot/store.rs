@@ -1,6 +1,6 @@
 //! The snapshots of one instance and the operations on them.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -12,8 +12,9 @@ use super::dto::{
     SnapshotKind, State,
 };
 use super::error::SnapshotError;
-use super::objects::Objects;
+use super::objects::{Objects, hash_file};
 use super::scan::{Found, is_covered, scan};
+use crate::core::disk::check_space;
 use crate::extra::instances::{InstanceError, Instances};
 use crate::extra::profiles::DEFAULT_INSTANCE_FILE;
 
@@ -308,10 +309,14 @@ impl Locked<'_> {
     ) -> Result<SnapshotInfo, SnapshotError> {
         let objects = self.snapshots.objects();
         let mut files = State::new();
+        let mut missing = HashMap::new();
         for (path, found) in scan(&self.snapshots.instance)? {
             let node = match found {
                 Found::File(file) => {
-                    let (sha256, size) = objects.put(&file)?;
+                    let (sha256, size) = hash_file(&file).map_err(SnapshotError::io(&file))?;
+                    if !objects.verify(&sha256) {
+                        missing.insert(sha256.clone(), (path.clone(), file, size));
+                    }
                     Node::File { sha256, size }
                 }
                 Found::Link { link, dir } => {
@@ -320,6 +325,13 @@ impl Locked<'_> {
                 }
             };
             files.insert(path, node);
+        }
+        let root = self.snapshots.root();
+        check_space(&root, missing.values().map(|(_, _, size)| size).sum())
+            .map_err(SnapshotError::io(&root))?;
+        for (path, file, _) in missing.into_values() {
+            let (sha256, size) = objects.put(&file)?;
+            files.insert(path, Node::File { sha256, size });
         }
         let manifest = Manifest {
             schema: SCHEMA,

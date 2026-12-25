@@ -10,6 +10,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use sha1::{Digest, Sha1};
 
+use crate::core::disk::check_space;
 use crate::core::download::{Hashes, Policy, fetch};
 
 /// What went wrong, without the name of the core.
@@ -250,6 +251,7 @@ impl Stage {
         if !same_size || !fits(there).await {
             let target = self.path(file);
             let dir = target.parent().unwrap_or(self.dir.path());
+            check_space(dir, from.size.unwrap_or(0)).map_err(|e| format!("{file}: {e}"))?;
             std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
             let policy = Policy {
                 client: client().clone(),

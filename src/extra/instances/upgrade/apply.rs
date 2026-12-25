@@ -8,6 +8,7 @@ use super::error::UpgradeError;
 use super::lock;
 use super::plan::folder;
 use super::references::References;
+use crate::core::disk::check_space;
 use crate::extra::instances::Instances;
 use crate::extra::instances::playtime::running;
 use crate::extra::instances::snapshot::{Locked, TransactionError};
@@ -87,6 +88,8 @@ pub(crate) async fn stage(
         .map(|u| (Some(&u.file), &u.new_file, &u.download))
         .chain(plan.added.iter().map(|a| (None, &a.file, &a.download)))
         .collect();
+    let size = wanted.iter().map(|(_, _, download)| download.size).sum();
+    check_space(staging, size).map_err(UpgradeError::io(staging))?;
     let total = wanted.len();
     let mut files = Vec::with_capacity(total);
     for (done, (old, name, download)) in wanted.into_iter().enumerate() {

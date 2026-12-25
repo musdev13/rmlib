@@ -190,8 +190,6 @@ impl Shared {
         version: &str,
         events: Events<'_>,
     ) -> Result<(), InstanceError> {
-        use crate::core::version::ErrorType;
-
         let path = self
             .versions
             .join("modloaders")
@@ -215,15 +213,9 @@ impl Shared {
                 return Ok(());
             }
             announce();
-            return crate::core::version::install::download_libraries(&json, &libs, "", 150, true)
+            return crate::core::version::install::download_loader_libraries(&json, &libs)
                 .await
-                .map_err(|errors| {
-                    ErrorType::Incomplete {
-                        libraries: errors.len(),
-                        assets: 0,
-                    }
-                    .into()
-                });
+                .map_err(Into::into);
         }
         if self.offline {
             return Err(InstanceError::NotInstalled(what()));

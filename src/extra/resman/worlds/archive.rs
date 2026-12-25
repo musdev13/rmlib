@@ -256,6 +256,15 @@ pub(super) fn read_manifest(path: &Path) -> Result<Manifest, WorldError> {
     manifest_of(&mut open(path)?, path)
 }
 
+/// Bytes of the world once unpacked, as far as the archive can be believed.
+pub(super) fn unpacked_size(path: &Path) -> Result<u64, WorldError> {
+    let bytes = read_manifest(path)?.bytes;
+    if bytes > MAX_BYTES {
+        return Err(WorldError::corrupt(path, "too large"));
+    }
+    Ok(bytes)
+}
+
 /// `name` without a `/` at its end, if it is below a folder that the manifest names
 /// and cannot lead anywhere else.
 fn safe_name<'a>(name: &'a str, manifest: &Manifest) -> Option<&'a str> {

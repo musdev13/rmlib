@@ -13,6 +13,8 @@ mod verify;
 pub use download_client_jar::download_client_jar;
 pub use download_libraries::download_libraries;
 pub(crate) use download_libraries::download_libraries_reporting;
+#[cfg(any(feature = "fabric", feature = "quilt", feature = "server"))]
+pub(crate) use download_libraries::download_loader_libraries;
 pub use extract_native_libraries::{extract_native_libraries, extract_version_natives};
 pub use install::{install, install_with, install_with_cancel};
 pub use install_event::{InstallEvent, InstallStage};

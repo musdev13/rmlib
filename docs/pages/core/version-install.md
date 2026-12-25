@@ -56,6 +56,7 @@ Installs a vanilla Minecraft version. Same as [`install_with`](#install_with) wi
 
 - `Ok(())` — every requested component was installed.
 - `Err(ErrorType::Incomplete { libraries, assets })` — the install completed, but some downloads failed. The fields hold the number of failed libraries and assets. An asset index that cannot be read counts as one asset.
+- `Err(ErrorType::Io(_))` of the kind `StorageFull` — there is no space for the files, see [Disk space](#disk-space).
 - `Err(ErrorType::Java(_))` — the game files are installed, but Java is not, see [`install_java`](java.md#install_java). If downloads failed too, `Incomplete` is returned instead.
 - `Err(ErrorType)` — a fatal error, see [Error type](version.md#error-type).
 
@@ -467,6 +468,21 @@ let _ = process_assets(&version_json, &assets, 350, true).await;
 | `download_libraries` | Returns `Err(Vec<HttpError>)`. |
 | `extract_native_libraries` | Silent on I/O errors (best effort). |
 | `process_assets` | Returns `Err(Vec<HttpError>)`. |
+
+## Disk space
+
+Before a download or a copy starts, its size is compared with the free space of the disk, for each disk separately. If there is less, nothing of that step is written, and the error is an I/O error of the kind `std::io::ErrorKind::StorageFull` in the `Io` variant of the error type:
+
+```text
+not enough space on C:\: 1.5 GiB needed, 800.0 MiB free
+```
+
+- An install checks the client JAR, the libraries, the assets and Java one after another, each time only for what still has to be written. A file that replaces another one counts with what it is larger by.
+- A size that is not known is left out: that of some mod loader libraries, of what the NeoForge installer downloads, and of Java from Temurin once unpacked.
+- Cloning and importing are not checked on Linux and macOS if the copy stays on the same disk: some file systems there copy without taking space.
+- Another program can fill the disk after the check. Writing then fails with the same kind of error.
+
+Mods and modpacks, upgrades, snapshots, cloning, importing and exporting instances, world backups and the files of servers are checked in the same way. For a server the error is the text of `ServerError::Download`.
 
 ## Verify and repair an installed version
 

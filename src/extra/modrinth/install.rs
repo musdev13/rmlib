@@ -11,6 +11,7 @@ use super::hash;
 use super::loaders::{FABRIC_API, QUILT, QUILTED_FABRIC_API, prefer_loader};
 use super::project;
 use super::version;
+use crate::core::disk::{Needed, check_space};
 
 const DATAPACK_LOADER: &str = "datapack";
 
@@ -334,6 +335,7 @@ async fn download_file(
     let (final_path, actual_filename) =
         resolve_conflict(&candidate, params.overwrite, file.hashes.sha1.as_deref())?;
 
+    check_space(target_dir, file.size)?;
     let hashes = Hashes {
         sha1: file.hashes.sha1.clone(),
         sha256: None,
@@ -957,16 +959,22 @@ async fn install_pack(
     game_dir: &Path,
     on_progress: &(dyn Fn(usize, usize) + Send + Sync),
 ) -> Result<Vec<PathBuf>, ModrinthError> {
+    let mut needed = Needed::default();
     let mut installed = Vec::new();
     let mut known = HashSet::new();
     let mut jobs: Vec<PackJob> = Vec::new();
     for file in std::mem::take(&mut pack.files) {
         let target = game_dir.join(&file.path);
+        needed.replace(&target, file.size.unwrap_or(0));
         jobs.push(PackJob::new(file, target.clone()));
         known.insert(target.clone());
         installed.push(target);
     }
     let overrides = std::mem::take(&mut pack.overrides);
+    for entry in &overrides {
+        needed.replace(&game_dir.join(&entry.path), entry.size);
+    }
+    needed.check()?;
 
     download_pack(jobs, on_progress).await?;
 

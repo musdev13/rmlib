@@ -200,6 +200,7 @@ fn download_of(version: &Version, kind: UpgradeKind) -> Option<(String, Download
                 url: file.url.clone(),
                 sha1,
                 sha512,
+                size: file.size,
             },
         )
     })
