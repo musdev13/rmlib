@@ -10,12 +10,14 @@ use std::io::{BufRead, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::time::{Duration, Instant};
 
 use common::TempDir;
 use rmlib::extra::instances::{CleanCategory, CleanDirs, CleanOptions, Instances, plan_cleanup};
 use rmlib::extra::server::{
-    Address, Properties, Server, ServerConfig, ServerError, ServerEvent, ServerState, Servers, host,
+    Address, PlayerAction, PlayerDone, PlayerList, Properties, Server, ServerConfig, ServerError,
+    ServerEvent, ServerState, Servers, host,
 };
 
 const TESTS: &[(&str, fn())] = &[
@@ -31,6 +33,23 @@ const TESTS: &[(&str, fn())] = &[
     ("a_deaf_server_can_be_killed", a_deaf_server_can_be_killed),
     ("what_prevents_a_start", what_prevents_a_start),
     ("files_are_installed_once", files_are_installed_once),
+    (
+        "a_running_server_is_backed_up_and_restored",
+        a_running_server_is_backed_up_and_restored,
+    ),
+    (
+        "saving_is_turned_on_again_whatever_happens",
+        saving_is_turned_on_again_whatever_happens,
+    ),
+    ("players_are_managed", players_are_managed),
+    (
+        "a_version_change_keeps_or_replaces_all",
+        a_version_change_keeps_or_replaces_all,
+    ),
+    (
+        "data_packs_are_added_and_removed",
+        data_packs_are_added_and_removed,
+    ),
     (
         "clean_keeps_the_java_of_servers",
         clean_keeps_the_java_of_servers,
@@ -134,7 +153,25 @@ fn java(args: &[String]) {
             std::thread::sleep(Duration::from_millis(20));
             continue;
         }
+        let mut commands = std::fs::File::options()
+            .create(true)
+            .append(true)
+            .open("commands")
+            .unwrap();
+        writeln!(commands, "{line}").unwrap();
+        // How it saves is read at each command
+        let mode = std::fs::read_to_string("mode").unwrap_or_default();
         match line.split_once(' ').unwrap_or((&line, "")) {
+            ("save-off", _) if mode == "was_off" => say("Saving is already turned off"),
+            ("save-off", _) => say("Automatic saving is now disabled"),
+            ("save-on", _) => say("Automatic saving is now enabled"),
+            ("save-all", _) if mode == "never_saves" => {}
+            ("save-all", _) => {
+                if mode == "saves_slowly" {
+                    std::thread::sleep(Duration::from_millis(700));
+                }
+                say("Saved the game");
+            }
             ("stop", _) => {
                 say("Stopping the server");
                 std::fs::write("world/level.dat", "saved").unwrap();
@@ -280,8 +317,13 @@ fn block_on<T>(work: impl Future<Output = T>) -> T {
 }
 
 fn write_version(id: &str, web: &http::Server, size: Option<u64>) {
+    write_version_of(id, web, size, "2024-01-01T00:00:00+00:00");
+}
+
+fn write_version_of(id: &str, web: &http::Server, size: Option<u64>, time: &str) {
     let mut json = serde_json::json!({
         "id": id,
+        "releaseTime": time,
         "javaVersion": {"component": "java-runtime-test", "majorVersion": 99},
         "downloads": {},
     });
@@ -297,9 +339,17 @@ fn write_version(id: &str, web: &http::Server, size: Option<u64>) {
     common::write_file(&path, json.to_string().as_bytes());
 }
 
+/// A free port below those that systems give out by themselves (from 32768 on):
+/// another test may get such a one at any time.
 fn free_port() -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    listener.local_addr().unwrap().port()
+    static NEXT: AtomicU16 = AtomicU16::new(0);
+    let first = std::process::id() as u16 % 10_000;
+    loop {
+        let port = 20_000 + (first + NEXT.fetch_add(1, Ordering::Relaxed)) % 10_000;
+        if TcpListener::bind(("127.0.0.1", port)).is_ok() {
+            return port;
+        }
+    }
 }
 
 #[track_caller]
@@ -821,6 +871,229 @@ fn clean_keeps_the_java_of_servers() {
     assert_eq!(unused(), (true, Vec::new()));
     std::fs::remove_dir_all(&server.dir).unwrap();
     assert_eq!(unused().1.len(), 3);
+}
+
+const WAIT: Duration = Duration::from_secs(20);
+
+fn commands(home: &Home) -> Vec<String> {
+    let text = std::fs::read_to_string(home.path("commands")).unwrap_or_default();
+    let commands = text.lines().map(str::to_string).collect();
+    let _ = std::fs::remove_file(home.path("commands"));
+    commands
+}
+
+/// The server reads what was typed a moment after it was.
+fn saving_again(home: &Home) {
+    until("not saving again", || {
+        std::fs::read_to_string(home.path("commands")).is_ok_and(|text| text.ends_with("save-on\n"))
+    });
+}
+
+fn level(home: &Home) -> String {
+    std::fs::read_to_string(home.path("world/level.dat")).unwrap()
+}
+
+fn a_running_server_is_backed_up_and_restored() {
+    let mut home = Home::new("backup");
+    let none = home.servers.backup(NAME, None, WAIT).unwrap_err();
+    assert!(matches!(none, ServerError::World(_)), "{none}");
+    home.start();
+    std::fs::write(home.path("world/level.dat"), "first").unwrap();
+    let made = home.servers.backup(NAME, None, WAIT).unwrap();
+    assert!(!made.saving_was_off);
+    assert!(made.backup.path.is_file());
+    saving_again(&home);
+    assert_eq!(commands(&home), ["save-off", "save-all flush", "save-on"]);
+    assert_eq!(home.servers.backups(NAME).unwrap().len(), 1);
+    assert!(matches!(
+        home.servers.restore(NAME, None),
+        Err(ServerError::AlreadyRunning(_))
+    ));
+
+    home.servers.connect(NAME).unwrap().stop().unwrap();
+    home.ended(true);
+    assert_eq!(level(&home), "saved");
+    let restored = home.servers.restore(NAME, Some(&made.backup.id)).unwrap();
+    assert!(restored.replaced.is_some());
+    assert_eq!(level(&home), "first");
+    assert_eq!(home.state(), ServerState::Stopped);
+
+    // Before a start: only when set, and only a changed world
+    assert!(home.servers.backup_before_start(NAME).unwrap().is_none());
+    let mut server = home.server();
+    server.config.backup_before_start = Some(1);
+    home.servers.save(&server).unwrap();
+    std::fs::write(home.path("world/level.dat"), "second").unwrap();
+    assert!(home.servers.backup_before_start(NAME).unwrap().is_some());
+    assert!(home.servers.backup_before_start(NAME).unwrap().is_none());
+    // Kept: the manual one, that of the restore, and one for the starts
+    assert_eq!(home.servers.backups(NAME).unwrap().len(), 3);
+    let kept = home.servers.backup(NAME, Some(1), WAIT).unwrap();
+    assert_eq!(kept.removed, 3);
+    home.start();
+    home.servers.connect(NAME).unwrap().stop().unwrap();
+    home.ended(true);
+}
+
+fn saving_is_turned_on_again_whatever_happens() {
+    let mut home = Home::new("saving");
+    home.start();
+    let paused = ["save-off", "save-all flush", "save-on"];
+
+    home.mode("never_saves");
+    let late = home.servers.backup(NAME, None, Duration::from_secs(1));
+    let late = late.unwrap_err().to_string();
+    assert!(late.contains("within 1 seconds"), "{late}");
+    saving_again(&home);
+    assert_eq!(commands(&home), paused);
+    assert!(home.servers.backups(NAME).unwrap().is_empty());
+
+    // The copy fails
+    home.mode("");
+    std::fs::write(home.path("rml-backups"), "in the way").unwrap();
+    assert!(home.servers.backup(NAME, None, WAIT).is_err());
+    saving_again(&home);
+    assert_eq!(commands(&home), paused);
+    std::fs::remove_file(home.path("rml-backups")).unwrap();
+
+    // Turned off by whoever runs it: left off
+    home.mode("was_off");
+    let made = home.servers.backup(NAME, None, WAIT).unwrap();
+    assert!(made.saving_was_off);
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(commands(&home), paused[..2]);
+
+    // Whoever asked is gone at once
+    home.mode("saves_slowly");
+    let (port, key) = home.access();
+    let asking = serde_json::json!({"op": "backup", "key": key, "wait": 20_000});
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    stream.write_all(format!("{asking}\n").as_bytes()).unwrap();
+    drop(stream);
+    until("not paused", || home.path("commands").is_file());
+    until("not saving again", || {
+        std::fs::read_to_string(home.path("commands")).is_ok_and(|text| text.ends_with("save-on\n"))
+    });
+    assert_eq!(commands(&home), paused);
+    assert_eq!(home.servers.backups(NAME).unwrap().len(), 2);
+
+    // A server that stops during the pause gives no backup
+    home.mode("never_saves");
+    let client = home.servers.connect(NAME).unwrap();
+    std::thread::scope(|scope| {
+        let backup = scope.spawn(|| home.servers.backup(NAME, None, WAIT));
+        until("not paused", || home.path("commands").is_file());
+        client.stop().unwrap();
+        assert!(backup.join().unwrap().is_err());
+    });
+    home.ended(true);
+    assert_eq!(home.servers.backups(NAME).unwrap().len(), 2);
+}
+
+fn players_are_managed() {
+    let mut home = Home::new("players");
+    let act = |home: &Home, action, who: &str, reason| {
+        home.servers.player_action(NAME, action, Some(who), reason)
+    };
+    std::fs::write(home.path("ops.json"), r#"[{"name":"Alex","level":4}]"#).unwrap();
+    assert!(act(&home, PlayerAction::Op, "Steve", None).is_err());
+    home.start();
+    for forged in ["a b", "@a", "Steve\nstop", ""] {
+        assert!(act(&home, PlayerAction::Op, forged, None).is_err());
+    }
+    assert!(act(&home, PlayerAction::Ban, "Steve", Some("x\nop Eve")).is_err());
+    let sent = act(&home, PlayerAction::Kick, "Steve", Some("bye now")).unwrap();
+    assert!(matches!(sent, PlayerDone::Sent(_)));
+    until("not sent", || home.path("commands").is_file());
+    assert_eq!(commands(&home), ["kick Steve bye now"]);
+    home.servers.connect(NAME).unwrap().stop().unwrap();
+    home.ended(true);
+    let removed = act(&home, PlayerAction::Deop, "Alex", None).unwrap();
+    assert_eq!(removed, PlayerDone::Removed);
+    assert!(home.server().players(PlayerList::Ops).unwrap().is_empty());
+}
+
+fn a_version_change_keeps_or_replaces_all() {
+    let mut home = Home::new("version");
+    let current = home.server().config.version_id;
+    let web = http::Server::start(|_, stream| http::ok(stream, b"abc"));
+    write_version_of("test-newer", &web, Some(3), "2025-05-05T00:00:00+00:00");
+    write_version_of("test-broken", &web, Some(4), "2025-05-05T00:00:00+00:00");
+    write_version_of("test-older", &web, Some(3), "2020-05-05T00:00:00+00:00");
+    home.start();
+    let change = |home: &Home, to: &str, allow| {
+        block_on(home.servers.change_version(NAME, to, allow, |_| {}))
+    };
+    assert!(matches!(
+        change(&home, "test-newer", false),
+        Err(ServerError::AlreadyRunning(_))
+    ));
+    home.servers.connect(NAME).unwrap().stop().unwrap();
+    home.ended(true);
+
+    assert!(matches!(
+        change(&home, "test-broken", false),
+        Err(ServerError::Download(_))
+    ));
+    assert_eq!(home.server().config.version_id, current);
+    assert!(home.servers.backups(NAME).unwrap().is_empty());
+    home.start();
+    home.servers.connect(NAME).unwrap().stop().unwrap();
+    home.ended(true);
+
+    let older = change(&home, "test-older", false).unwrap_err();
+    assert!(matches!(older, ServerError::Downgrade { .. }), "{older}");
+    let done = change(&home, "test-newer", false).unwrap();
+    assert!(done.backup.is_some());
+    assert_eq!(home.server().config.version_id, "test-newer");
+    let back = change(&home, "test-older", true).unwrap();
+    assert_eq!(back.from, "test-newer");
+    assert_eq!(home.servers.backups(NAME).unwrap().len(), 2);
+    home.start();
+    home.servers.connect(NAME).unwrap().stop().unwrap();
+    home.ended(true);
+}
+
+fn data_packs_are_added_and_removed() {
+    let home = Home::new("datapacks");
+    let file = home.tmp.join("pack.zip");
+    let zip_with = |name: &str| {
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&file).unwrap());
+        zip.start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(b"{}").unwrap();
+        zip.finish().unwrap();
+    };
+    zip_with("other.txt");
+    let server = home.server();
+    assert!(server.add_datapack(&file).is_err());
+    zip_with("pack.mcmeta");
+    server.add_datapack(&file).unwrap();
+    assert!(server.add_datapack(&file).is_err());
+    let names = || -> Vec<(String, bool)> {
+        let packs = server.datapacks().unwrap();
+        packs.into_iter().map(|p| (p.name, p.enabled)).collect()
+    };
+    server.set_datapack("pack", false).unwrap();
+    assert_eq!(names(), [("pack.zip".to_string(), false)]);
+    assert!(home.path("world/datapacks/pack.zip.disabled").is_file());
+    server.set_datapack("pack.zip", true).unwrap();
+    server.remove_datapack("pack").unwrap();
+    assert_eq!(
+        std::fs::read_dir(home.path("world/datapacks"))
+            .unwrap()
+            .count(),
+        0
+    );
+    assert!(server.remove_datapack("../server.jar").is_err());
+    assert!(home.path("server.jar").is_file());
+
+    // Before 1.13 there are none
+    let web = http::Server::start(|_, stream| http::ok(stream, b"abc"));
+    write_version_of("test-1.12", &web, Some(3), "2017-06-02T00:00:00+00:00");
+    block_on(home.servers.change_version(NAME, "test-1.12", true, |_| {})).unwrap();
+    let error = home.server().add_datapack(&file).unwrap_err();
+    assert!(error.to_string().contains("1.13"), "{error}");
 }
 
 #[cfg(unix)]

@@ -21,7 +21,7 @@ Archives are `<game dir>/rml-backups/worlds/<world>/<id>.zip`, with the world un
 
 | Item | Notes |
 |---|---|
-| `Worlds::at(game_dir)`, `Worlds::of(&instance)` | `of` needs `instances` |
+| `Worlds::at(game_dir)`, `Worlds::of(&instance)`, `Worlds::server(dir)` | `of` needs `instances`; in a server directory the worlds are not in `saves` |
 | `names()`, `list()` | Folders in `saves` with a `level.dat`; `list` adds `WorldInfo`: size, time, lock, backup count |
 | `backups(world)`, `backed_up_names()`, `backup_dir(world)` | Newest first. Only archives whose manifest names this world |
 | `backup(world, &BackupOptions)` | Streamed to a temporary file, verified, then renamed without overwriting. `session.lock` is left out; links and special files are listed in `BackupInfo::skipped` |
@@ -29,7 +29,7 @@ Archives are `<game dir>/rml-backups/worlds/<world>/<id>.zip`, with the world un
 | `rotate(world, keep, reason)` | Deletes all but the `keep` (at least 1) newest, optionally only those of one `BackupReason` |
 | `find_backup(world, id)`, `restore(world, &RestoreOptions)` | See below |
 
-`BackupReason` is `Manual`, `Launch` (before a launch) or `Restore` (made by a restore). `BackupOptions::force` allows a world that is open or changing.
+`BackupReason` is `Manual`, `Launch` (before a launch or a server start), `Restore` (made by a restore) or `Update` (before a server changed its version). `BackupOptions::force` allows a world that is open or changing.
 
 **In use.** `session.lock` is tested for the lock Java takes (`fcntl` on Unix, `LockFileEx` on Windows). Game versions that do not lock it cannot be detected.
 

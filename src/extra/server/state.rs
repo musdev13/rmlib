@@ -20,6 +20,8 @@ pub(super) const CONTROL: &str = "control.json";
 pub(super) const JAVA: &str = "java.json";
 pub(super) const LAST: &str = "last.json";
 const LOCK: &str = "lock";
+/// Locked while a stopped server is backed up, restored or changed.
+const BUSY: &str = "busy";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -106,9 +108,13 @@ pub(super) struct HostLock(#[allow(dead_code)] File);
 impl HostLock {
     /// `None` if somebody has it.
     pub fn try_take(server: &Path) -> Result<Option<Self>, ServerError> {
+        Self::try_lock(server, LOCK)
+    }
+
+    fn try_lock(server: &Path, name: &str) -> Result<Option<Self>, ServerError> {
         let dir = server.join(STATE_DIR);
         std::fs::create_dir_all(&dir).map_err(ServerError::io(&dir))?;
-        let path = dir.join(LOCK);
+        let path = dir.join(name);
         let file = File::options()
             .create(true)
             .truncate(false)
@@ -135,7 +141,16 @@ impl HostLock {
 
     /// Whether a background process lives.
     pub fn held(server: &Path) -> Result<bool, ServerError> {
-        let path = server.join(STATE_DIR).join(LOCK);
+        Ok(Self::locked(server, LOCK)? && !Self::locked(server, BUSY)?)
+    }
+
+    /// Whether files of the stopped server are being worked on.
+    pub fn busy(server: &Path) -> Result<bool, ServerError> {
+        Self::locked(server, BUSY)
+    }
+
+    fn locked(server: &Path, name: &str) -> Result<bool, ServerError> {
+        let path = server.join(STATE_DIR).join(name);
         let file = match File::open(&path) {
             Ok(file) => file,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
@@ -147,6 +162,28 @@ impl HostLock {
             Err(TryLockError::WouldBlock) => Ok(true),
             Err(TryLockError::Error(e)) => Err(ServerError::io(&path)(e)),
         }
+    }
+}
+
+/// Keeps a stopped server stopped while its files are worked on. Whoever asks
+/// meanwhile does not take it for a background process.
+pub(super) struct Maintenance {
+    // Dropped in this order: the other way round there would be an instant in
+    // which it looks like a background process
+    _host: HostLock,
+    _busy: HostLock,
+}
+
+impl Maintenance {
+    /// `None` if a background process or another of these has it.
+    pub fn try_take(server: &Path) -> Result<Option<Self>, ServerError> {
+        let Some(busy) = HostLock::try_lock(server, BUSY)? else {
+            return Ok(None);
+        };
+        Ok(HostLock::try_take(server)?.map(|host| Self {
+            _host: host,
+            _busy: busy,
+        }))
     }
 }
 

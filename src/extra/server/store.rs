@@ -7,6 +7,7 @@ use super::error::ServerError;
 use super::properties::Properties;
 use super::state::{HostLock, STATE_DIR};
 use crate::extra::dir_name::problem;
+use crate::extra::resman::worlds::Worlds;
 
 pub(super) const CONFIG_FILE: &str = "rml-server.json";
 const PROPERTIES_FILE: &str = "server.properties";
@@ -14,7 +15,14 @@ const EULA_FILE: &str = "eula.txt";
 const STAGING_PREFIX: &str = ".rml-tmp-";
 const TRASH_PREFIX: &str = ".rml-del-";
 /// Every key of [`ServerConfig`]: other keys of `rml-server.json` are kept on save.
-const CONFIG_KEYS: [&str; 5] = ["version_id", "ram", "java", "jvm_args", "auto_restart"];
+const CONFIG_KEYS: [&str; 6] = [
+    "version_id",
+    "ram",
+    "java",
+    "jvm_args",
+    "auto_restart",
+    "backup_before_start",
+];
 
 /// What `rml` knows about a server, `rml-server.json`. The rest is in `server.properties`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -32,6 +40,10 @@ pub struct ServerConfig {
     /// Start again after a crash, at most 3 times in 10 minutes.
     #[serde(default)]
     pub auto_restart: bool,
+    /// Back up a changed world before a start and keep this many such backups.
+    /// Off if absent. See [`Servers::backup_before_start`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backup_before_start: Option<u32>,
 }
 
 impl ServerConfig {
@@ -64,7 +76,8 @@ impl ServerConfig {
             .map_err(|e| ServerError::InvalidSettings(format!("invalid JVM arguments: {e}")))
     }
 
-    fn check(&self) -> Result<(), ServerError> {
+    /// What [`Servers::save`] checks too.
+    pub fn check(&self) -> Result<(), ServerError> {
         let id = &self.version_id;
         if !crate::core::safe_name(id) || id == ".." {
             return Err(ServerError::InvalidSettings(format!(
@@ -113,11 +126,21 @@ impl Server {
         eula.write(&path)
     }
 
-    /// The directory of the world, `level-name` in `server.properties`.
-    pub fn world(&self) -> Result<PathBuf, ServerError> {
+    /// `level-name` in `server.properties`.
+    pub fn world_name(&self) -> Result<String, ServerError> {
         let properties = self.properties()?;
         let name = properties.get("level-name").filter(|name| !name.is_empty());
-        Ok(self.dir.join(name.unwrap_or("world")))
+        Ok(name.unwrap_or("world").to_string())
+    }
+
+    /// The directory of the world.
+    pub fn world(&self) -> Result<PathBuf, ServerError> {
+        Ok(self.dir.join(self.world_name()?))
+    }
+
+    /// The world and its backups.
+    pub fn worlds(&self) -> Worlds {
+        Worlds::server(&self.dir)
     }
 
     /// The output of the last start; the one before is `rml-console.1.log`.

@@ -183,6 +183,7 @@ pub async fn install_project(id_or_slug: &str, params: &InstallParams) -> Result
 pub async fn install_version(version_id: &str, params: &InstallParams) -> Result<InstallResult, ModrinthError>
 pub async fn install_from_hash(hash: &str, params: &InstallParams) -> Result<InstallResult, ModrinthError>
 pub async fn install_datapack(id_or_slug: &str, world_name: &str, game_path: &Path, params: &InstallParams) -> Result<InstallResult, ModrinthError>
+pub async fn install_datapack_into(id_or_slug: &str, world_dir: &Path, params: &InstallParams) -> Result<InstallResult, ModrinthError>
 ```
 
 `InstallParams`:
