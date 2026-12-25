@@ -1,6 +1,13 @@
 #[cfg(any(
     feature = "resman-mods",
     feature = "resman-resourcepacks",
+    feature = "resman-shaders",
+    feature = "resman-plugins"
+))]
+mod add;
+#[cfg(any(
+    feature = "resman-mods",
+    feature = "resman-resourcepacks",
     feature = "resman-plugins"
 ))]
 mod archive;

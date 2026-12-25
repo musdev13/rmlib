@@ -19,3 +19,7 @@ let info = shaders::info_priority(&entries[0].path, &priority, &Default::default
 `ShaderInfo` contains `path`, `filename`, `enabled`, `size`, and optional Modrinth `id` and `description`.
 
 To upgrade the shaders of an instance from Modrinth, see [snapshots and upgrades](instances-snapshots.md#resource-packs-and-shaders).
+
+## Adding and removing files
+
+`shaders::add(source, dir)` copies a `.zip` into a shader pack directory, like [`mods::add`](resman-mods.md). `shaders::remove(path)` deletes a `.zip` or `.zip.disabled` file; links and unpacked directories are refused.

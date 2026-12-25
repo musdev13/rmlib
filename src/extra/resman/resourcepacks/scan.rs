@@ -8,6 +8,12 @@ pub fn resourcepacks_dir(game_path: &Path) -> PathBuf {
     game_path.join("resourcepacks")
 }
 
+/// Copies the `.zip` at `source` into `dir`. An existing file, enabled or not,
+/// is not replaced.
+pub fn add(source: &Path, dir: &Path) -> Result<PathBuf, RpError> {
+    Ok(crate::extra::resman::add::add_file(source, dir, "zip")?)
+}
+
 pub fn scan_dir(dir: &Path) -> Result<Vec<ResourcepackInfo>, RpError> {
     if !dir.exists() {
         return Ok(Vec::new());

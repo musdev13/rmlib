@@ -14,6 +14,12 @@ pub fn plugins_dir(server: &Path) -> PathBuf {
     server.join("plugins")
 }
 
+/// Copies the `.jar` at `source` into `dir`, the plugins of a server.
+/// An existing file, enabled or not, is not replaced.
+pub fn add(source: &Path, dir: &Path) -> io::Result<PathBuf> {
+    crate::extra::resman::add::add_file(source, dir, "jar")
+}
+
 fn is_jar(name: &str) -> bool {
     let base = name.strip_suffix(".disabled").unwrap_or(name);
     base.ends_with(".jar")

@@ -193,3 +193,7 @@ To upgrade the resource packs of an instance from Modrinth, see [snapshots and u
 - [resman](resman.md)
 - [resman::mods](resman-mods.md)
 - [FFI — resman::resourcepacks](../ffi/resman-resourcepacks.md)
+
+## Adding files
+
+`resourcepacks::add(source, dir)` copies a `.zip` into a resource pack directory, like [`mods::add`](resman-mods.md).
