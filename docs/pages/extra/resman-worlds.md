@@ -27,9 +27,10 @@ Archives are `<game dir>/rml-backups/worlds/<world>/<id>.zip`, with the world un
 | `backup(world, &BackupOptions)` | Streamed to a temporary file, verified, then renamed without overwriting. `session.lock` is left out; links and special files are listed in `BackupInfo::skipped` |
 | `backup_if_changed(world, &options)` | `None` if the newest readable backup holds the same names, sizes and modification times |
 | `rotate(world, keep, reason)` | Deletes all but the `keep` (at least 1) newest, optionally only those of one `BackupReason` |
+| `remove_older(world, age, reason)` | Deletes the backups older than `age`, also the last one, optionally only those of one `BackupReason`. Nothing does this by itself: a player may not have seen the world since |
 | `find_backup(world, id)`, `restore(world, &RestoreOptions)` | See below |
 
-`BackupReason` is `Manual`, `Launch` (before a launch or a server start), `Restore` (made by a restore) or `Update` (before a server changed its version). `BackupOptions::force` allows a world that is open or changing.
+`BackupReason` is `Manual`, `Launch` (before a launch or a server start), `Restore` (made by a restore) or `Update` (before a server changed its version or an instance its modpack). `BackupOptions::force` allows a world that is open or changing.
 
 **In use.** `session.lock` is tested for the lock Java takes (`fcntl` on Unix, `LockFileEx` on Windows). Game versions that do not lock it cannot be detected.
 

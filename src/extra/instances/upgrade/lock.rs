@@ -2,7 +2,6 @@
 
 use std::path::Path;
 
-use super::apply::Staged;
 use super::dto::UpgradeKind;
 use super::error::UpgradeError;
 use crate::extra::resman::mods::{ModLock, ModLockEntry, load_lock, parse::analyze_jar, save_lock};
@@ -10,7 +9,7 @@ use crate::extra::resman::mods::{ModLock, ModLockEntry, load_lock, parse::analyz
 const LOCK_FILE: &str = "rml-mods.lock.json";
 
 /// Packs have no lock file.
-pub(super) fn read(dir: &Path, kind: UpgradeKind) -> Result<Option<ModLock>, UpgradeError> {
+pub(crate) fn read(dir: &Path, kind: UpgradeKind) -> Result<Option<ModLock>, UpgradeError> {
     let path = dir.join(LOCK_FILE);
     if kind != UpgradeKind::Mods || !path.is_file() {
         return Ok(None);
@@ -18,9 +17,14 @@ pub(super) fn read(dir: &Path, kind: UpgradeKind) -> Result<Option<ModLock>, Upg
     Ok(Some(load_lock(&path)?))
 }
 
-pub(super) fn update(mut lock: ModLock, dir: &Path, files: &[Staged]) -> Result<(), UpgradeError> {
-    for file in files {
-        if let Some(old) = &file.old {
+/// `files` are the names of old ones, and the names and SHA-1 of new ones.
+pub(crate) fn update<'a>(
+    mut lock: ModLock,
+    dir: &Path,
+    files: impl IntoIterator<Item = (Option<&'a str>, Option<(&'a str, &'a str)>)>,
+) -> Result<(), UpgradeError> {
+    for (old, new) in files {
+        if let Some(old) = old {
             // A file that was not locked stays unlisted
             let before = lock.entries.len();
             lock.entries.retain(|entry| entry.filename != *old);
@@ -28,12 +32,15 @@ pub(super) fn update(mut lock: ModLock, dir: &Path, files: &[Staged]) -> Result<
                 continue;
             }
         }
-        let info = analyze_jar(&dir.join(&file.name)).ok();
-        lock.entries.retain(|entry| entry.filename != file.name);
+        let Some((name, sha1)) = new else {
+            continue;
+        };
+        let info = analyze_jar(&dir.join(name)).ok();
+        lock.entries.retain(|entry| entry.filename != name);
         lock.entries.push(ModLockEntry {
-            filename: file.name.clone(),
-            sha1: file.sha1.clone(),
-            enabled: !file.name.ends_with(".disabled"),
+            filename: name.to_string(),
+            sha1: sha1.to_string(),
+            enabled: !name.ends_with(".disabled"),
             id: info.as_ref().and_then(|i| i.id.clone()),
             version: info.as_ref().and_then(|i| i.version.clone()),
         });

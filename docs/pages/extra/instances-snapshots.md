@@ -2,7 +2,7 @@
 
 ## Snapshots
 
-Feature `instances`. A snapshot holds `mods/`, `config/`, `resourcepacks/`, `shaderpacks/`, the `options*.txt` files and `rml.json`. It never holds worlds, logs, screenshots, the game's own downloads or account files: the account directory (`auth_path`), when it lies inside the instance, and `ely-site.json` are left out. Settings such as `jvm_args` are part of `rml.json` and are stored as written.
+Feature `instances`. A snapshot holds `mods/`, `config/`, `resourcepacks/`, `shaderpacks/`, `defaultconfigs/`, `kubejs/`, `scripts/`, the `options*.txt` files and `rml.json`. In an instance made from a modpack it also holds `rml-pack.json` and the other files of the pack, wherever they are. It never holds worlds, logs, screenshots, the game's own downloads or account files: the account directory (`auth_path`), when it lies inside the instance, and `ely-site.json` are left out. Settings such as `jvm_args` are part of `rml.json` and are stored as written.
 
 ```rust
 use rmlib::extra::instances::Instances;
@@ -47,6 +47,68 @@ The history belongs to the instance: `delete` removes it with the instance, `clo
 Links are never followed: a snapshot stores the link, so what it points to is not saved (`SnapshotEvent::LinkNotFollowed`), and nothing is written or removed outside the instance. Manifests naming any other path are refused.
 
 Changing an instance while the game runs is not detected.
+
+A snapshot made by an older version holds fewer directories. Rolling back to it leaves the others as they are. Outside the directories above, a file that the snapshot does not hold is removed only if a later version of the pack brought it and nobody changed it.
+
+## Updating and repairing a modpack
+
+Features `instances` and `modrinth`. `import_mrpack` notes the files of the pack with their hashes in `rml-pack.json`, next to `rml.json`. With this list an instance can be brought to another version of its pack, or get back what it lost. An instance made by an older version has no list: `PackError::NoRecord`.
+
+```rust
+use rmlib::extra::instances::{Instances, PackUpdateOptions};
+
+let instances = Instances::load()?;
+let plan = instances
+    .plan_pack_update("fun", &archive, &PackUpdateOptions::default())
+    .await?;
+for file in &plan.kept {
+    println!("{}: {}", file.path, file.reason.as_str());
+}
+instances.apply_pack(&plan, |event| eprintln!("{event:?}")).await?;
+```
+
+`plan_pack_update` compares the old pack, the new `.mrpack` and the files of the instance. It changes nothing.
+
+| In the instance | In the new pack | Result |
+|---|---|---|
+| Not changed | Another version | Replaced |
+| Not changed | Gone | Removed |
+| Changed setting | The same as before | Left alone, not listed |
+| Changed setting | Another version | Kept: `Changed` |
+| Changed or damaged mod or pack that is downloaded | Another version | Replaced |
+| Changed | Gone | Kept: `Dropped` |
+| Deleted | Any other version | Kept: `Deleted` |
+| Disabled mod | Another version | Replaced, stays disabled |
+| Another file with this name | New | Kept: `Occupied` |
+| Another version of the same mod, installed or upgraded by hand | Any version | Replaced: the other mods of the pack are made for that version |
+| Its own mod | — | Left alone |
+
+A mod that the pack itself turns on or off follows it, unless the player has switched it. Files get new names with new versions. A renamed file is recognized by the project in its `cdn.modrinth.com` address; without one, the old file is removed and the new one is added, enabled. Mods installed by hand are recognized by their hash, which is looked up on Modrinth only if there are such mods. The names of resource packs and shaders in the game settings follow, as in [an upgrade](#resource-packs-and-shaders), and so does `mods/rml-mods.lock.json`.
+
+| `PackUpdateOptions` field | Meaning |
+|---|---|
+| `skip` | The optional files to leave out, see [`install_mrpack_without`](modrinth.md#modrinth-modpacks). `None` (default) leaves out those left out before |
+| `take` | Paths of `kept` files to take from the pack all the same. A `Dropped` one is not in the pack: `PackError::NoSuchFile` |
+| `backup_worlds` | Back up the worlds first, on by default |
+
+`plan_pack_repair` finds missing and changed files of the pack.
+
+| `PackRepairOptions` field | Meaning |
+|---|---|
+| `archive` | The `.mrpack` of the instance (`PackError::WrongArchive` for another one). Files that were inside it cannot be brought back without it: `NeedsArchive` |
+| `files` | The files to bring back, also if they are there but changed. Empty (default) means all that are missing |
+
+A changed mod is listed as `Differs`: it may be damaged or changed on purpose. Changed settings are not listed, and a mod upgraded by hand does not count as missing.
+
+`apply_pack` applies either plan:
+
+1. Downloads and verifies every file into `<instance>/.rml`.
+2. For an update, backs up every world that changed since its last [backup](resman-worlds.md), with the reason `Update` (one made at a launch does not count, because the next launches delete it); the two newest of these are kept for each world, until `Worlds::remove_older` deletes them. If that fails, nothing is changed. Without the feature `resman-worlds` an instance with worlds gives `PackError::NoWorldBackup`, unless `backup_worlds` is off.
+3. Checks that nothing changed since the plan, takes an automatic snapshot and swaps the files. A failure restores the snapshot.
+
+The Minecraft version and the loader in `rml.json` change only if the pack asks for others; `prepare` installs them. Worlds, logs and account files are never touched, even if the pack has some. A rollback brings back the previous version of the pack, but not the worlds: restore them from the backup. A running game gives `PackError::Running`.
+
+To find a newer version of a pack on Modrinth, pass the SHA-1 of the `.mrpack`, `sha1` in `rml-pack.json`, to `latest_versions_from_hashes` with the loader `mrpack`.
 
 ## Upgrading mods
 

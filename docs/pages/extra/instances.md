@@ -44,7 +44,7 @@ let status = launch(&prepared, None, |output| {
 
 ## `rml.json`
 
-The `InstanceConfig` fields are all optional in the file; `game_path` is ignored, because the instance is the game directory. An imported modpack is recorded under `"pack": {"name": …, "version": …}`.
+The `InstanceConfig` fields are all optional in the file; `game_path` is ignored, because the instance is the game directory. An imported modpack is recorded under `"pack": {"name": …, "version": …}`, and its files in `rml-pack.json`, see [updating a modpack](instances-snapshots.md#updating-and-repairing-a-modpack).
 
 A `fabric`, `quilt` or `neoforge` value of `"latest"` is resolved on the first launch and replaced with the chosen release; for Quilt that is the newest one that is not a beta. An instance has one mod loader: `Instance::loader()` returns it as `Loader`, and more than one is an error.
 

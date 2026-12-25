@@ -5,6 +5,7 @@ mod common;
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::Path;
+use std::time::Duration;
 
 use common::TempDir;
 #[cfg(feature = "instances")]
@@ -135,6 +136,28 @@ fn names_cannot_leave_saves() {
         worlds.restore("w", &options),
         Err(WorldError::InvalidName(_))
     ));
+}
+
+#[test]
+fn old_backups_are_removed_by_age() {
+    let tmp = TempDir::new("w_age");
+    world(&tmp, "w");
+    let worlds = Worlds::at(tmp.path());
+    let mut update = manual();
+    update.reason = BackupReason::Update;
+    let old = worlds.backup("w", &update).unwrap();
+    let manual = worlds.backup("w", &manual()).unwrap();
+    let age = Duration::from_secs(3);
+    std::thread::sleep(age);
+    let new = worlds.backup("w", &update).unwrap();
+
+    let reason = Some(BackupReason::Update);
+    let day = Duration::from_secs(24 * 3600);
+    assert!(worlds.remove_older("w", day, reason).unwrap().is_empty());
+    assert_eq!(worlds.remove_older("w", age, reason).unwrap(), [old.path]);
+    assert!(manual.path.is_file() && new.path.is_file());
+    let rest = worlds.remove_older("w", Duration::ZERO, None).unwrap();
+    assert_eq!(rest, [new.path, manual.path]);
 }
 
 #[test]

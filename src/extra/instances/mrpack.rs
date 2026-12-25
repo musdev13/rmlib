@@ -17,7 +17,7 @@ pub struct PackImport {
 }
 
 /// The settings the pack asks for, or why it cannot be installed.
-fn pack_settings(info: &MrpackInfo) -> Result<InstanceConfig, InstanceError> {
+pub(super) fn pack_settings(info: &MrpackInfo) -> Result<InstanceConfig, InstanceError> {
     let mut config = InstanceConfig::default();
     for (dependency, version) in &info.dependencies {
         match dependency.as_str() {
@@ -111,6 +111,11 @@ impl Instances {
             }
             _ => {}
         }
+        super::pack::write_record(archive, skip, staging.path()).map_err(|e| match e {
+            super::PackError::Modrinth(e) => e.into(),
+            super::PackError::Instance(e) => e,
+            e => InstanceError::Pack(e.to_string()),
+        })?;
         write_config(staging.path(), &config, Some(&pack))?;
         staging.commit()?;
         Ok(PackImport {

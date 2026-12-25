@@ -404,6 +404,23 @@ impl Worlds {
         }
         Ok(removed)
     }
+
+    /// Deletes the backups older than `age`, also the last one.
+    pub fn remove_older(
+        &self,
+        world: &str,
+        age: Duration,
+        reason: Option<BackupReason>,
+    ) -> Result<Vec<PathBuf>, WorldError> {
+        let mut removed = Vec::new();
+        for old in self.backups(world)?.into_iter().filter(|b| {
+            reason.is_none_or(|r| b.reason == r) && b.created.elapsed().is_ok_and(|e| e > age)
+        }) {
+            std::fs::remove_file(&old.path).map_err(WorldError::io(&old.path))?;
+            removed.push(old.path);
+        }
+        Ok(removed)
+    }
 }
 
 fn info(id: &str, path: &Path, size: u64, manifest: &Manifest) -> BackupInfo {

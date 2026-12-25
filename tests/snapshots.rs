@@ -216,6 +216,8 @@ fn unsafe_paths_in_a_manifest_are_refused() {
         "mods/../../x",
         "/etc/x",
         "rml.json/x",
+        "options/../../x.txt",
+        ".rml/snapshots/journal.json",
     ] {
         let changed = original.replace("mods/a.jar", bad);
         fs::write(f.dir.join(".rml/snapshots/1.json"), changed).unwrap();
@@ -224,6 +226,67 @@ fn unsafe_paths_in_a_manifest_are_refused() {
             matches!(error, SnapshotError::Invalid { .. }),
             "{bad}: {error}"
         );
+    }
+}
+
+#[test]
+fn files_of_a_modpack_are_covered() {
+    let f = fixture("snap_pack");
+    let list = |other: &str| {
+        // The SHA-1 of `2`
+        let sha1 = "da4b9237bacccdf19c0760cab7aec4a8359010b0";
+        let list = format!(
+            r#"{{"files": [{{"path": "mods/a.jar"}}, {{"path": "book/{other}", "sha1": "{sha1}"}},
+                    {{"path": "book/own.json", "sha1": "{sha1}"}}],
+                "overrides": {{"kubejs/main.js": "", "saves/world/level.dat": "", "../x": ""}}}}"#
+        );
+        write_file(&f.dir.join("rml-pack.json"), list.as_bytes());
+    };
+    list("1.json");
+    for path in ["kubejs/main.js", "scripts/a.zs", "book/1.json", "book/mine"] {
+        write_file(&f.dir.join(path), b"1");
+    }
+    let id = f.snapshots.create(None, |_| {}).unwrap().id;
+
+    damage(&f.dir);
+    fs::remove_file(f.dir.join("kubejs/main.js")).unwrap();
+    fs::remove_file(f.dir.join("book/1.json")).unwrap();
+    write_file(&f.dir.join("book/2.json"), b"2");
+    write_file(&f.dir.join("book/own.json"), b"own");
+    write_file(&f.dir.join("book/mine"), b"changed");
+    list("2.json");
+    f.snapshots.rollback(id, |_| {}).unwrap();
+    assert_original(&f.dir);
+    assert_eq!(read(&f.dir, "kubejs/main.js").as_deref(), Some("1"));
+    assert_eq!(read(&f.dir, "book/1.json").as_deref(), Some("1"));
+    assert!(!f.dir.join("book/2.json").exists());
+    // Not from the pack, and a world
+    assert_eq!(read(&f.dir, "book/own.json").as_deref(), Some("own"));
+    assert_eq!(read(&f.dir, "book/mine").as_deref(), Some("changed"));
+    let world = read(&f.dir, "saves/world/level.dat");
+    assert_eq!(world.as_deref(), Some("played"));
+}
+
+#[test]
+fn an_old_snapshot_does_not_remove_what_it_could_not_hold() {
+    let f = fixture("snap_old");
+    f.snapshots.create(None, |_| {}).unwrap();
+    let path = f.dir.join(".rml/snapshots/1.json");
+    let mut old: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    old.as_object_mut().unwrap().remove("coverage").unwrap();
+    fs::write(&path, old.to_string()).unwrap();
+
+    damage(&f.dir);
+    write_file(&f.dir.join("kubejs/main.js"), b"1");
+    write_file(
+        &f.dir.join("rml-pack.json"),
+        br#"{"files": [], "overrides": {"book/1.json": ""}}"#,
+    );
+    write_file(&f.dir.join("book/1.json"), b"1");
+    f.snapshots.rollback(1, |_| {}).unwrap();
+    assert_original(&f.dir);
+    for path in ["kubejs/main.js", "rml-pack.json", "book/1.json"] {
+        assert!(f.dir.join(path).is_file(), "{path}");
     }
 }
 

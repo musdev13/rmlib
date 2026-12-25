@@ -15,6 +15,8 @@ mod launch;
 #[cfg(feature = "modrinth")]
 mod mrpack;
 mod name;
+#[cfg(feature = "modrinth")]
+mod pack;
 mod playtime;
 mod prism;
 mod settings;
@@ -51,6 +53,11 @@ pub use mrpack::PackImport;
 #[cfg(all(feature = "modrinth", feature = "server"))]
 pub(crate) use mrpack::name_neoforge;
 pub use name::{sanitize_name, validate_name};
+#[cfg(feature = "modrinth")]
+pub use pack::{
+    KeptFile, KeptReason, PackError, PackEvent, PackFileUpdate, PackPlan, PackRepairOptions,
+    PackReport, PackStep, PackUpdateOptions,
+};
 pub use playtime::Playtime;
 #[cfg(feature = "resman-servers")]
 pub(crate) use playtime::running;

@@ -11,10 +11,10 @@ use super::references::References;
 use crate::core::disk::check_space;
 use crate::extra::instances::Instances;
 use crate::extra::instances::playtime::running;
-use crate::extra::instances::snapshot::{Locked, TransactionError};
+use crate::extra::instances::snapshot::{
+    Locked, STAGING_PREFIX, TransactionError, remove_leftovers,
+};
 use crate::extra::modrinth::{download_to_sha512, hash};
-
-const STAGING_PREFIX: &str = "upgrade-";
 
 // Shared between threads, so that the future of an upgrade is `Send`
 type Events<'a> = &'a (dyn Fn(UpgradeEvent) + Send + Sync);
@@ -62,19 +62,6 @@ fn swap(dir: &Path, files: &[Staged], on_event: Events<'_>) -> Result<(), Upgrad
         std::fs::rename(&file.staged, &path).map_err(UpgradeError::io(&path))?;
     }
     Ok(())
-}
-
-/// Downloads of an upgrade that was killed; nothing else runs while locked.
-fn remove_leftovers(store: &Path) {
-    for entry in std::fs::read_dir(store).into_iter().flatten().flatten() {
-        let ours = entry
-            .file_name()
-            .to_string_lossy()
-            .starts_with(STAGING_PREFIX);
-        if ours && entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-            let _ = std::fs::remove_dir_all(entry.path());
-        }
-    }
 }
 
 pub(crate) async fn stage(
@@ -165,7 +152,11 @@ impl Instances {
         // Fails before anything changes: a stale plan or an unreadable lock
         check_running()?;
         check_unchanged(&dir, plan)?;
-        let references = References::find(&instance.dir, &dir, plan)?;
+        let renames = plan
+            .upgrades
+            .iter()
+            .map(|u| (u.file.as_str(), u.new_file.as_str()));
+        let references = References::find(&instance.dir, &dir, plan.kind, renames)?;
         #[cfg(feature = "resman-mods")]
         let lock = lock::read(&dir, plan.kind)?;
 
@@ -174,12 +165,15 @@ impl Instances {
         } else {
             format!("before {} upgrade", plan.kind)
         };
-        let result = locked.transaction(&label, &forward, || {
+        let result = locked.transaction(&label, &[], &forward, || {
             references.update()?;
             swap(&dir, &files, &on_event)?;
             #[cfg(feature = "resman-mods")]
             if let Some(lock) = lock {
-                lock::update(lock, &dir, &files)?;
+                let files = files
+                    .iter()
+                    .map(|f| (f.old.as_deref(), Some((f.name.as_str(), f.sha1.as_str()))));
+                lock::update(lock, &dir, files)?;
             }
             Ok(())
         });

@@ -4,9 +4,9 @@ mod apply;
 mod dto;
 mod error;
 #[cfg(feature = "resman-mods")]
-mod lock;
+pub(super) mod lock;
 mod plan;
-mod references;
+pub(super) mod references;
 
 #[cfg(feature = "server")]
 pub(crate) use apply::{check_unchanged, stage};

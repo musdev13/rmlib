@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::dto::{UpgradeKind, UpgradePlan};
+use super::dto::UpgradeKind;
 use super::error::UpgradeError;
 use super::plan::DISABLED;
 
@@ -10,7 +10,7 @@ use super::plan::DISABLED;
 type Renames<'a> = [(&'a str, &'a str)];
 
 /// What has to change along with the files, worked out before anything does.
-pub(super) struct References {
+pub(crate) struct References {
     /// Settings files and their new content.
     files: Vec<(PathBuf, Vec<u8>)>,
     /// `<pack>.txt` files, which hold the options of a shader.
@@ -149,29 +149,34 @@ fn change_property(line: &[u8], renames: &Renames<'_>) -> Option<Vec<u8>> {
 }
 
 impl References {
-    /// Finds what names the packs that `plan` renames in the folder `dir`.
-    pub fn find(instance: &Path, dir: &Path, plan: &UpgradePlan) -> Result<Self, UpgradeError> {
+    /// Finds what names the packs that `files`, old and new names, rename in the folder `dir`.
+    pub fn find<'a>(
+        instance: &Path,
+        dir: &Path,
+        kind: UpgradeKind,
+        files: impl IntoIterator<Item = (&'a str, &'a str)>,
+    ) -> Result<Self, UpgradeError> {
         let mut found = References {
             files: Vec::new(),
             moves: Vec::new(),
         };
         let mut renames = Vec::new();
-        for upgrade in &plan.upgrades {
+        for (file, new_file) in files {
             let base = |name| str::strip_suffix(name, DISABLED).unwrap_or(name);
-            let (old, new) = (base(&upgrade.file), base(&upgrade.new_file));
+            let (old, new) = (base(file), base(new_file));
             // With an enabled file of the same name, that one is meant
-            let shadowed = !upgrade.enabled && (exists(&dir.join(old)) || exists(&dir.join(new)));
+            let shadowed = file != old && (exists(&dir.join(old)) || exists(&dir.join(new)));
             if old != new && !shadowed {
                 renames.push((old, new));
             }
         }
-        for name in settings_files(plan.kind) {
+        for name in settings_files(kind) {
             let path = instance.join(name);
             if !path.is_file() {
                 continue;
             }
             let bytes = std::fs::read(&path).map_err(UpgradeError::io(&path))?;
-            let changed = change_lines(&bytes, |line| match plan.kind {
+            let changed = change_lines(&bytes, |line| match kind {
                 UpgradeKind::ResourcePacks => change_option(line, &renames),
                 _ => change_property(line, &renames),
             });
@@ -185,7 +190,7 @@ impl References {
             }
             found.files.push((path, changed));
         }
-        if plan.kind == UpgradeKind::Shaders {
+        if kind == UpgradeKind::Shaders {
             let options = |name: &str| dir.join(format!("{name}.txt"));
             let moves = renames
                 .iter()
@@ -193,6 +198,17 @@ impl References {
             found.moves = moves.filter(|(old, _)| exists(old)).collect();
         }
         Ok(found)
+    }
+
+    /// Does not move `paths`, which the change replaces itself.
+    #[cfg(any(
+        feature = "resman-mods",
+        feature = "resman-resourcepacks",
+        feature = "resman-shaders"
+    ))]
+    pub fn leave(&mut self, paths: &std::collections::HashSet<PathBuf>) {
+        self.moves
+            .retain(|(old, new)| !paths.contains(old) && !paths.contains(new));
     }
 
     /// Brings them in line with the new names. Existing shader options stay.

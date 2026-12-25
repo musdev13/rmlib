@@ -772,6 +772,12 @@ impl Pack {
         })
     }
 
+    #[cfg(feature = "instances")]
+    pub fn sha1(&mut self, index: usize) -> Result<String, ModrinthError> {
+        let entry = self.archive.by_index(index).map_err(zip_error)?;
+        hash::sha1_reader(entry)
+    }
+
     pub fn extract(
         &mut self,
         index: usize,
