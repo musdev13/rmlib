@@ -237,3 +237,12 @@ A copy is recorded by its SHA-1 in `rml-server.json` (`icon_sha1`), so only a fi
 Log4j in old servers has a hole that players can use through the chat (Log4Shell). Every start gets `-Dlog4j2.formatMsgNoLookups=true`, which closes it for 1.17 and 1.18.
 
 Servers of 1.7 to 1.16.5 get the [log configuration of Mojang](https://www.minecraft.net/en-us/article/important-message--security-vulnerability-java-edition), which `install` downloads and checks and `host` starts them with. Paper, Folia and Purpur builds from 2021-12-15 on (for 1.8 or newer) have a fixed Log4j; those use their own configuration instead of Mojang's. Paper's only build for 1.7.10 is not fixed, so it gets Mojang's.
+
+## Why a server crashed
+
+```rust
+pub fn crash_report(&self, name: &str) -> Result<CrashReport, ServerError>
+```
+
+Reads `logs/rml-console.log`, `logs/latest.log`, the newest crash report and `hs_err_pid*.log` of the last run and returns the [`CrashReport`](instances-crash.md) of instances. The first finding of `analysis.findings` is the most likely cause and `evidence` the line that shows it; no finding means the cause is unknown. Besides the causes of the game there are `PortInUse`, `Eula`, `SessionLock` and `BrokenPlugin`; missing plugin dependencies, plugins for a newer version and plugins installed twice are named too. A plugin that fails does not stop a server, so such findings are `Medium`. Chat lines are not read, and no finding has a `command`. Ask it of a server whose state is `Crashed`: a server that ran well may still log errors of its plugins.
+

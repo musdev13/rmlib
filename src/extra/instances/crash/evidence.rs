@@ -96,8 +96,16 @@ fn run_start(log: &Evidence) -> SystemTime {
 /// The files of the last run in `game_dir`, and newer-than-nothing reports of
 /// earlier runs that were left out.
 pub fn find_evidence(game_dir: &Path) -> (Vec<Evidence>, Vec<Evidence>) {
+    find_evidence_with(game_dir, game_dir.join("logs").join("rml-latest.log"))
+}
+
+/// [`find_evidence`] with the output that rml kept in `launcher_log`.
+pub(super) fn find_evidence_with(
+    game_dir: &Path,
+    launcher_log: PathBuf,
+) -> (Vec<Evidence>, Vec<Evidence>) {
     let logs = game_dir.join("logs");
-    let launcher = evidence(logs.join("rml-latest.log"), EvidenceKind::LauncherLog);
+    let launcher = evidence(launcher_log, EvidenceKind::LauncherLog);
     let game = evidence(logs.join("latest.log"), EvidenceKind::GameLog);
     let reports = [
         newest(

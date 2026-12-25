@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 
 use common::TempDir;
 use rmlib::core::icons;
+use rmlib::extra::instances::crash::CrashCause;
 use rmlib::extra::instances::{CleanCategory, CleanDirs, CleanOptions, Instances, plan_cleanup};
 use rmlib::extra::server::{
     Address, PlayerAction, PlayerDone, PlayerList, Properties, Server, ServerConfig, ServerCore,
@@ -22,6 +23,7 @@ use rmlib::extra::server::{
 };
 
 const TESTS: &[(&str, fn())] = &[
+    ("a_crash_is_explained", a_crash_is_explained),
     ("starts_answers_and_stops", starts_answers_and_stops),
     ("several_clients_at_once", several_clients_at_once),
     ("strangers_are_refused", strangers_are_refused),
@@ -1285,4 +1287,98 @@ fn signals_stop_the_server() {
         assert_eq!(home.state(), ServerState::Stopped);
     }
     assert_eq!(home.starts(), 3);
+}
+
+fn a_crash_is_explained() {
+    let temp = TempDir::new("srv_diagnose");
+    let servers = Servers::at(temp.join("servers"));
+    servers
+        .create(
+            "my",
+            &ServerConfig::new("1.21.1"),
+            &Properties::new_server(),
+        )
+        .unwrap();
+    assert!(servers.crash_report("my").unwrap().sources.is_empty());
+    assert!(matches!(
+        servers.crash_report("none"),
+        Err(ServerError::NotFound(_))
+    ));
+    let report = |log: &str| {
+        temp.write("servers/my/logs/latest.log", log.as_bytes());
+        servers.crash_report("my").unwrap().analysis.findings
+    };
+    let found = |log: &str| -> Vec<CrashCause> { report(log).iter().map(|f| f.cause).collect() };
+
+    for (log, cause) in [
+        (
+            "[10:00:00] [Server thread/WARN]: **** FAILED TO BIND TO PORT!",
+            CrashCause::PortInUse,
+        ),
+        (
+            "[10:00:00] [main/INFO]: You need to agree to the EULA in order to run the server.",
+            CrashCause::Eula,
+        ),
+        (
+            "net.minecraft.util.DirectoryLock$LockException: /s/world/session.lock: already locked\n\
+             [10:00:00] [Server thread/ERROR]: Failed to load level",
+            CrashCause::SessionLock,
+        ),
+        (
+            "java.lang.UnsupportedClassVersionError: a/B has been compiled by a more recent \
+             version (class file version 65.0), this version only recognizes class file \
+             versions up to 61.0",
+            CrashCause::WrongJava,
+        ),
+        (
+            "[10:00:00] [Server thread/ERROR]: java.lang.OutOfMemoryError: Java heap space",
+            CrashCause::OutOfMemory,
+        ),
+        (
+            "[10:00:00] [Server thread/ERROR]: Failed to load level",
+            CrashCause::CorruptWorld,
+        ),
+    ] {
+        let causes = found(log);
+        assert_eq!(causes.first(), Some(&cause), "{log}");
+        assert_eq!(causes.len(), 1, "{log}: {causes:?}");
+    }
+
+    let plugins = report(
+        "[10:00:00 ERROR]: Could not load 'plugins/Shop-1.0.jar' in folder 'plugins'\n\
+         org.bukkit.plugin.UnknownDependencyException: Unknown/missing dependency plugins: \
+         [Vault]. Please download and install these plugins to run 'Shop'.\n\
+         [10:00:01 ERROR]: Error occurred while enabling Maps v2 (Is it up to date?)",
+    );
+    let named: Vec<_> = plugins.iter().map(|f| (f.cause, f.mods.clone())).collect();
+    assert_eq!(
+        named,
+        [
+            (CrashCause::MissingDependency, vec!["Shop-1.0.jar".into()]),
+            (CrashCause::BrokenPlugin, vec!["Maps".into()]),
+        ]
+    );
+    assert!(plugins[0].summary.contains("Vault"));
+    assert!(plugins[0].evidence.contains("UnknownDependencyException"));
+    assert!(plugins.iter().all(|f| f.command.is_none()));
+
+    // Players cannot make up a cause
+    let chat = "[10:00:00] [Server thread/INFO]: <Steve> FAILED TO BIND TO PORT\n\
+                [10:00:00] [Server thread/INFO]: [Not Secure] <Steve> java.lang.OutOfMemoryError";
+    assert_eq!(found(chat), []);
+
+    // The crash report counts too, and the console of rml
+    temp.write("servers/my/logs/latest.log", b"");
+    temp.write(
+        "servers/my/logs/rml-console.log",
+        b"[rml] port 25565 of 127.0.0.1 is already in use: stop what uses it or choose another port\n",
+    );
+    temp.write(
+        "servers/my/crash-reports/crash-1-server.txt",
+        b"Description: Exception in server tick loop\njava.lang.OutOfMemoryError: Java heap space\n",
+    );
+    let causes: Vec<_> = servers.crash_report("my").unwrap().analysis.findings;
+    let causes: Vec<_> = causes.iter().map(|f| f.cause).collect();
+    assert!(causes.contains(&CrashCause::PortInUse), "{causes:?}");
+    assert!(causes.contains(&CrashCause::OutOfMemory), "{causes:?}");
 }

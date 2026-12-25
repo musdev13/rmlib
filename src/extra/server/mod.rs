@@ -15,6 +15,7 @@ mod content_plan;
 mod control;
 mod core;
 mod datapacks;
+mod diagnose;
 mod error;
 mod host;
 mod icon;
