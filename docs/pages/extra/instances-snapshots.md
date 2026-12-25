@@ -124,6 +124,8 @@ if plan.problems.is_empty() {
 }
 ```
 
+`plan_upgrades(&options, concurrency)` checks every instance, at most `concurrency` at once, and returns each name with its plan or its own error.
+
 `plan_upgrade` changes nothing. It identifies the `.jar` and `.jar.disabled` files of `mods` by SHA-1 and asks Modrinth for newer versions for the instance's Minecraft version and loader. `UpgradeOptions::channel` is the least stable release type to take (default `Release`); `files` limits the upgrade to some files; `kind` chooses what to upgrade, see [Resource packs and shaders](#resource-packs-and-shaders).
 
 | `UpgradePlan` field | Meaning |
