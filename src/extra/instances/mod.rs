@@ -19,6 +19,7 @@ mod name;
 mod pack;
 mod playtime;
 mod prism;
+mod rename;
 mod settings;
 mod shortcut;
 pub(crate) mod snapshot;
@@ -62,6 +63,7 @@ pub use playtime::Playtime;
 #[cfg(feature = "resman-servers")]
 pub(crate) use playtime::running;
 pub use prism::{PrismError, PrismImport, Skipped};
+pub use rename::RenameReport;
 pub use settings::{LaunchSettings, load_launch_settings};
 pub use shortcut::ShortcutError;
 pub use snapshot::{

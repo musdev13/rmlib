@@ -36,6 +36,7 @@ let status = launch(&prepared, None, |output| {
 | `create(name, config)` | Built aside and renamed: all or nothing |
 | `save(&instance)` | Keys of `rml.json` that rmlib does not know are kept |
 | `clone_instance(src, dst)` | All or nothing. Links are copied as links; links into the source are redirected into the copy |
+| `rename(name, new)` | The directory moves with playtime, snapshots and all. Paths of the settings that lead into it follow and shortcuts are renewed (`RenameReport`). Refuses a taken name and, with `InstanceError::Running`, a running game |
 | `delete(name)` | Refuses a directory without `rml.json`; never follows links |
 | `import_mrpack(archive, name, on_progress)` | Features `modrinth` and, per pack, `fabric` / `quilt` / `neoforge` |
 | `import_mrpack_without(archive, name, skip, on_progress)` | The same without some [optional files](modrinth.md#modrinth-modpacks) of the pack |

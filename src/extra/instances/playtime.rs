@@ -134,7 +134,6 @@ fn records(dir: &Path) -> Vec<(PathBuf, PathBuf, Record)> {
 }
 
 /// Whether a launcher holds a session in this game directory, so its game runs.
-#[cfg(any(feature = "resman-servers", feature = "modrinth"))]
 pub(crate) fn running(game_dir: &Path) -> bool {
     let Ok(entries) = std::fs::read_dir(game_dir.join(DIRECTORY).join(SESSIONS)) else {
         return false;
