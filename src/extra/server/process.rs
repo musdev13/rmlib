@@ -191,7 +191,9 @@ mod windows {
             let access = access | PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE;
             // SAFETY: no memory is involved; the handle is closed on drop
             let handle = unsafe { OpenProcess(access, 0, pid) };
-            (!handle.is_null()).then_some(Self(handle))
+            // Not `then_some`: dropping what it does not return would close the null
+            // handle, and that replaces the error the caller looks at
+            (!handle.is_null()).then(|| Self(handle))
         }
 
         pub fn handle(&self) -> HANDLE {
@@ -248,6 +250,16 @@ mod tests {
         other.end(true).unwrap();
         other.started = Some("1".into());
         other.end(true).unwrap();
-        assert_eq!(ProcessId::of(u32::MAX - 1).life(), Life::Gone);
+
+        let test = std::env::current_exe().unwrap();
+        let mut child = std::process::Command::new(test)
+            .arg("--list")
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let ended = ProcessId::of(child.id());
+        child.wait().unwrap();
+        drop(child);
+        assert_eq!(ended.life(), Life::Gone);
     }
 }
