@@ -9,6 +9,7 @@ use super::archive::{self, Manifest, Tree};
 use super::error::WorldError;
 use super::in_use::in_use;
 use super::recover::{BACKUPS_LOCK, PARTIAL, busy};
+use crate::core::disk::check_space;
 #[cfg(feature = "instances")]
 use crate::extra::instances::Instance;
 
@@ -308,6 +309,8 @@ impl Worlds {
         }
         let tree = self.tree(&path)?;
         let dir = self.backup_dir(world)?;
+        // The archive is smaller, but how much is not known before
+        check_space(&dir, tree.bytes()).map_err(WorldError::io(&dir))?;
         std::fs::create_dir_all(&dir).map_err(WorldError::io(&dir))?;
         // Keeps `recover` of another process off the partial file
         let _busy = busy(&self.backups_root().join(BACKUPS_LOCK));
@@ -396,6 +399,23 @@ impl Worlds {
             .filter(|b| reason.is_none_or(|r| b.reason == r))
             .skip(keep.max(1) as usize)
         {
+            std::fs::remove_file(&old.path).map_err(WorldError::io(&old.path))?;
+            removed.push(old.path);
+        }
+        Ok(removed)
+    }
+
+    /// Deletes the backups older than `age`, also the last one.
+    pub fn remove_older(
+        &self,
+        world: &str,
+        age: Duration,
+        reason: Option<BackupReason>,
+    ) -> Result<Vec<PathBuf>, WorldError> {
+        let mut removed = Vec::new();
+        for old in self.backups(world)?.into_iter().filter(|b| {
+            reason.is_none_or(|r| b.reason == r) && b.created.elapsed().is_ok_and(|e| e > age)
+        }) {
             std::fs::remove_file(&old.path).map_err(WorldError::io(&old.path))?;
             removed.push(old.path);
         }

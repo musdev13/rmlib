@@ -76,6 +76,7 @@ pub(crate) struct Download {
     pub url: String,
     pub sha1: String,
     pub sha512: String,
+    pub size: u64,
 }
 
 #[derive(Debug, Clone)]

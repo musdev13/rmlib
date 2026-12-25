@@ -9,7 +9,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use http::{Server, ok, status};
-use rmlib::extra::modrinth::{ModrinthError, hash, install_mrpack};
+use rmlib::extra::modrinth::{
+    ModrinthError, hash, install_mrpack, install_mrpack_without, read_mrpack_files,
+    read_mrpack_info,
+};
 use serde_json::{Value, json};
 
 fn pack(files: Value, overrides: &str, entries: &[(&str, &[u8])]) -> tempfile::NamedTempFile {
@@ -178,6 +181,113 @@ async fn hash_mismatch_keeps_the_existing_file_and_leaves_no_temporaries() {
         1
     );
     assert!(!dir.path().join("x.txt").exists());
+}
+
+fn with_env(mut entry: Value, client: &str) -> Value {
+    entry["env"] = json!({"client": client, "server": "required"});
+    entry
+}
+
+#[test]
+fn lists_the_files_of_the_client() {
+    let url = |name: &str| format!("https://example.com/{name}");
+    let urls = [url("a"), url("mirror")];
+    let mut required = entry("mods/a.jar", &urls, b"data");
+    required["fileSize"] = json!(4);
+    let file = pack(
+        json!([
+            required,
+            with_env(entry("mods/b.jar", &[url("b")], b"b"), "optional"),
+            with_env(entry("mods/c.jar", &[url("c")], b"c"), "unsupported"),
+        ]),
+        "overrides",
+        &[("overrides/mods/d.jar", b"d")],
+    );
+
+    let files = read_mrpack_files(file.path()).unwrap();
+
+    let paths: Vec<_> = files
+        .iter()
+        .map(|f| (f.path.as_str(), f.optional))
+        .collect();
+    assert_eq!(paths, [("mods/a.jar", false), ("mods/b.jar", true)]);
+    assert_eq!(files[0].downloads, urls);
+    assert_eq!((files[0].size, files[1].size), (Some(4), None));
+    assert_eq!(files[0].sha1, hash::sha1_bytes(b"data"));
+    assert_eq!(files[0].sha512, Some(hash::sha512_bytes(b"data")));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn skips_only_optional_files() {
+    let server = Server::start(|_, stream| ok(stream, b"data"));
+    let mod_file = |name: &str| entry(&format!("mods/{name}.jar"), &[server.url("/")], b"data");
+    let file = pack(
+        json!([
+            mod_file("a"),
+            with_env(mod_file("b"), "optional"),
+            with_env(mod_file("c"), "optional"),
+        ]),
+        "overrides",
+        &[],
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let install = |skip: &[&str]| {
+        let skip: Vec<String> = skip.iter().map(|s| s.to_string()).collect();
+        let (file, dir) = (file.path(), dir.path());
+        async move { install_mrpack_without(file, dir, &skip, |_, _| {}).await }
+    };
+
+    for (skip, message) in [
+        (["mods/b.jar", "mods/a.jar"], "not optional: mods/a.jar"),
+        (
+            ["mods/b.jar", "mods/x.jar"],
+            "no such file in the mrpack: mods/x.jar",
+        ),
+    ] {
+        let error = install(&skip).await.unwrap_err().to_string();
+        assert!(error.contains(message), "{error}");
+    }
+    assert_eq!(server.hits(), 0);
+
+    let installed = install(&["mods/b.jar"]).await.unwrap();
+    let mods = dir.path().join("mods");
+    assert_eq!(installed, [mods.join("a.jar"), mods.join("c.jar")]);
+    assert_eq!(server.hits(), 2);
+    assert!(!mods.join("b.jar").exists());
+}
+
+#[tokio::test]
+async fn rejects_an_oversized_manifest() {
+    let limit = 8 * 1024 * 1024;
+    let packed = |size: usize| {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let mut zip = zip::ZipWriter::new(file.reopen().unwrap());
+        zip.start_file(
+            "modrinth.index.json",
+            zip::write::SimpleFileOptions::default(),
+        )
+        .unwrap();
+        let mut manifest = br#"{"files":[]}"#.to_vec();
+        manifest.resize(size, b' ');
+        zip.write_all(&manifest).unwrap();
+        zip.finish().unwrap();
+        file
+    };
+    let dir = tempfile::tempdir().unwrap();
+
+    let file = packed(limit);
+    assert!(read_mrpack_info(file.path()).is_ok());
+    assert!(read_mrpack_files(file.path()).unwrap().is_empty());
+
+    let file = packed(limit + 1);
+    let errors = [
+        read_mrpack_info(file.path()).unwrap_err(),
+        read_mrpack_files(file.path()).unwrap_err(),
+        install_mrpack(file.path(), dir.path()).await.unwrap_err(),
+    ];
+    for error in errors {
+        assert!(error.to_string().contains("over 8 MiB"), "{error}");
+    }
 }
 
 #[test]

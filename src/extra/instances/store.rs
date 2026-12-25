@@ -4,8 +4,10 @@ use std::path::{Component, Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use super::clean::size_of;
 use super::error::InstanceError;
 use super::name::validate_name;
+use crate::core::disk::check_copy;
 use crate::extra::profiles::{DEFAULT_INSTANCE_FILE, InstanceConfig};
 
 const STAGING_PREFIX: &str = ".rml-tmp-";
@@ -445,6 +447,8 @@ impl Instances {
                 source.dir.display()
             )));
         }
+        check_copy(&from, staging.path(), size_of(&from))
+            .map_err(InstanceError::io(staging.path()))?;
         copy_tree(
             &from,
             &source.dir,

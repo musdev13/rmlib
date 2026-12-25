@@ -5,7 +5,7 @@ use std::path::Path;
 use super::error::InstanceError;
 use super::name::sanitize_name;
 use super::store::{Instance, Instances, PackInfo, write_config};
-use crate::extra::modrinth::{MrpackInfo, install_mrpack_with, read_mrpack_info};
+use crate::extra::modrinth::{MrpackInfo, install_mrpack_without, read_mrpack_info};
 use crate::extra::profiles::InstanceConfig;
 
 #[derive(Debug, Clone)]
@@ -17,7 +17,7 @@ pub struct PackImport {
 }
 
 /// The settings the pack asks for, or why it cannot be installed.
-fn pack_settings(info: &MrpackInfo) -> Result<InstanceConfig, InstanceError> {
+pub(super) fn pack_settings(info: &MrpackInfo) -> Result<InstanceConfig, InstanceError> {
     let mut config = InstanceConfig::default();
     for (dependency, version) in &info.dependencies {
         match dependency.as_str() {
@@ -61,6 +61,18 @@ impl Instances {
         name: Option<&str>,
         on_progress: impl Fn(usize, usize) + Send + Sync,
     ) -> Result<PackImport, InstanceError> {
+        self.import_mrpack_without(archive, name, &[], on_progress)
+            .await
+    }
+
+    /// [`import_mrpack`](Self::import_mrpack) without the optional files in `skip`.
+    pub async fn import_mrpack_without(
+        &self,
+        archive: &Path,
+        name: Option<&str>,
+        skip: &[String],
+        on_progress: impl Fn(usize, usize) + Send + Sync,
+    ) -> Result<PackImport, InstanceError> {
         let info = read_mrpack_info(archive)?;
         let config = pack_settings(&info)?;
         let name = match name {
@@ -88,7 +100,7 @@ impl Instances {
             }
         }
         let staging = self.staging(&name)?;
-        let files = install_mrpack_with(archive, staging.path(), on_progress).await?;
+        let files = install_mrpack_without(archive, staging.path(), skip, on_progress).await?;
         // The pack's own rml.json could name any Java and arguments: it is discarded
         let own = staging
             .path()
@@ -99,6 +111,11 @@ impl Instances {
             }
             _ => {}
         }
+        super::pack::write_record(archive, skip, staging.path()).map_err(|e| match e {
+            super::PackError::Modrinth(e) => e.into(),
+            super::PackError::Instance(e) => e,
+            e => InstanceError::Pack(e.to_string()),
+        })?;
         write_config(staging.path(), &config, Some(&pack))?;
         staging.commit()?;
         Ok(PackImport {

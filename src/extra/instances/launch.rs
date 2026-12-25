@@ -453,8 +453,8 @@ fn create_log(path: &Path) -> Result<(PathBuf, std::fs::File), InstanceError> {
 /// What a caller of [`launch_stoppable`] asks of the game.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stop {
-    /// Ask it to end: `SIGTERM` to it and to what a wrapper started. Elsewhere
-    /// than on Unix nothing is sent, and the game is only waited for.
+    /// Ask it to end: `SIGTERM` to it and to what a wrapper started. On Windows its
+    /// window is closed, which does nothing while it has none or if a wrapper started it.
     Terminate,
     /// Kill it.
     Kill,
@@ -484,7 +484,36 @@ fn terminate(game: &GameHandle) {
     }
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+fn terminate(game: &GameHandle) {
+    use windows_sys::Win32::Foundation::{HWND, LPARAM};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetWindowThreadProcessId, IsWindowVisible, PostMessageW, SC_CLOSE,
+        WM_SYSCOMMAND,
+    };
+
+    unsafe extern "system" fn close(window: HWND, pid: LPARAM) -> windows_sys::core::BOOL {
+        let mut owner = 0;
+        // SAFETY: `owner` outlives the call, and a window that is gone is only an error
+        unsafe {
+            GetWindowThreadProcessId(window, &mut owner);
+            if owner as LPARAM == pid && IsWindowVisible(window) != 0 {
+                // As the close button does: LWJGL 2 loses its window on a bare `WM_CLOSE`
+                PostMessageW(window, WM_SYSCOMMAND, SC_CLOSE as usize, 0);
+            }
+        }
+        1
+    }
+
+    if game.try_wait().is_some() {
+        return;
+    }
+    let Some(pid) = game.pid() else { return };
+    // SAFETY: `close` is called only until this returns
+    unsafe { EnumWindows(Some(close), pid as LPARAM) };
+}
+
+#[cfg(not(any(unix, windows)))]
 fn terminate(_game: &GameHandle) {}
 
 /// Starts the game and waits for it. The output goes to `on_output`, to the latest log
@@ -624,6 +653,27 @@ pub async fn launch_stoppable(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn terminate_closes_the_window() {
+        let script = "Add-Type -AssemblyName System.Windows.Forms; \
+            $form = New-Object Windows.Forms.Form; \
+            $form.WindowState = 'Minimized'; \
+            $form.Add_Shown({ [Console]::WriteLine('shown') }); \
+            $form.Add_FormClosing({ [Console]::WriteLine('saved') }); \
+            [Windows.Forms.Application]::Run($form); exit 7";
+        let argv = ["powershell", "-NoProfile", "-Command", script].map(String::from);
+        let game = crate::core::run::spawn_argv(&argv, &std::env::temp_dir(), true).unwrap();
+        assert_eq!(game.next_line().await.unwrap().text, "shown");
+        terminate(&game);
+        let ended = async { (game.next_line().await, game.wait().await) };
+        let (line, status) = tokio::time::timeout(Duration::from_secs(30), ended)
+            .await
+            .expect("the window was not closed");
+        assert_eq!(line.unwrap().text, "saved");
+        assert_eq!(status.unwrap().code(), Some(7));
+    }
 
     #[test]
     fn only_an_instances_own_latest_is_stored() {

@@ -9,6 +9,7 @@ use super::backup::{BackupInfo, BackupOptions, BackupReason, Worlds, check_name}
 use super::error::WorldError;
 use super::in_use::in_use;
 use super::recover::{ASIDE, JOURNAL, Journal, Part, SAVES_LOCK, STAGING, busy, discard};
+use crate::core::disk::Needed;
 use crate::extra::dir_name;
 
 #[derive(Debug, Clone, Default)]
@@ -115,6 +116,13 @@ impl Worlds {
                 return Err(WorldError::InUse(name()));
             }
         }
+        let mut needed = Needed::default();
+        needed.add(&saves, archive::unpacked_size(&from.path)?);
+        if exists {
+            let backups = self.backup_dir(name)?;
+            needed.add(&backups, self.tree(&target)?.bytes());
+        }
+        needed.check().map_err(WorldError::io(&saves))?;
         std::fs::create_dir_all(&saves).map_err(WorldError::io(&saves))?;
         // Keeps `recover` of another process off the folders made here
         let _busy = busy(&saves.join(SAVES_LOCK));

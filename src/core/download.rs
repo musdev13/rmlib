@@ -10,6 +10,8 @@ use sha1::Digest as _;
 use tempfile::{NamedTempFile, TempPath};
 use tokio::io::AsyncWriteExt;
 
+use super::disk::Needed;
+
 const MAX_BACKOFF: Duration = Duration::from_secs(5);
 const MAX_RETRY_AFTER: u64 = 30;
 const USER_AGENT: &str = concat!(
@@ -285,6 +287,7 @@ pub(crate) struct Job {
     pub url: String,
     pub path: PathBuf,
     pub sha1: Option<String>,
+    pub size: Option<u64>,
 }
 
 fn game_files() -> Policy {
@@ -322,7 +325,31 @@ pub(crate) async fn to_file(
         sync: true,
         ..game_files()
     };
-    Ok(run_job(policy, Job { url, path, sha1 }).await?)
+    let job = Job {
+        url,
+        path,
+        sha1,
+        size: None,
+    };
+    Ok(run_job(policy, job).await?)
+}
+
+pub(crate) fn check_jobs(jobs: &[Job]) -> std::io::Result<()> {
+    let mut needed = Needed::default();
+    for job in jobs {
+        needed.replace(&job.path, job.size.unwrap_or(0));
+    }
+    needed.check()
+}
+
+/// How many downloads of a [`batch`] failed; an error if the disk is full.
+pub(crate) fn count_failures(errors: Vec<HttpError>) -> std::io::Result<usize> {
+    let count = errors.len();
+    let full = errors.into_iter().find_map(|error| match error {
+        HttpError::Io(e) if e.kind() == std::io::ErrorKind::StorageFull => Some(e),
+        _ => None,
+    });
+    full.map_or(Ok(count), Err)
 }
 
 /// Downloads all jobs, at most `concurrency` at once. A failure does not stop the others.
@@ -332,6 +359,7 @@ pub(crate) async fn batch(
     concurrency: usize,
     mut on_progress: impl FnMut(usize, usize, usize),
 ) -> Result<(), Vec<HttpError>> {
+    check_jobs(&jobs).map_err(|e| vec![HttpError::Io(e)])?;
     let policy = game_files();
     let total = jobs.len();
     let mut jobs = jobs.into_iter();
@@ -383,6 +411,7 @@ mod tests {
             url: server.url(path),
             path: dir.path().join(name),
             sha1: None,
+            size: None,
         };
         let mut progress = Vec::new();
         let errors = batch(
@@ -401,5 +430,25 @@ mod tests {
         assert_eq!(std::fs::read(dir.path().join("a/one")).unwrap(), b"data");
         assert_eq!(std::fs::read(dir.path().join("three")).unwrap(), b"data");
         assert!(!dir.path().join("two").exists());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn batch_that_does_not_fit_downloads_nothing() {
+        let server = Server::start(|_, stream| ok(stream, b"data"));
+        let dir = tempfile::tempdir().unwrap();
+        let job = |name: &str, size| Job {
+            url: server.url("/"),
+            path: dir.path().join(name),
+            sha1: None,
+            size,
+        };
+        let jobs = vec![job("small", Some(4)), job("huge", Some(1 << 60))];
+        let errors = batch(jobs, 1, |_, _, _| {}).await.unwrap_err();
+        let error = count_failures(errors).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::StorageFull);
+        assert_eq!(server.hits(), 0);
+        batch(vec![job("unknown", None)], 1, |_, _, _| {})
+            .await
+            .unwrap();
     }
 }

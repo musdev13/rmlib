@@ -1,5 +1,6 @@
 use std::path::Path;
 
+use crate::core::disk::check_space;
 use crate::core::version::ErrorType;
 
 pub async fn download_client_jar(
@@ -34,6 +35,7 @@ pub async fn download_client_jar(
     if soft && super::cached(&jar_path, Some(&client_sha1)).await {
         return Ok(());
     }
+    check_space(version_path, client["size"].as_u64().unwrap_or(0))?;
     crate::core::download::to_file(client_url, jar_path, Some(client_sha1)).await?;
     Ok(())
 }

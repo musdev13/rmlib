@@ -57,6 +57,7 @@ pub(crate) async fn process_assets_reporting(
             url: index_url.to_string(),
             path: index_file_path.clone(),
             sha1: index_sha1.map(str::to_string),
+            size: asset_index_obj.and_then(|i| i["size"].as_u64()),
         };
         batch(vec![job], 1, |_, _, _| {}).await?;
     }
@@ -115,6 +116,7 @@ pub(crate) async fn process_assets_reporting(
             url: final_url,
             path: object_file_path,
             sha1: Some(hash.to_string()),
+            size: desc["size"].as_u64(),
         });
     }
 

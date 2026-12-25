@@ -15,13 +15,10 @@ mod store;
 pub use dto::{Change, RollbackPlan, RollbackReport, SnapshotEvent, SnapshotInfo, SnapshotKind};
 pub use error::SnapshotError;
 pub use store::{KEEP_AUTOMATIC, Snapshots};
-#[cfg(all(
-    feature = "modrinth",
-    any(
-        feature = "resman-mods",
-        feature = "resman-resourcepacks",
-        feature = "resman-shaders",
-        feature = "server"
-    )
-))]
-pub(crate) use store::{Locked, TransactionError};
+#[cfg(feature = "modrinth")]
+pub(crate) use store::{Locked, STAGING_PREFIX, TransactionError, remove_leftovers};
+#[cfg(feature = "modrinth")]
+pub(crate) use {
+    apply::locate,
+    scan::{PACK_FILE, ignores_case, is_pack_path},
+};

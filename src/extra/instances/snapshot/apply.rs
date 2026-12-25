@@ -2,15 +2,32 @@
 
 use std::path::{Path, PathBuf};
 
-use super::dto::{Change, Node, SnapshotEvent, State};
+use super::dto::{Change, Manifest, Node, SnapshotEvent, State};
 use super::error::SnapshotError;
 use super::objects::{Objects, hash_file};
-use super::scan::{Found, scan};
+use super::scan::{Found, pack_files, scan, was_covered};
+use crate::core::version::install::sha1_file;
 use crate::extra::profiles::DEFAULT_INSTANCE_FILE;
 
-pub(super) fn current_state(dir: &Path) -> Result<State, SnapshotError> {
-    scan(dir)?
+/// Also what a later pack brought and nobody changed: a return to `manifest` removes it.
+pub(super) fn current_state(dir: &Path, manifest: &Manifest) -> Result<State, SnapshotError> {
+    let pack = match manifest.coverage {
+        0 => Default::default(),
+        _ => pack_files(dir),
+    };
+    let of_pack = |path: &str, found: &Found| match found {
+        Found::File(file) => pack
+            .get(path)
+            .is_some_and(|sha1| sha1_file(file).is_ok_and(|now| now.eq_ignore_ascii_case(sha1))),
+        Found::Link { .. } => false,
+    };
+    scan(dir, &manifest.paths())?
         .into_iter()
+        .filter(|(path, found)| {
+            manifest.files.contains_key(path)
+                || was_covered(path, manifest.coverage)
+                || of_pack(path, found)
+        })
         .map(|(path, found)| {
             let node = match found {
                 Found::File(file) => {
@@ -42,7 +59,7 @@ pub(super) fn changes(current: &State, target: &State) -> Vec<Change> {
 }
 
 /// The real path of `relative`, refused if it would lead through a link.
-fn locate(dir: &Path, relative: &str, create: bool) -> Result<PathBuf, SnapshotError> {
+pub(crate) fn locate(dir: &Path, relative: &str, create: bool) -> Result<PathBuf, SnapshotError> {
     let mut path = dir.to_path_buf();
     let mut parts = relative.split('/').peekable();
     while let Some(part) = parts.next() {
@@ -104,14 +121,15 @@ fn make_link(link: &str, dir: bool, at: &Path) -> std::io::Result<()> {
     }
 }
 
-/// The caller has verified every object of `target`.
+/// The caller has verified every object of `manifest`.
 pub(super) fn apply(
     dir: &Path,
     objects: &Objects,
-    target: &State,
+    manifest: &Manifest,
     on_event: &dyn Fn(SnapshotEvent),
 ) -> Result<Vec<Change>, SnapshotError> {
-    let current = current_state(dir)?;
+    let target = &manifest.files;
+    let current = current_state(dir, manifest)?;
     let changes = changes(&current, target);
 
     // Removals first: a link or file may be where a directory has to be

@@ -39,7 +39,7 @@ pub(super) fn walk(dir: &Path, found: &mut impl FnMut(PathBuf)) {
     }
 }
 
-pub(super) fn size(path: &Path) -> u64 {
+pub(crate) fn size(path: &Path) -> u64 {
     match path.symlink_metadata() {
         Ok(metadata) if metadata.is_dir() => entries(path).iter().map(|(p, _)| size(p)).sum(),
         Ok(metadata) if metadata.is_file() => metadata.len(),

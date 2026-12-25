@@ -52,10 +52,6 @@ impl Objects {
 
     /// Stores a file; a damaged object with the same name is replaced.
     pub fn put(&self, file: &Path) -> Result<(String, u64), SnapshotError> {
-        let (hash, size) = hash_file(file).map_err(SnapshotError::io(file))?;
-        if self.verify(&hash) {
-            return Ok((hash, size));
-        }
         std::fs::create_dir_all(&self.0).map_err(SnapshotError::io(&self.0))?;
         let mut temp =
             tempfile::NamedTempFile::new_in(&self.0).map_err(SnapshotError::io(&self.0))?;
