@@ -529,7 +529,7 @@ impl Instances {
             .tempdir_in(&self.root)
             .map_err(InstanceError::io(&self.root))?;
         let doomed = trash.path().join("instance");
-        std::fs::rename(&dir, &doomed).map_err(InstanceError::io(&dir))?;
+        crate::core::rename::rename_dir(&dir, &doomed).map_err(InstanceError::io(&dir))?;
         super::shortcut::forget(name, &dir);
         std::fs::remove_dir_all(&doomed).map_err(InstanceError::io(&doomed))
     }
