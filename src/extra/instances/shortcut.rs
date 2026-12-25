@@ -12,6 +12,8 @@ const INSTANCE_KEY: &str = "X-RML-Instance=";
 const DIR_KEY: &str = "X-RML-Instance-Dir=";
 // File names are limited to 255 bytes
 const MAX_SLUG: usize = 200;
+/// The icon of an entry of an instance that has none.
+const THEME_ICON: &str = "applications-games";
 
 const SUPPORTED: bool = cfg!(all(
     unix,
@@ -168,8 +170,48 @@ fn value(text: &str) -> String {
     text.replace('\\', "\\\\")
 }
 
+/// The value of `Icon`: the path of the picture, else one of the icon theme.
+fn icon_value(icon: Option<&Path>) -> String {
+    icon.filter(|p| p.is_absolute())
+        .and_then(Path::to_str)
+        .filter(|p| !p.contains(char::is_control))
+        .map_or_else(|| THEME_ICON.to_string(), value)
+}
+
+/// The entry `text` with another `Icon` in its main group.
+fn with_icon(text: &str, icon: &str) -> String {
+    let line = format!("Icon={icon}\n");
+    let mut out = String::new();
+    let (mut main, mut done) = (false, false);
+    for old in text.split_inclusive('\n') {
+        if old.starts_with('[') {
+            // A group without the key gets it at its end
+            if main && !done {
+                out.push_str(&line);
+                done = true;
+            }
+            main = old.trim_end() == "[Desktop Entry]";
+        }
+        if main && old.starts_with("Icon=") {
+            if !done {
+                out.push_str(&line);
+                done = true;
+            }
+        } else {
+            out.push_str(old);
+        }
+    }
+    if main && !done {
+        if !out.ends_with('\n') {
+            out.push('\n');
+        }
+        out.push_str(&line);
+    }
+    out
+}
+
 /// `root` is given when it is not the configured instances directory.
-fn entry(name: &str, dir: &str, launcher: &str, root: Option<&str>) -> String {
+fn entry(name: &str, dir: &str, launcher: &str, root: Option<&str>, icon: Option<&Path>) -> String {
     let mut command = vec![launcher, "run", "--instance-name", name];
     if let Some(root) = root {
         command.extend(["--instances", root]);
@@ -180,11 +222,12 @@ fn entry(name: &str, dir: &str, launcher: &str, root: Option<&str>) -> String {
         .collect::<Vec<_>>()
         .join(" ");
     format!(
-        "[Desktop Entry]\nType=Application\nName={}\nComment={}\nExec={}\nIcon=applications-games\n\
+        "[Desktop Entry]\nType=Application\nName={}\nComment={}\nExec={}\nIcon={}\n\
          Terminal=false\nCategories=Game;\n{INSTANCE_KEY}{}\n{DIR_KEY}{}\n",
         value(name),
         value(&format!("Play the Minecraft instance {name}")),
         value(&exec),
+        icon_value(icon),
         value(name),
         value(dir),
     )
@@ -220,6 +263,41 @@ fn entry_paths(name: &str) -> Vec<PathBuf> {
         .flatten()
         .map(|dir| dir.join(&file))
         .collect()
+}
+
+/// Changes the icon of the entries made for the instance; creates none. Returns
+/// the changed ones and the first failure.
+pub(super) fn refresh_icon(
+    name: &str,
+    dir: &Path,
+    icon: Option<&Path>,
+) -> (Vec<PathBuf>, Option<ShortcutError>) {
+    let (mut changed, mut failure) = (Vec::new(), None);
+    let Some(dir) = dir.to_str().filter(|_| SUPPORTED) else {
+        return (changed, failure);
+    };
+    let icon = icon_value(icon);
+    for path in entry_paths(name) {
+        if !owns(&path, name, Some(dir)) {
+            continue;
+        }
+        // The mode of the file is kept
+        let written = std::fs::read_to_string(&path).and_then(|old| {
+            let new = with_icon(&old, &icon);
+            if new == old {
+                return Ok(false);
+            }
+            musutils::fs::write_atomic(&path, new).map(|()| true)
+        });
+        match written {
+            Ok(true) => changed.push(path),
+            Ok(false) => {}
+            Err(e) => {
+                failure.get_or_insert_with(|| io(&path)(e));
+            }
+        }
+    }
+    (changed, failure)
 }
 
 /// Removes the entries of an instance that was deleted. Failures are ignored.
@@ -276,7 +354,8 @@ impl Instances {
         {
             return Err(ShortcutError::Foreign(path.clone()));
         }
-        let text = entry(name, dir, program, root);
+        let icon = self.icon_path(name)?;
+        let text = entry(name, dir, program, root, icon.as_deref());
         for path in &targets {
             if let Some(parent) = path.parent() {
                 std::fs::create_dir_all(parent).map_err(io(parent))?;
@@ -333,7 +412,7 @@ mod tests {
     #[test]
     fn entries_start_the_instance_with_run() {
         let exec = |name, root| {
-            entry(name, "/i/x", "/usr/bin/rml", root)
+            entry(name, "/i/x", "/usr/bin/rml", root, None)
                 .lines()
                 .find_map(|l| l.strip_prefix("Exec=").map(str::to_string))
                 .unwrap()
@@ -342,6 +421,21 @@ mod tests {
         assert_eq!(
             exec("my pack", Some("/mnt/my games")),
             "/usr/bin/rml run --instance-name \"my pack\" --instances \"/mnt/my games\""
+        );
+    }
+
+    #[test]
+    fn only_the_icon_of_the_main_group_is_replaced() {
+        assert_eq!(icon_value(None), THEME_ICON);
+        assert_eq!(icon_value(Some(Path::new("relative.png"))), THEME_ICON);
+        assert_eq!(icon_value(Some(Path::new("/a\nb.png"))), THEME_ICON);
+        #[cfg(unix)]
+        assert_eq!(icon_value(Some(Path::new("/a\\b.png"))), "/a\\\\b.png");
+        let text = "[Desktop Entry]\nIcon=old\nName=x\n[Desktop Action a]\nIcon=other\n";
+        assert_eq!(with_icon(text, "new"), text.replace("=old", "=new"));
+        assert_eq!(
+            with_icon("[Desktop Entry]\nName=x", "new"),
+            "[Desktop Entry]\nName=x\nIcon=new\n"
         );
     }
 

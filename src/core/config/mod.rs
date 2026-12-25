@@ -21,5 +21,6 @@ pub use get_servers_path::{configured_servers_path, get_servers_path};
 pub use get_versions_path::get_versions_path;
 pub use init::init;
 pub use overrides::{PathOverrides, path_overrides, set_path_overrides};
+pub(crate) use paths::APP_NAME;
 pub use paths::{DEFAULT_PATHS_CONFIG, Paths};
 pub use set_path::{PATH_KEYS, set_path};

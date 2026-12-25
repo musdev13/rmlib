@@ -36,6 +36,7 @@ nav:
       - Auth: pages/core/auth.md
       - Config: pages/core/config.md
       - Java: pages/core/java.md
+      - Icons: pages/core/icons.md
       - Types: pages/core/types.md
       - Version:
           - Overview: pages/core/version.md

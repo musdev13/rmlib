@@ -24,6 +24,7 @@ ffi           (independent of area features)
 The base launcher. Turns on:
 
 - `rmlib::core::config` — configuration files and path getters.
+- `rmlib::core::icons` — icon files of instances and servers.
 - `rmlib::core::types` — `VersionType`, `build_maven_path`.
 - `rmlib::core::version` — manifest fetching, version JSON, sorting, stripping.
 - `rmlib::core::version::install` — client JAR / libraries / assets download, natives extraction, installation orchestration.

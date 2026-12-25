@@ -9,6 +9,8 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use common::{HomeGuard, TempDir};
+#[cfg(target_os = "linux")]
+use rmlib::core::icons;
 use rmlib::extra::instances::{
     InstanceError, Instances, PlayEvent, PlayOptions, PreparedLaunch, launch,
 };
@@ -690,6 +692,111 @@ fn a_shortcut_names_an_instances_directory_that_is_not_configured() {
             tmp.join("other").display()
         )
     );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_chosen_icon_is_kept_and_given_to_the_shortcut() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let tmp = TempDir::new("inst_icon");
+    let _home = HomeGuard::new(tmp.path());
+    // HomeGuard holds the lock for the environment
+    let saved = std::env::var_os("XDG_DATA_HOME");
+    unsafe { std::env::set_var("XDG_DATA_HOME", tmp.join("data")) };
+    let dir = icons::icons_dir();
+    assert!(dir.starts_with(tmp.path()));
+    let instances = Instances::at(tmp.join("instances"));
+    let made = instances.create("fun", &config("1.21")).unwrap();
+    assert_eq!(instances.icon("fun").unwrap(), None);
+    assert_eq!(instances.icon_path("fun").unwrap(), None);
+
+    let error = instances.set_icon("fun", Some("grass")).unwrap_err();
+    assert!(error.to_string().contains(&dir.display().to_string()));
+    assert_eq!(instances.icon("fun").unwrap(), None);
+
+    let launcher = Path::new("/usr/bin/rml");
+    let icon_line = |path: &Path| {
+        let text = fs::read_to_string(path).unwrap();
+        text.lines()
+            .find(|l| l.starts_with("Icon="))
+            .unwrap()
+            .to_string()
+    };
+    // No shortcut is made by choosing
+    for name in ["grass", "stone", "unknown"] {
+        tmp.write(&format!(".config/rml/icons/{name}.png"), b"png");
+    }
+    let change = instances.set_icon("fun", Some("grass")).unwrap();
+    assert!(change.shortcuts.is_empty() && change.shortcut_error.is_none());
+    assert!(!tmp.join("data").exists());
+
+    let entry = instances.create_shortcut("fun", launcher, false).unwrap()[0].clone();
+    let line = |name: &str| format!("Icon={}", dir.join(name).display());
+    assert_eq!(icon_line(&entry), line("grass.png"));
+    let before = fs::read_to_string(&entry).unwrap();
+    let change = instances.set_icon("fun", Some("stone")).unwrap();
+    assert_eq!(change.shortcuts, std::slice::from_ref(&entry));
+    assert_eq!(
+        fs::read_to_string(&entry).unwrap(),
+        before.replace("grass.png", "stone.png")
+    );
+
+    // Saving and cloning keep the choice
+    instances.save(&made).unwrap();
+    assert_eq!(instances.icon("fun").unwrap().as_deref(), Some("stone"));
+    instances.clone_instance("fun", "copy").unwrap();
+    assert_eq!(instances.icon("copy").unwrap().as_deref(), Some("stone"));
+
+    // A removed file of the icon is no error
+    fs::remove_file(dir.join("stone.png")).unwrap();
+    assert_eq!(
+        instances.icon_path("fun").unwrap(),
+        Some(dir.join("unknown.png"))
+    );
+    let own = made.dir.join("icon.png");
+    fs::write(&own, b"png").unwrap();
+    assert_eq!(instances.icon_path("fun").unwrap(), Some(own.clone()));
+    instances.set_icon("fun", None).unwrap();
+    assert_eq!(instances.icon("fun").unwrap(), None);
+    assert_eq!(icon_line(&entry), format!("Icon={}", own.display()));
+    fs::remove_file(&own).unwrap();
+    fs::remove_file(dir.join("unknown.png")).unwrap();
+    instances.set_icon("fun", None).unwrap();
+    assert_eq!(icon_line(&entry), "Icon=applications-games");
+
+    // An invalid value can be replaced and removed
+    let file = made.dir.join("rml.json");
+    for replacement in [Some("grass"), None] {
+        fs::write(&file, r#"{"version_id":"1.21","icon":7}"#).unwrap();
+        assert!(matches!(
+            instances.icon("fun"),
+            Err(InstanceError::InvalidSettings(_))
+        ));
+        instances.set_icon("fun", replacement).unwrap();
+        assert_eq!(instances.icon("fun").unwrap().as_deref(), replacement);
+    }
+
+    // A shortcut that cannot be written leaves the choice stored
+    let menu = entry.parent().unwrap();
+    fs::set_permissions(menu, fs::Permissions::from_mode(0o555)).unwrap();
+    let change = instances.set_icon("fun", Some("grass")).unwrap();
+    fs::set_permissions(menu, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(change.shortcut_error.is_some() && change.shortcuts.is_empty());
+    assert_eq!(instances.icon("fun").unwrap().as_deref(), Some("grass"));
+
+    // A foreign entry is not touched
+    let foreign = "[Desktop Entry]\nIcon=mine\n";
+    fs::write(&entry, foreign).unwrap();
+    instances.set_icon("fun", Some("grass")).unwrap();
+    assert_eq!(fs::read_to_string(&entry).unwrap(), foreign);
+
+    unsafe {
+        match saved {
+            Some(value) => std::env::set_var("XDG_DATA_HOME", value),
+            None => std::env::remove_var("XDG_DATA_HOME"),
+        }
+    }
 }
 
 #[cfg(not(feature = "resman-worlds"))]
