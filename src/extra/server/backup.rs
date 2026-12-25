@@ -52,8 +52,18 @@ impl Servers {
     /// Keeps the server stopped until the result is dropped.
     pub(super) fn stopped(&self, server: &Server) -> Result<Maintenance, ServerError> {
         self.check_no_host(server)?;
-        let held = Maintenance::try_take(&server.dir)?
-            .ok_or_else(|| ServerError::Busy(server.name.clone()))?;
+        // A child that another thread is just starting has the lock file open too,
+        // until it runs its program
+        let until = Instant::now() + Duration::from_millis(300);
+        let held = loop {
+            if let Some(held) = Maintenance::try_take(&server.dir)? {
+                break held;
+            }
+            if Instant::now() >= until {
+                return Err(ServerError::Busy(server.name.clone()));
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        };
         check_orphan(&server.name, &server.dir)?;
         // A change of its mods or plugins may have been killed
         super::content::recover(&server.dir)?;
