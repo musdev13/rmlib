@@ -1122,3 +1122,29 @@ fn launch_refuses_a_change_interrupted_after_prepare() {
     assert!(matches!(result, Err(InstanceError::Interrupted(name)) if name == fun.name));
     assert!(!prepared.latest_log.exists());
 }
+
+#[test]
+fn an_instance_without_a_name_plays_as_the_default_account() {
+    let tmp = TempDir::new("inst_default");
+    let _home = HomeGuard::new(tmp.path());
+    let instances = Instances::at(tmp.join("instances"));
+    let mut wanted = installed(&tmp);
+    wanted.username = None;
+    wanted.auth_path = Some(tmp.join("auth"));
+    instances.create("fun", &wanted).unwrap();
+    let username = || {
+        prepare(&instances, "fun", true)
+            .0
+            .map(|p| p.options.username)
+    };
+    assert_eq!(username().unwrap(), "MusPlayer");
+
+    tmp.write(
+        "auth/accounts.json",
+        br#"{"default":{"type":"offline","username":"Steve"}}"#,
+    );
+    assert_eq!(username().unwrap(), "Steve");
+    tmp.write("auth/accounts.json", b"{");
+    let error = username().unwrap_err().to_string();
+    assert!(error.contains("default account"), "{error}");
+}

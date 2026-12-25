@@ -1,4 +1,5 @@
 mod account;
+mod accounts;
 mod dto;
 mod error;
 mod instance;
@@ -6,6 +7,12 @@ mod refresh;
 mod store;
 
 pub use account::{Account, AccountWarning, DEFAULT_USERNAME, find_profile};
+pub use accounts::{
+    DefaultAccount, add_offline_player, add_offline_player_at, clear_default_account,
+    clear_default_account_at, default_account, default_account_at, offline_players,
+    offline_players_at, remove_offline_player, remove_offline_player_at, set_default_account,
+    set_default_account_at,
+};
 pub use dto::{Profile, ProfileKind};
 pub use error::ProfileError;
 pub use instance::{

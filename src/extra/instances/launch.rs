@@ -24,7 +24,7 @@ use crate::core::run::{
 use crate::core::version::install::InstallEvent;
 use crate::extra::profiles::{
     Account, AccountWarning, DEFAULT_INSTANCE_FILE, DEFAULT_USERNAME, InstanceConfig, ProfileKind,
-    find_profile,
+    default_account_at, find_profile,
 };
 
 const DEFAULT_RAM: &str = "4G";
@@ -133,6 +133,16 @@ impl Instances {
         }
         let mut config = play.overrides.clone();
         config.merge_missing_from(&own);
+        // Account values of this launch name one too
+        if config.username.is_none()
+            && play.uuid.is_none()
+            && play.token.is_none()
+            && play.xuid.is_none()
+            && let Some(account) = default_account_at(config.auth_path.as_deref())
+                .map_err(|e| InstanceError::InvalidSettings(format!("default account: {e}")))?
+        {
+            config.apply_default_account(&account);
+        }
         let version = config.version_id.clone().ok_or_else(|| {
             InstanceError::InvalidSettings("the instance has no Minecraft version".into())
         })?;

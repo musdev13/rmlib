@@ -6,9 +6,11 @@ use std::fs;
 
 use common::{HomeGuard, TempDir};
 use rmlib::extra::profiles::{
-    InstanceConfig, Profile, ProfileError, ProfileKind, delete_profile_at, instance_default_path,
-    list_profiles_at, load_instance, load_profile_at, profile_path_at, profiles_dir_at,
-    refresh_ms_profile_at, save_instance, save_profile_at,
+    DefaultAccount, InstanceConfig, Profile, ProfileError, ProfileKind, add_offline_player_at,
+    clear_default_account_at, default_account_at, delete_profile_at, instance_default_path,
+    list_profiles_at, load_instance, load_profile_at, offline_players_at, profile_path_at,
+    profiles_dir_at, refresh_ms_profile_at, remove_offline_player_at, save_instance,
+    save_profile_at, set_default_account_at,
 };
 
 // 2100-01-01
@@ -521,4 +523,94 @@ fn instance_merge_fills_only_missing() {
     assert_eq!(base.version_id.as_deref(), Some("cli"));
     assert_eq!(base.ram.as_deref(), Some("4G"));
     assert_eq!(base.username.as_deref(), Some("FromFile"));
+}
+
+#[test]
+fn default_account_and_offline_names() {
+    let dir = TempDir::new("prof_default");
+    let auth = Some(dir.path());
+    assert_eq!(default_account_at(auth).unwrap(), None);
+    assert!(offline_players_at(auth).unwrap().is_empty());
+    clear_default_account_at(auth).unwrap();
+    assert!(!dir.path().join("accounts.json").exists());
+
+    for bad in ["", "..", "a/b"] {
+        assert!(add_offline_player_at(auth, bad).is_err(), "{bad:?}");
+        let account = DefaultAccount::Offline {
+            username: bad.into(),
+        };
+        assert!(set_default_account_at(auth, &account).is_err(), "{bad:?}");
+    }
+    let saved = DefaultAccount::Profile {
+        kind: ProfileKind::Ms,
+        username: "Musek".into(),
+    };
+    assert!(matches!(
+        set_default_account_at(auth, &saved),
+        Err(ProfileError::NotFound(_))
+    ));
+
+    for name in ["Steve", "Alex", "Steve"] {
+        add_offline_player_at(auth, name).unwrap();
+    }
+    assert_eq!(offline_players_at(auth).unwrap(), ["Steve", "Alex"]);
+    let steve = DefaultAccount::Offline {
+        username: "Steve".into(),
+    };
+    set_default_account_at(auth, &steve).unwrap();
+    assert!(remove_offline_player_at(auth, "Steve").unwrap());
+    assert!(!remove_offline_player_at(auth, "Steve").unwrap());
+    assert_eq!(default_account_at(auth).unwrap(), None);
+
+    save_profile_at(auth, ProfileKind::Ms, &sample(ProfileKind::Ms)).unwrap();
+    set_default_account_at(auth, &saved).unwrap();
+    // Another kind with the same name is not the default
+    delete_profile_at(auth, ProfileKind::Ely, "Musek").unwrap();
+    assert_eq!(default_account_at(auth).unwrap(), Some(saved));
+    delete_profile_at(auth, ProfileKind::Ms, "Musek").unwrap();
+    assert_eq!(default_account_at(auth).unwrap(), None);
+    assert_eq!(offline_players_at(auth).unwrap(), ["Alex"]);
+}
+
+#[test]
+fn a_default_account_does_not_override_settings() {
+    let offline = DefaultAccount::Offline {
+        username: "Steve".into(),
+    };
+    let ely = DefaultAccount::Profile {
+        kind: ProfileKind::Ely,
+        username: "Musek".into(),
+    };
+    let apply = |account: &DefaultAccount, mut config: InstanceConfig| {
+        config.apply_default_account(account);
+        (config.username, config.profile, config.ely)
+    };
+    let empty = InstanceConfig::default;
+    let some = |name: &str| Some(name.to_string());
+    assert_eq!(apply(&offline, empty()), (some("Steve"), None, None));
+    assert_eq!(
+        apply(&ely, empty()),
+        (some("Musek"), Some(true), Some(true))
+    );
+
+    let named = InstanceConfig {
+        username: some("Own"),
+        ..empty()
+    };
+    assert_eq!(apply(&ely, named), (some("Own"), None, None));
+    let saved_only = InstanceConfig {
+        profile: Some(true),
+        ..empty()
+    };
+    assert_eq!(apply(&offline, saved_only), (None, Some(true), None));
+    let no_profile = InstanceConfig {
+        profile: Some(false),
+        ..empty()
+    };
+    assert_eq!(apply(&ely, no_profile), (None, Some(false), None));
+    let microsoft = InstanceConfig {
+        ely: Some(false),
+        ..empty()
+    };
+    assert_eq!(apply(&ely, microsoft), (None, None, Some(false)));
 }

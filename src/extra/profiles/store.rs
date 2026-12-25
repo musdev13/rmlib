@@ -10,14 +10,14 @@ pub(crate) fn default_auth_dir() -> Result<PathBuf, ConfigError> {
     Ok(paths.auth_pathbuf())
 }
 
-fn resolve_auth_dir(auth_dir: Option<&Path>) -> Result<PathBuf, ProfileError> {
+pub(super) fn resolve_auth_dir(auth_dir: Option<&Path>) -> Result<PathBuf, ProfileError> {
     match auth_dir {
         Some(p) => Ok(musutils::fs::expand(p)),
         None => Ok(default_auth_dir()?),
     }
 }
 
-fn validate_username(username: &str) -> Result<(), ProfileError> {
+pub(super) fn validate_username(username: &str) -> Result<(), ProfileError> {
     let bad = username.is_empty()
         || username == "."
         || username == ".."
@@ -86,7 +86,7 @@ pub fn delete_profile_at(
     if path.exists() {
         std::fs::remove_file(&path)?;
     }
-    Ok(())
+    super::accounts::forget_profile(auth_dir, kind, username)
 }
 
 pub fn list_profiles_at(
