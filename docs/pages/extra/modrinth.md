@@ -351,4 +351,19 @@ HTTP 4xx/5xx are converted from Modrinth's JSON error body into `Api { code, des
 
 `install_mrpack(archive, game_dir)` reads a `.mrpack` manifest, downloads supported client files, verifies the declared SHA-1, SHA-256 and SHA-512 hashes, copies the configured overrides directory and then `client-overrides` on top of it. All paths are validated against traversal before anything is downloaded, and a pack listing the same path twice (ignoring ASCII case) is rejected. Up to 8 files are downloaded at a time and streamed to disk; the returned paths follow the manifest order, then the overrides. A failure stops the remaining downloads; files already completed stay. The matching CLI command is `rml modrinth install-mrpack`.
 
-`install_mrpack_with(archive, game_dir, on_progress)` also reports `(done, total)` downloads. `read_mrpack_info(archive)` returns the pack `name`, `version_id` and `dependencies` without downloading anything.
+`install_mrpack_with(archive, game_dir, on_progress)` also reports `(done, total)` downloads. `read_mrpack_info(archive)` returns the pack `name`, `version_id` and `dependencies` without downloading anything. A `modrinth.index.json` over 8 MiB is rejected.
+
+`read_mrpack_files(archive)` lists what the pack downloads for the client, in the manifest order, also without downloading anything. Each `MrpackFile` has the `path` inside the game directory, the `downloads` URLs, `size`, `sha1`, `sha256`, `sha512` and `optional`. Files inside the archive (the overrides) are not listed. A pack whose file list cannot be installed gives the same error here.
+
+`install_mrpack_without(archive, game_dir, &skip, on_progress)` leaves out the optional files whose `path` is in `skip`: they are not downloaded. A path that is not in the pack, or not optional, is an error before anything is downloaded. Dependencies between mods are not checked: another mod of the pack may need the one left out.
+
+```rust
+use rmlib::extra::modrinth::{install_mrpack_without, read_mrpack_files};
+
+let skip: Vec<String> = read_mrpack_files(&archive)?
+    .into_iter()
+    .filter(|file| file.optional && !chosen.contains(&file.path))
+    .map(|file| file.path)
+    .collect();
+install_mrpack_without(&archive, &game_dir, &skip, |_, _| {}).await?;
+```

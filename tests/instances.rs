@@ -951,6 +951,28 @@ mod modpacks {
     }
 
     #[test]
+    fn optional_files_can_be_left_out() {
+        let tmp = TempDir::new("inst_pack_skip");
+        let server = http::Server::start(|_, stream| http::ok(stream, b"data"));
+        let instances = Instances::at(tmp.join("instances"));
+        let manifest = manifest(&server, r#"{"minecraft":"1.21.1"}"#);
+        let optional = manifest.replace(r#""hashes""#, r#""env":{"client":"optional"},"hashes""#);
+        let skip = ["mods/a.jar".to_string()];
+        let import = |manifest: &str| {
+            let archive = pack(&tmp, manifest, &[("overrides/config/a.txt", b"a")]);
+            block_on(instances.import_mrpack_without(&archive, None, &skip, |_, _| {}))
+        };
+
+        assert!(import(&manifest).is_err());
+        assert!(entries(&tmp.join("instances")).is_empty());
+
+        let done = import(&optional).unwrap();
+        assert_eq!(done.files, 1);
+        assert!(!done.instance.dir.join("mods").exists());
+        assert_eq!(server.hits(), 0);
+    }
+
+    #[test]
     fn unsupported_loaders_fail_before_any_download() {
         let tmp = TempDir::new("inst_pack_loader");
         let server = http::Server::start(|_, stream| http::ok(stream, b"data"));
