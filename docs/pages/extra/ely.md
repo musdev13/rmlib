@@ -226,6 +226,22 @@ Current Chrome versions on Windows lock cookies to the browser itself (`v20`, ap
 
 `Browser::Auto` tries Firefox and Floorp first and turns to Chrome and Chromium only if they have no session.
 
+### Several site accounts
+
+`ely-site.json` holds the current session. `ely-sites.json` beside it keeps any number of accounts of the site, and which Ely.by game profile each belongs to. `None` uses `auth_path` from the config.
+
+| Function | What it does |
+|---|---|
+| `site_accounts_at(auth_dir)` | `SiteAccounts`: `names`, the `current` one, and `links` from the name of a game profile to that of a site account |
+| `add_site_at(auth_dir, name, session)` | Saves the session under the user name on the site and makes it current. The same name gets the new key |
+| `site_session_at(auth_dir, name)` | The session of a saved account, for `ElySkins::new` |
+| `select_site_at(auth_dir, name)` | Makes it current |
+| `link_site_at(auth_dir, profile, name)` | Links a game profile to a site account; `None` takes the link away. Needs the feature `profiles` |
+| `forget_site_at(auth_dir, name)` | Removes it. If it was current, the first of the others becomes so |
+| `name_current_site_at(auth_dir, name)` | Gives the current account its user name if it was saved without one; `is_unnamed_site(name)` tells such a placeholder |
+
+`save_session_at` changes only the current session, and `delete_session_at` leaves the other accounts and makes none of them current.
+
 ### `ElySkins`
 
 Create it with `ElySkins::anonymous()` or `ElySkins::new(session)`.
