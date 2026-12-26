@@ -87,10 +87,17 @@ pub(super) struct Manifest {
     pub kind: SnapshotKind,
     #[serde(default)]
     pub message: Option<String>,
+    /// Which paths the snapshot would hold, see [`super::scan::was_covered`].
+    #[serde(default)]
+    pub coverage: u32,
     pub files: State,
 }
 
 impl Manifest {
+    pub fn paths(&self) -> Vec<String> {
+        self.files.keys().cloned().collect()
+    }
+
     pub fn info(&self) -> SnapshotInfo {
         SnapshotInfo {
             id: self.id,

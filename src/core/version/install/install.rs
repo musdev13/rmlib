@@ -1,3 +1,4 @@
+use crate::core::download::count_failures;
 use crate::core::version::ErrorType;
 use crate::core::version::install::{InstallEvent, InstallOptions, InstallStage};
 
@@ -64,7 +65,7 @@ where
         )
         .await
         {
-            failed_libraries = errors.len();
+            failed_libraries = count_failures(errors)?;
         }
         if failed_libraries == 0 {
             on_event(InstallEvent::Stage {
@@ -94,7 +95,7 @@ where
         )
         .await
         {
-            failed_assets = errors.len().max(1);
+            failed_assets = count_failures(errors)?.max(1);
         }
     }
 

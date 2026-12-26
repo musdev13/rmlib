@@ -1,151 +1,25 @@
 #![cfg(all(feature = "instances", feature = "modrinth", feature = "resman-mods"))]
 
+#[path = "common/catalog.rs"]
+mod catalog;
 mod common;
 
-use std::collections::HashMap;
 use std::fs;
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::TcpListener;
+use std::io::Write;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use catalog::{Catalog, serve};
 use common::{HomeGuard, TempDir, write_file};
 use rmlib::extra::instances::{
-    InstanceError, Instances, Problem, UpgradeError, UpgradeEvent, UpgradeOptions, UpgradePlan,
+    InstanceError, Instances, Problem, UpgradeError, UpgradeEvent, UpgradeKind, UpgradeOptions,
+    UpgradePlan,
 };
 use rmlib::extra::modrinth::{VersionType, hash};
 use rmlib::extra::profiles::InstanceConfig;
 use rmlib::extra::resman::mods::{create_lock, load_lock, save_lock, verify_lock};
 use serde_json::{Value, json};
-
-/// A Modrinth that knows the given versions; `latest` maps old to new ids.
-#[derive(Default)]
-struct Catalog {
-    versions: Vec<Value>,
-    latest: HashMap<String, String>,
-    files: HashMap<String, Vec<u8>>,
-}
-
-impl Catalog {
-    /// `jar` is both the name and the content of the only file.
-    fn version(&mut self, id: &str, project: &str, date: u32, jar: &str, deps: Value) {
-        self.files.insert(format!("/files/{jar}"), jar.into());
-        self.versions.push(json!({
-            "id": id, "project_id": project, "version_number": id,
-            "version_type": "release",
-            "date_published": format!("2024-01-{date:02}T00:00:00Z"),
-            "game_versions": ["1.21.1"], "loaders": ["fabric"],
-            "dependencies": deps,
-            "files": [{
-                "filename": jar, "primary": true, "url": format!("BASE/files/{jar}"),
-                "hashes": {
-                    "sha1": hash::sha1_bytes(jar.as_bytes()),
-                    "sha512": hash::sha512_bytes(jar.as_bytes()),
-                },
-            }],
-        }));
-    }
-
-    fn set(&mut self, id: &str, key: &str, value: Value) {
-        let version = self.versions.iter_mut().find(|v| v["id"] == id).unwrap();
-        version[key] = value;
-    }
-
-    fn by_id(&self, id: &str) -> Option<&Value> {
-        self.versions.iter().find(|v| v["id"] == id)
-    }
-
-    fn answer(&self, path: &str, body: &Value) -> Option<Vec<u8>> {
-        let path = path.split('?').next().unwrap();
-        if let Some(file) = self.files.get(path) {
-            return Some(file.clone());
-        }
-        let by_hashes = |update: bool| {
-            let mut found = serde_json::Map::new();
-            for wanted in body["hashes"].as_array()? {
-                let installed = self
-                    .versions
-                    .iter()
-                    .find(|v| v["files"][0]["hashes"]["sha1"] == *wanted);
-                let Some(version) = installed else {
-                    continue;
-                };
-                let answer = if update {
-                    let id = version["id"].as_str()?;
-                    self.latest
-                        .get(id)
-                        .map_or(Some(version), |id| self.by_id(id))?
-                } else {
-                    version
-                };
-                found.insert(wanted.as_str()?.to_string(), answer.clone());
-            }
-            Some(Value::Object(found))
-        };
-        let value = if path == "/version_files" {
-            by_hashes(false)?
-        } else if path == "/version_files/update" {
-            by_hashes(true)?
-        } else if let Some(id) = path.strip_prefix("/version/") {
-            self.by_id(id)?.clone()
-        } else {
-            let project = path.strip_prefix("/project/")?.strip_suffix("/version")?;
-            let all = self.versions.iter().filter(|v| v["project_id"] == project);
-            Value::Array(all.cloned().collect())
-        };
-        Some(serde_json::to_vec(&value).unwrap())
-    }
-}
-
-fn serve(catalog: Arc<Mutex<Catalog>>) -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let base = format!("http://{}", listener.local_addr().unwrap());
-    let url = base.clone();
-    std::thread::spawn(move || {
-        for stream in listener.incoming() {
-            let mut stream = stream.unwrap();
-            let catalog = Arc::clone(&catalog);
-            let base = url.clone();
-            std::thread::spawn(move || {
-                let mut reader = BufReader::new(stream.try_clone().unwrap());
-                let mut request = String::new();
-                reader.read_line(&mut request).unwrap();
-                let mut length = 0;
-                loop {
-                    let mut line = String::new();
-                    if reader.read_line(&mut line).unwrap() <= 2 {
-                        break;
-                    }
-                    let line = line.to_ascii_lowercase();
-                    if let Some(value) = line.strip_prefix("content-length:") {
-                        length = value.trim().parse().unwrap();
-                    }
-                }
-                let mut body = vec![0; length];
-                reader.read_exact(&mut body).unwrap();
-                let body = serde_json::from_slice(&body).unwrap_or(Value::Null);
-                let path = request.split(' ').nth(1).unwrap_or_default();
-                let found = catalog.lock().unwrap().answer(path, &body);
-                let status = if found.is_some() { 200 } else { 404 };
-                let mut data = found.unwrap_or_default();
-                if data.first() == Some(&b'{') || data.first() == Some(&b'[') {
-                    data = String::from_utf8(data)
-                        .unwrap()
-                        .replace("BASE", &base)
-                        .into_bytes();
-                }
-                let head = format!(
-                    "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                    data.len()
-                );
-                let _ = stream.write_all(head.as_bytes());
-                let _ = stream.write_all(&data);
-            });
-        }
-    });
-    base
-}
 
 struct Fixture {
     instances: Instances,
@@ -374,6 +248,104 @@ fn incompatibilities_block_unless_ignored() {
 }
 
 #[test]
+fn a_mod_is_installed_before_the_first_launch() {
+    let f = fixture("up_first");
+    fs::remove_dir_all(&f.mods).unwrap();
+    let plan = block_on(
+        f.instances
+            .plan_mod_install("fun", "B", VersionType::Release),
+    );
+    block_on(f.instances.apply_upgrade(&plan.unwrap(), false, |_| {})).unwrap();
+    assert_eq!(f.files(), ["b-2.jar"]);
+}
+
+#[test]
+fn mods_that_do_not_accept_each_other_block_unless_ignored() {
+    let f = fixture("up_versions");
+    let mod_jar = |metadata: Value| {
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        zip.start_file("fabric.mod.json", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(metadata.to_string().as_bytes()).unwrap();
+        zip.finish().unwrap().into_inner()
+    };
+    let new = mod_jar(json!({"id": "a", "version": "2.0+mc1.21"}));
+    let hashes = json!({"sha1": hash::sha1_bytes(&new), "sha512": hash::sha512_bytes(&new)});
+    {
+        let mut catalog = f.catalog.lock().unwrap();
+        catalog.files.insert("/files/a-2.jar".into(), new);
+        let version = catalog.versions.iter_mut().find(|v| v["id"] == "a2");
+        version.unwrap()["files"][0]["hashes"] = hashes;
+    }
+    let own = json!({"id": "own", "version": "1", "depends": {"a": "1.x"}});
+    fs::write(f.mods.join("own.jar"), mod_jar(own)).unwrap();
+
+    let plan = f.plan();
+    assert!(plan.problems.is_empty());
+    let error = block_on(f.instances.apply_upgrade(&plan, false, |_| {})).unwrap_err();
+    let UpgradeError::Blocked(problems) = &error else {
+        panic!("{error}")
+    };
+    let lines: Vec<String> = problems.iter().map(|p| p.to_string()).collect();
+    assert_eq!(lines, ["own.jar requires a 1.x, not 2.0+mc1.21"]);
+    f.assert_untouched();
+    assert_eq!(f.snapshots(), 0);
+
+    block_on(f.instances.apply_upgrade(&plan, true, |_| {})).unwrap();
+    assert!(f.files().contains(&"a-2.jar".to_string()));
+}
+
+/// One file for several loaders requires what each of them needs.
+#[test]
+fn dependencies_for_other_loaders_do_not_block() {
+    let f = fixture("up_other_loader");
+    {
+        let mut catalog = f.catalog.lock().unwrap();
+        let needs = json!([
+            {"project_id": "kotlin", "dependency_type": "required"},
+            {"project_id": "kotlin-forge", "dependency_type": "required"},
+        ]);
+        catalog.version("z1", "Z", 1, "z.jar", needs);
+        catalog.set("z1", "loaders", json!(["fabric", "neoforge"]));
+        catalog.version("k1", "kotlin", 1, "kotlin.jar", json!([]));
+        catalog.version("kf1", "kotlin-forge", 1, "kotlin-forge.jar", json!([]));
+        catalog.set("kf1", "loaders", json!(["forge", "neoforge"]));
+    }
+    let plan = || {
+        let install = f
+            .instances
+            .plan_mod_install("fun", "Z", VersionType::Release);
+        block_on(install).unwrap()
+    };
+    let found = plan();
+    assert!(found.problems.is_empty(), "{:?}", found.problems);
+    let added: Vec<&str> = found.added.iter().map(|m| m.file.as_str()).collect();
+    assert_eq!(added, ["z.jar", "kotlin.jar"]);
+    assert_eq!(found.other_loaders.len(), 1);
+    assert_eq!(
+        found.other_loaders[0].to_string(),
+        "Mod kotlin-forge: z.jar needs it only on forge, neoforge"
+    );
+
+    // For this loader, but not for this Minecraft
+    let set = |id: &str, key: &str, value| f.catalog.lock().unwrap().set(id, key, value);
+    set("k1", "game_versions", json!(["1.20"]));
+    let problems = plan().problems;
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert_eq!(
+        problems[0].to_string(),
+        "z.jar requires Mod kotlin (kotlin), which cannot be installed"
+    );
+    set("k1", "game_versions", json!(["1.21.1"]));
+
+    // A file for this loader alone needs all that it names
+    set("z1", "loaders", json!(["fabric"]));
+    let found = plan();
+    assert!(found.other_loaders.is_empty());
+    assert_eq!(found.problems.len(), 1, "{:?}", found.problems);
+}
+
+#[test]
 fn a_bad_download_changes_nothing() {
     let f = fixture("up_download");
     let plan = f.plan();
@@ -577,4 +549,394 @@ fn several_mods_are_added_in_one_plan() {
     assert_eq!(skipped, ["E", "a-1.jar"]);
     block_on(f.instances.apply_upgrade(&plan, false, |_| {})).unwrap();
     assert!(f.files().contains(&"d.jar".to_string()));
+}
+
+const OPTIONS: &str =
+    "fov:0.5\r\nresourcePacks:[\"vanilla\",\"file/p-1.zip\",\"file/own.zip\"]\r\nlang:en_us\r\n";
+const IRIS: &str = "#comment\nenableShaders=true\nshaderPack=s-1.zip\n";
+
+/// An instance without a loader, with a resource pack and a shader to upgrade.
+fn packs(name: &str) -> Fixture {
+    let f = fixture(name);
+    let mut instance = f.instances.get("fun").unwrap();
+    instance.config.fabric = None;
+    f.instances.save(&instance).unwrap();
+    {
+        let mut catalog = f.catalog.lock().unwrap();
+        let needs_mod = json!([{"project_id": "A", "dependency_type": "required"}]);
+        for (id, project, date, loaders) in [
+            ("p-1", "P", 1, json!(["minecraft"])),
+            ("p-2", "P", 2, json!(["minecraft"])),
+            ("q-1", "Q", 1, json!(["minecraft"])),
+            ("q-2", "Q", 2, json!(["minecraft"])),
+            ("s-1", "S", 1, json!(["iris", "optifine"])),
+            ("s-2", "S", 2, json!(["iris"])),
+            ("s-3", "S", 3, json!(["canvas"])),
+            ("t-1", "T", 1, json!(["canvas"])),
+        ] {
+            catalog.version(id, project, date, &format!("{id}.zip"), needs_mod.clone());
+            catalog.set(id, "loaders", loaders);
+        }
+        for (old, new) in [("p-1", "p-2"), ("q-1", "q-2"), ("s-1", "s-3")] {
+            catalog.latest.insert(old.into(), new.into());
+        }
+    }
+    let dir = f.dir();
+    for name in ["p-1.zip", "q-1.zip.disabled", "own.zip"] {
+        let content = name.trim_end_matches(".disabled");
+        write_file(&dir.join("resourcepacks").join(name), content.as_bytes());
+    }
+    for name in ["s-1.zip", "t-1.zip"] {
+        write_file(&dir.join("shaderpacks").join(name), name.as_bytes());
+    }
+    write_file(&dir.join("resourcepacks/folder/pack.mcmeta"), b"{}");
+    write_file(&dir.join("shaderpacks/s-1.zip.txt"), b"SHADOWS=off");
+    write_file(&dir.join("options.txt"), OPTIONS.as_bytes());
+    write_file(&dir.join("optionsshaders.txt"), b"shaderPack=s-1.zip\n");
+    write_file(&dir.join("config/iris.properties"), IRIS.as_bytes());
+    f
+}
+
+/// Every file with its content, without what rml keeps for itself.
+fn tree(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut found = Vec::new();
+    for entry in fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.ends_with(".rml") || path.ends_with("rml-playtime") {
+            continue;
+        }
+        if path.is_dir() {
+            found.extend(tree(&path));
+        } else {
+            let content = fs::read(&path).unwrap();
+            found.push((path, content));
+        }
+    }
+    found.sort();
+    found
+}
+
+impl Fixture {
+    fn dir(&self) -> &Path {
+        self.mods.parent().unwrap()
+    }
+
+    fn plan_kind(&self, kind: UpgradeKind) -> UpgradePlan {
+        let mut options = UpgradeOptions::default();
+        options.kind = kind;
+        self.plan_with(&options).unwrap()
+    }
+
+    fn apply(&self, plan: &UpgradePlan) -> Result<u64, UpgradeError> {
+        block_on(self.instances.apply_upgrade(plan, false, |_| {})).map(|r| r.snapshot.unwrap())
+    }
+
+    fn read(&self, file: &str) -> String {
+        fs::read_to_string(self.dir().join(file)).unwrap()
+    }
+}
+
+#[test]
+fn resource_packs_are_upgraded_and_stay_chosen() {
+    let f = packs("up_packs");
+    let before = tree(f.dir());
+    let plan = f.plan_kind(UpgradeKind::ResourcePacks);
+    assert_eq!(plan.target(), "Minecraft 1.21.1, minecraft");
+    assert_eq!(
+        names(&plan),
+        [
+            ("p-1.zip", "p-2.zip"),
+            ("q-1.zip.disabled", "q-2.zip.disabled")
+        ]
+    );
+    // What a pack needs is a mod
+    assert!(plan.added.is_empty() && plan.problems.is_empty());
+    assert_eq!(plan.unknown, ["own.zip"]);
+    assert_eq!(plan.skipped[0].file, "folder");
+
+    let snapshot = f.apply(&plan).unwrap();
+    assert_eq!(f.read("resourcepacks/p-2.zip"), "p-2.zip");
+    assert_eq!(f.read("resourcepacks/q-2.zip.disabled"), "q-2.zip");
+    assert!(!f.dir().join("resourcepacks/p-1.zip").exists());
+    assert_eq!(f.read("options.txt"), OPTIONS.replace("p-1", "p-2"));
+    let snapshots = f.instances.snapshots("fun").unwrap();
+    assert_eq!(
+        snapshots.list().unwrap()[0].message.as_deref(),
+        Some("before resource packs upgrade")
+    );
+    snapshots.rollback(snapshot, |_| {}).unwrap();
+    assert_eq!(tree(f.dir()), before);
+
+    let mut options = UpgradeOptions::default();
+    options.kind = UpgradeKind::ResourcePacks;
+    options.files = vec!["folder".into()];
+    assert!(matches!(
+        f.plan_with(&options),
+        Err(UpgradeError::NoSuchPack(_))
+    ));
+}
+
+#[test]
+fn shaders_keep_their_loader_choice_and_options() {
+    let f = packs("up_shaders");
+    // The newest is for another loader, so the one before it is taken
+    let plan = f.plan_kind(UpgradeKind::Shaders);
+    assert_eq!(plan.loader, "canvas, iris, optifine");
+    assert_eq!(names(&plan), [("s-1.zip", "s-2.zip")]);
+    assert_eq!(plan.up_to_date, ["t-1.zip"]);
+    f.apply(&plan).unwrap();
+    assert_eq!(f.read("shaderpacks/s-2.zip"), "s-2.zip");
+    assert_eq!(f.read("shaderpacks/s-2.zip.txt"), "SHADOWS=off");
+    assert!(!f.dir().join("shaderpacks/s-1.zip.txt").exists());
+    assert_eq!(f.read("optionsshaders.txt"), "shaderPack=s-2.zip\n");
+    assert_eq!(f.read("config/iris.properties"), IRIS.replace("s-1", "s-2"));
+}
+
+#[test]
+fn existing_shader_options_are_not_overwritten() {
+    let f = packs("up_shader_options");
+    write_file(&f.dir().join("shaderpacks/s-2.zip.txt"), b"SHADOWS=on");
+    f.apply(&f.plan_kind(UpgradeKind::Shaders)).unwrap();
+    assert_eq!(f.read("shaderpacks/s-1.zip.txt"), "SHADOWS=off");
+    assert_eq!(f.read("shaderpacks/s-2.zip.txt"), "SHADOWS=on");
+}
+
+#[test]
+fn a_failed_pack_upgrade_restores_the_choice_too() {
+    for (kind, new) in [
+        (UpgradeKind::ResourcePacks, "resourcepacks/q-2.zip.disabled"),
+        (UpgradeKind::Shaders, "shaderpacks/s-2.zip"),
+    ] {
+        let f = packs("up_packs_fail");
+        let before = tree(f.dir());
+        let plan = f.plan_kind(kind);
+        let blocker = f.dir().join(new);
+        let error = block_on(f.instances.apply_upgrade(&plan, false, |event| {
+            if matches!(&event, UpgradeEvent::Installing(name) if new.ends_with(name.as_str())) {
+                // The settings were changed by now
+                assert_ne!(tree(f.dir()), before);
+                fs::create_dir_all(blocker.join("full")).unwrap();
+            }
+        }))
+        .unwrap_err();
+        assert!(matches!(error, UpgradeError::RolledBack(_)), "{error}");
+        fs::remove_dir_all(&blocker).unwrap();
+        assert_eq!(tree(f.dir()), before);
+    }
+}
+
+#[test]
+fn another_variant_of_a_pack_is_left_alone() {
+    let f = packs("up_variant");
+    let mut files = f.catalog.lock().unwrap().by_id("p-1").unwrap()["files"].clone();
+    files[0]["primary"] = json!(false);
+    let mut main = files[0].clone();
+    main["primary"] = json!(true);
+    main["hashes"]["sha1"] = json!(hash::sha1_bytes(b"main"));
+    files.as_array_mut().unwrap().push(main);
+    f.catalog.lock().unwrap().set("p-1", "files", files);
+    let plan = f.plan_kind(UpgradeKind::ResourcePacks);
+    assert_eq!(names(&plan), [("q-1.zip.disabled", "q-2.zip.disabled")]);
+    assert!(plan.skipped.iter().any(|s| s.file == "p-1.zip"));
+}
+
+#[test]
+fn packs_are_not_upgraded_while_the_game_runs() {
+    let f = packs("up_running");
+    let plan = f.plan_kind(UpgradeKind::ResourcePacks);
+    let session = f.dir().join("rml-playtime/sessions/1.lock");
+    write_file(&session, b"");
+    let lock = fs::File::options().write(true).open(&session).unwrap();
+    lock.lock().unwrap();
+    let error = f.apply(&plan).unwrap_err();
+    assert!(matches!(error, UpgradeError::Running(_)), "{error}");
+    assert_eq!(f.snapshots(), 0);
+    drop(lock);
+    f.apply(&plan).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn settings_outside_the_instance_are_not_changed() {
+    let f = packs("up_linked_options");
+    let plan = f.plan_kind(UpgradeKind::ResourcePacks);
+    let shared = f.tmp.join("options.txt");
+    let options = f.dir().join("options.txt");
+    fs::rename(&options, &shared).unwrap();
+    std::os::unix::fs::symlink(&shared, &options).unwrap();
+    let error = f.apply(&plan).unwrap_err();
+    assert!(matches!(error, UpgradeError::LinkedModsDir(_)), "{error}");
+    assert_eq!(fs::read_to_string(&shared).unwrap(), OPTIONS);
+    assert!(f.dir().join("resourcepacks/p-1.zip").is_file());
+}
+
+#[cfg(feature = "quilt")]
+const FABRIC_API: &str = "P7dR8mSH";
+#[cfg(feature = "quilt")]
+const QUILTED_FABRIC_API: &str = "qvIfYCYJ";
+
+/// The fixture as a Quilt instance, with `c` that needs Fabric API.
+#[cfg(feature = "quilt")]
+fn quilt(name: &str) -> Fixture {
+    let f = fixture(name);
+    let mut instance = f.instances.get("fun").unwrap();
+    instance.config.fabric = None;
+    instance.config.quilt = Some("0.29.2".into());
+    f.instances.save(&instance).unwrap();
+    let mut catalog = f.catalog.lock().unwrap();
+    catalog.version("fa1", FABRIC_API, 1, "fabric-api.jar", json!([]));
+    catalog.version("q1", QUILTED_FABRIC_API, 1, "qfapi.jar", json!([]));
+    catalog.set("q1", "loaders", json!(["quilt"]));
+    let needs = |project: &str| json!([{"project_id": project, "dependency_type": "required"}]);
+    catalog.version("c1", "C", 1, "c.jar", needs(FABRIC_API));
+    catalog.version("d1", "D", 1, "d.jar", needs(QUILTED_FABRIC_API));
+    drop(catalog);
+    f
+}
+
+#[cfg(feature = "quilt")]
+#[test]
+fn quilt_takes_fabric_mods_and_prefers_its_own_builds() {
+    let f = quilt("up_quilt");
+    {
+        let mut catalog = f.catalog.lock().unwrap();
+        // The newest release of `a` has a build for each loader, that of `b` only one
+        catalog.set("a2", "version_number", json!("2.0+fabric"));
+        catalog.version("a2q", "A", 2, "a-2-quilt.jar", json!([]));
+        catalog.set("a2q", "loaders", json!(["quilt"]));
+        catalog.set("a2q", "version_number", json!("2.0+quilt"));
+        catalog.latest.insert("a1@quilt".into(), "a2q".into());
+        catalog.version("b0q", "B", 1, "b-0-quilt.jar", json!([]));
+        catalog.set("b0q", "loaders", json!(["quilt"]));
+        catalog.latest.insert("b1@quilt".into(), "b0q".into());
+    }
+    let plan = f.plan();
+    assert_eq!(plan.loader, "quilt, fabric");
+    assert_eq!(
+        names(&plan),
+        [
+            ("a-1.jar", "a-2-quilt.jar"),
+            ("b-1.jar.disabled", "b-2.jar.disabled")
+        ]
+    );
+    // The same through the list of versions
+    fs::remove_file(f.mods.join("a-1.jar")).unwrap();
+    let install = f
+        .instances
+        .plan_mod_install("fun", "A", VersionType::Release);
+    assert_eq!(block_on(install).unwrap().added[0].file, "a-2-quilt.jar");
+}
+
+#[cfg(feature = "quilt")]
+#[test]
+fn quilt_never_gets_both_fabric_apis() {
+    let f = quilt("up_qfapi");
+    let install = |projects: &[&str]| {
+        let projects: Vec<String> = projects.iter().map(|p| p.to_string()).collect();
+        let plan = f
+            .instances
+            .plan_mods_install("fun", &projects, VersionType::Release);
+        let plan = block_on(plan).unwrap();
+        let added: Vec<String> = plan.added.iter().map(|m| m.file.clone()).collect();
+        (added, plan)
+    };
+    // Without the one of Quilt, that of Fabric is what the mod asks for
+    assert_eq!(install(&["C"]).0, ["c.jar", "fabric-api.jar"]);
+    // The dependency that brings the one of Quilt may come later
+    let (added, plan) = install(&["C", "D"]);
+    assert_eq!(added, ["c.jar", "d.jar", "qfapi.jar"]);
+    assert!(plan.problems.is_empty(), "{:?}", plan.problems);
+
+    write_file(&f.mods.join("qfapi.jar"), b"qfapi.jar");
+    assert_eq!(install(&["C"]).0, ["c.jar"]);
+    let (added, plan) = install(&[FABRIC_API]);
+    assert!(added.is_empty());
+    assert_eq!(plan.skipped[0].file, "qfapi.jar");
+
+    // The other way round it is a conflict to solve by hand
+    fs::remove_file(f.mods.join("qfapi.jar")).unwrap();
+    write_file(&f.mods.join("fabric-api.jar"), b"fabric-api.jar");
+    let (_, plan) = install(&["D"]);
+    assert!(
+        matches!(&plan.problems[..], [Problem::Incompatible { file, other }]
+            if file == "qfapi.jar" && other == "fabric-api.jar"),
+        "{:?}",
+        plan.problems
+    );
+}
+
+#[test]
+fn a_fabric_instance_is_not_offered_quilt_builds() {
+    let f = fixture("up_not_quilt");
+    f.catalog
+        .lock()
+        .unwrap()
+        .set("a2", "loaders", json!(["quilt"]));
+    assert!(!names(&f.plan()).iter().any(|(old, _)| *old == "a-1.jar"));
+}
+
+#[cfg(feature = "quilt")]
+#[test]
+fn installing_for_quilt_falls_back_to_fabric() {
+    use rmlib::extra::modrinth::dto::InstallParams;
+    use rmlib::extra::modrinth::{fallback_loaders, install::install_project};
+
+    let f = quilt("up_quilt_cli");
+    let game = f.tmp.join("game");
+    let install = |project: &str, fallback: bool| {
+        let params = InstallParams {
+            game_path: Some(game.clone()),
+            minecraft_version: Some("1.21.1".into()),
+            loader: Some("quilt".into()),
+            fallback_loaders: fallback_loaders("quilt")
+                .iter()
+                .filter(|_| fallback)
+                .map(|l| l.to_string())
+                .collect(),
+            install_required_dependencies: true,
+            ..Default::default()
+        };
+        block_on(install_project(project, &params)).map(|done| {
+            let files = done.installed.into_iter().map(|file| file.filename);
+            files.collect::<Vec<_>>()
+        })
+    };
+    assert!(install("C", false).is_err());
+    assert_eq!(install("C", true).unwrap(), ["c.jar", "fabric-api.jar"]);
+    fs::remove_dir_all(&game).unwrap();
+    assert_eq!(install("D", true).unwrap(), ["d.jar", "qfapi.jar"]);
+    assert_eq!(install("C", true).unwrap(), ["c.jar"]);
+}
+
+#[test]
+fn plan_upgrades_checks_every_instance() {
+    let tmp = tempfile::tempdir().unwrap();
+    let instances = Instances::at(tmp.path().join("instances"));
+    let fabric = InstanceConfig {
+        version_id: Some("1.21.1".into()),
+        fabric: Some("latest".into()),
+        ..Default::default()
+    };
+    let plain = InstanceConfig {
+        version_id: Some("1.21.1".into()),
+        ..Default::default()
+    };
+    // Without jars nothing is asked of the network
+    instances.create("a", &fabric).unwrap();
+    instances.create("b", &plain).unwrap();
+    let broken = instances.create("c", &fabric).unwrap();
+    fs::write(broken.dir.join("rml.json"), "{").unwrap();
+    instances.create("d", &fabric).unwrap();
+    for concurrency in [0, 2, 10] {
+        let plans =
+            block_on(instances.plan_upgrades(&UpgradeOptions::default(), concurrency)).unwrap();
+        let states: Vec<_> = plans
+            .iter()
+            .map(|(name, plan)| (name.as_str(), plan.is_ok()))
+            .collect();
+        assert_eq!(
+            states,
+            [("a", true), ("b", false), ("c", false), ("d", true)]
+        );
+    }
 }

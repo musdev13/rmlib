@@ -1,6 +1,6 @@
 //! The snapshots of one instance and the operations on them.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -12,8 +12,9 @@ use super::dto::{
     SnapshotKind, State,
 };
 use super::error::SnapshotError;
-use super::objects::Objects;
-use super::scan::{Found, is_covered, scan};
+use super::objects::{Objects, hash_file};
+use super::scan::{COVERAGE, Found, is_covered, scan};
+use crate::core::disk::check_space;
 use crate::extra::instances::{InstanceError, Instances};
 use crate::extra::profiles::DEFAULT_INSTANCE_FILE;
 
@@ -22,6 +23,31 @@ pub const KEEP_AUTOMATIC: usize = 10;
 const SCHEMA: u32 = 1;
 
 type Events<'a> = &'a dyn Fn(SnapshotEvent);
+
+#[cfg(feature = "modrinth")]
+pub(crate) const STAGING_PREFIX: &str = "upgrade-";
+
+/// Downloads of an upgrade that was killed; nothing else runs while locked.
+#[cfg(feature = "modrinth")]
+pub(crate) fn remove_leftovers(store: &Path) {
+    for entry in std::fs::read_dir(store).into_iter().flatten().flatten() {
+        let ours = entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with(STAGING_PREFIX);
+        if ours && entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+/// [`Snapshots::pending`] of the game directory `instance`.
+pub(crate) fn pending(instance: &Path) -> bool {
+    Snapshots {
+        instance: instance.to_path_buf(),
+    }
+    .pending()
+}
 
 /// The snapshots of one instance.
 #[derive(Debug, Clone)]
@@ -139,12 +165,11 @@ impl Snapshots {
         Ok(manifest)
     }
 
-    /// Oldest first.
+    /// Oldest first. A snapshot whose manifest cannot be read is left out; its file
+    /// stays, and while it does no stored file is removed.
     pub fn list(&self) -> Result<Vec<SnapshotInfo>, SnapshotError> {
-        self.ids()?
-            .into_iter()
-            .map(|id| self.manifest(id).map(|m| m.info()))
-            .collect()
+        let readable = |id| self.manifest(id).ok().map(|m| m.info());
+        Ok(self.ids()?.into_iter().filter_map(readable).collect())
     }
 
     pub(crate) fn lock(&self) -> Result<Locked<'_>, SnapshotError> {
@@ -185,7 +210,7 @@ impl Snapshots {
     ) -> Result<SnapshotInfo, SnapshotError> {
         let locked = self.lock()?;
         locked.recover(&on_event)?;
-        locked.take(SnapshotKind::Manual, message, &on_event)
+        locked.take(SnapshotKind::Manual, message, &[], &on_event)
     }
 
     /// Deletes a snapshot and the files only it used.
@@ -218,7 +243,7 @@ impl Snapshots {
         let manifest = self.manifest(id)?;
         Ok(RollbackPlan {
             target: manifest.info(),
-            changes: changes(&current_state(&self.instance)?, &manifest.files),
+            changes: changes(&current_state(&self.instance, &manifest)?, &manifest.files),
         })
     }
 
@@ -233,7 +258,8 @@ impl Snapshots {
         locked.recover(&on_event)?;
         let manifest = self.manifest(id)?;
         locked.verify(&manifest)?;
-        if changes(&current_state(&self.instance)?, &manifest.files).is_empty() {
+        let current = current_state(&self.instance, &manifest)?;
+        if changes(&current, &manifest.files).is_empty() {
             return Ok(RollbackReport {
                 target: id,
                 previous: None,
@@ -241,8 +267,8 @@ impl Snapshots {
             });
         }
         let message = format!("before rollback to {id}");
-        let result = locked.transaction(&message, &on_event, || {
-            apply(&self.instance, &self.objects(), &manifest.files, &on_event)
+        let result = locked.transaction(&message, &manifest.paths(), &on_event, || {
+            apply(&self.instance, &self.objects(), &manifest, &on_event)
         });
         match result {
             Ok((changes, previous)) => Ok(RollbackReport {
@@ -304,14 +330,19 @@ impl Locked<'_> {
         &self,
         kind: SnapshotKind,
         message: Option<&str>,
+        also: &[String],
         on_event: Events<'_>,
     ) -> Result<SnapshotInfo, SnapshotError> {
         let objects = self.snapshots.objects();
         let mut files = State::new();
-        for (path, found) in scan(&self.snapshots.instance)? {
+        let mut missing = Vec::new();
+        for (path, found) in scan(&self.snapshots.instance, also)? {
             let node = match found {
                 Found::File(file) => {
-                    let (sha256, size) = objects.put(&file)?;
+                    let (sha256, size) = hash_file(&file).map_err(SnapshotError::io(&file))?;
+                    if !objects.verify(&sha256) {
+                        missing.push((path.clone(), file, sha256.clone(), size));
+                    }
                     Node::File { sha256, size }
                 }
                 Found::Link { link, dir } => {
@@ -321,6 +352,19 @@ impl Locked<'_> {
             };
             files.insert(path, node);
         }
+        let root = self.snapshots.root();
+        let sizes: HashMap<&str, u64> = missing.iter().map(|m| (&*m.2, m.3)).collect();
+        check_space(&root, sizes.into_values().sum()).map_err(SnapshotError::io(&root))?;
+        let mut stored = HashSet::new();
+        for (path, file, sha256, _) in missing {
+            // Many files can have the same content
+            if stored.contains(&sha256) {
+                continue;
+            }
+            let (sha256, size) = objects.put(&file)?;
+            stored.insert(sha256.clone());
+            files.insert(path, Node::File { sha256, size });
+        }
         let manifest = Manifest {
             schema: SCHEMA,
             id: self.next_id()?,
@@ -329,6 +373,7 @@ impl Locked<'_> {
                 .map_or(0, |d| d.as_secs()),
             kind,
             message: message.map(str::to_string),
+            coverage: COVERAGE,
             files,
         };
         write_json(&self.snapshots.manifest_path(manifest.id), &manifest)?;
@@ -347,7 +392,7 @@ impl Locked<'_> {
         apply(
             &self.snapshots.instance,
             &self.snapshots.objects(),
-            &manifest.files,
+            &manifest,
             on_event,
         )?;
         self.end_journal()
@@ -364,15 +409,17 @@ impl Locked<'_> {
     }
 
     /// Runs `change` with an automatic snapshot to go back to if it fails or the
-    /// process dies. Returns the result and the id of that snapshot.
+    /// process dies. Returns the result and the id of that snapshot. `also` are paths it
+    /// changes that a snapshot might not hold.
     pub(crate) fn transaction<T, E>(
         &self,
         message: &str,
+        also: &[String],
         on_event: Events<'_>,
         change: impl FnOnce() -> Result<T, E>,
     ) -> Result<(T, u64), TransactionError<E>> {
         let before = self
-            .take(SnapshotKind::Auto, Some(message), on_event)
+            .take(SnapshotKind::Auto, Some(message), also, on_event)
             .and_then(|info| {
                 write_json(&self.snapshots.journal_path(), &Journal { before: info.id })?;
                 Ok(info.id)

@@ -528,3 +528,37 @@ fn announced_tokens_are_masked_and_prose_is_not() {
         assert_eq!(mask(text), text);
     }
 }
+
+#[test]
+fn a_quilt_instance_runs_mods_of_fabric_and_quilt() {
+    let wrong = |loader: Option<&str>, text: &str| {
+        let mut context = context();
+        context.loader = loader.map(str::to_string);
+        let analysis = analyze(text, &context);
+        analysis
+            .findings
+            .iter()
+            .any(|f| f.cause == CrashCause::WrongLoader)
+    };
+    let quilt = "[main/ERROR]: File mods/a.jar is a Quilt mod and cannot be loaded";
+    let fabric = "[main/ERROR]: File mods/a.jar is a Fabric mod and cannot be loaded";
+    let forge = "[main/ERROR]: File mods/a.jar is for Forge and cannot be loaded";
+    for text in [quilt, fabric] {
+        assert!(!wrong(Some("quilt"), text), "{text}");
+        assert!(wrong(Some("neoforge"), text), "{text}");
+    }
+    assert!(wrong(Some("quilt"), forge));
+    let own = "java.lang.NoClassDefFoundError: org/quiltmc/qsl/base/api/A";
+    assert!(!wrong(Some("quilt"), own));
+    assert!(wrong(Some("fabric"), own));
+    let of_fabric = "java.lang.NoClassDefFoundError: net/fabricmc/api/ModInitializer";
+    assert!(!wrong(Some("quilt"), of_fabric));
+
+    // The loader is read from the log
+    let start = "[main/INFO]: Loading Minecraft 1.20.1 with Quilt Loader 0.26.4\n";
+    assert!(!wrong(None, &format!("{start}{quilt}")));
+    let needs = "Mod 'A' (a) 1.0 requires version 0.27 or later of mod 'Quilt Loader' (quilt_loader), but only the wrong version is present: 0.26.4!";
+    let analysis = analyze(&format!("{start}{needs}"), &context());
+    let finding = first(&analysis, CrashCause::IncompatibleMods);
+    assert!(finding.command.as_ref().unwrap().contains("--quilt"));
+}

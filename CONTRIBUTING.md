@@ -17,13 +17,14 @@ Thanks for your interest in the project!
 
 - `extra/ely` (feature `ely`) — Ely.by auth, authlib-injector patch, beta skin proxy, skin catalogue (`skins/`).
 - `extra/fabric` (feature `fabric`) — Fabric Loader: version listing and installation.
+- `extra/quilt` (feature `quilt`) — Quilt Loader: version listing and installation.
 - `extra/neoforge` (feature `neoforge`) — NeoForge: version listing and installation.
 - `extra/profiles` (feature `profiles`) — saved account profiles for Ely.by and Microsoft accounts.
 - `extra/modrinth` (feature `modrinth`) — Modrinth API client: search, metadata, installation.
 - `extra/instances` (feature `instances`, implies `profiles`) — named instances: management, install-on-demand, launch, crash analysis (`crash/`).
 - `extra/resman` (features `resman`, `resman-mods`, `resman-resourcepacks`, `resman-shaders`, `resman-worlds`) — local content manager for installed mods, resource packs, shader packs and worlds.
 
-`default = ["core", "ely", "fabric", "neoforge", "profiles", "modrinth", "instances", "resman", "resman-mods", "resman-resourcepacks", "resman-shaders", "resman-worlds"]` — all currently available features are on by default. Each `extra` area feature implies `core` (`ely = ["core"]`, `fabric = ["core"]`, `neoforge = ["core"]`, `profiles = ["core"]`).
+`default = ["core", "ely", "fabric", "quilt", "neoforge", "profiles", "modrinth", "instances", "resman", "resman-mods", "resman-resourcepacks", "resman-shaders", "resman-worlds"]` — all currently available features are on by default. Each `extra` area feature implies `core` (`ely = ["core"]`, `fabric = ["core"]`, `quilt = ["core"]`, `neoforge = ["core"]`, `profiles = ["core"]`).
 
 ```
 src/
@@ -35,10 +36,11 @@ src/
 │   ├── types/
 │   ├── version/
 │   └── test.rs
-├── extra/              # feature = "ely" | "fabric" | "neoforge" | "profiles" | "modrinth" | "resman*"
+├── extra/              # feature = "ely" | "fabric" | "quilt" | "neoforge" | "profiles" | "modrinth" | "resman*"
 │   ├── mod.rs
 │   ├── ely/
 │   ├── fabric/
+│   ├── quilt/
 │   ├── neoforge/
 │   ├── profiles/
 │   ├── modrinth/
@@ -74,7 +76,7 @@ docs/                   # MkDocs site sources (see "Documentation" section)
     └── ffi/
 
 mkdocs.yml              # MkDocs configuration and navigation
-Makefile                # make test / lint / check / docs-check / build-ffi / dist
+Makefile                # make quick / test / lint / check / docs-check / build-ffi / dist
 ```
 
 `mod.rs` files are only for `mod` declarations and `pub use` re-exports. Do not put the whole implementation of a module into its `mod.rs`.
@@ -87,7 +89,7 @@ Makefile                # make test / lint / check / docs-check / build-ffi / di
    - Base launcher functionality → `src/core/` (in the appropriate submodule: `config/`, `run/`, `types/`, `version/`).
    - Additional/optional functionality → `src/extra/<area>/` (e.g. `extra/ely/`, `extra/fabric/`, `extra/neoforge/`, and future areas like `extra/mods/`, `extra/servers/`).
 
-3. **Every `extra` area is its own Cargo feature.** Create `<area> = ["core"]` in `Cargo.toml`, gate the submodule with `#[cfg(feature = "<area>")] pub mod <area>;` in `src/extra/mod.rs`, and gate the whole `pub mod extra;` with `#[cfg(any(feature = "ely", feature = "fabric", feature = "neoforge", ...))]` in `src/lib.rs`. The `extra` crate module must not be enabled if no area feature is on.
+3. **Every `extra` area is its own Cargo feature.** Create `<area> = ["core"]` in `Cargo.toml`, gate the submodule with `#[cfg(feature = "<area>")] pub mod <area>;` in `src/extra/mod.rs`, and gate the whole `pub mod extra;` with `#[cfg(any(feature = "ely", feature = "fabric", feature = "quilt", feature = "neoforge", ...))]` in `src/lib.rs`. The `extra` crate module must not be enabled if no area feature is on.
 
 4. **Do not make `core` depend on `extra`.** `core` must compile and work with `--no-default-features --features core`. If a piece of `core` needs optional add-on functionality, either move that piece to `extra/<area>/`, or gate it with `#[cfg(feature = "<area>")]` and document the contract.
 
@@ -113,7 +115,7 @@ Makefile                # make test / lint / check / docs-check / build-ffi / di
 
     Tests must be deterministic, independent, safe for the filesystem (use `tests/common::TempDir`, never real user paths), and resilient to parallel execution. Tests that touch `HOME` or other environment variables must guard themselves with `tests/common::HomeGuard` / `tests/common::env_lock()`. Do not hard-code network access — for the parts that need the network (version fetching, mod loader lists, auth, etc.), do not write integration tests; cover the surrounding pure logic instead.
 
-12. **Tests must actually be run.** Before pushing, run `make test` and `make test-ffi`. Both must pass. A PR that adds functionality with tests that were not run locally is incomplete.
+12. **Tests must actually be run.** After an edit, run `make quick T=<part>` for what changed (add `F="--features ffi"` for FFI). Do not rerun checks that passed if the code has not changed since; on failure, fix and rerun only what failed. Run `make check` once before pushing; the default-features run is CI's job. A PR that adds functionality with tests that were not run locally is incomplete.
 
 13. **Every public change is reflected in documentation.** This is also required:
     - **New or changed public item** (function, type, module, FFI export) — update:
@@ -176,24 +178,22 @@ Navigation is defined in the `nav:` section of `mkdocs.yml`. When you add a page
 
 ### Running the checks
 
-Before pushing, run:
+After an edit, run only the checks for what you changed:
 
 ```bash
-make fmt-check
-make clippy
-make clippy-ffi
-make test
-make test-ffi
-make docs-check
+make quick T=worlds                        # fmt-check, Clippy, tests matching T
+make quick T=worlds F="--features ffi"     # the same with ffi
 ```
 
-Or, in a single step:
+Do not rerun checks that passed if the code has not changed since; on failure, fix and rerun only what failed.
+
+Run the full check once, at the end of the whole update or before a release:
 
 ```bash
 make check
 ```
 
-`make check` runs `test`, `test-ffi`, `fmt-check`, `clippy`, `clippy-ffi`, and `docs-check`. All must be green.
+`make check` runs `test-all` (all features), `fmt-check`, `clippy`, `clippy-ffi`, and `docs-check`. All must be green. CI also runs the tests with default features and with `ffi` (`make test`, `make test-ffi`).
 
 `make docs-check` runs `mkdocs build --strict`. Strict mode turns broken links, missing nav targets, and any other warnings into errors — do not push a documentation change that does not pass `make docs-check`.
 
@@ -257,13 +257,14 @@ Questions and suggestions — in Issues.
 
 - `extra/ely` (фича `ely`) — авторизация Ely.by, патч authlib-injector, beta-прокси для скинов, каталог скинов (`skins/`).
 - `extra/fabric` (фича `fabric`) — Fabric Loader: список версий и установка.
+- `extra/quilt` (фича `quilt`) — Quilt Loader: список версий и установка.
 - `extra/neoforge` (фича `neoforge`) — NeoForge: список версий и установка.
 - `extra/profiles` (фича `profiles`) — сохранённые профили аккаунтов Ely.by и Microsoft.
 - `extra/instances` (фича `instances`, подразумевает `profiles`) — именованные сборки: управление, доустановка, запуск.
 - `extra/modrinth` (фича `modrinth`) — клиент Modrinth API: поиск, метаданные, установка.
 - `extra/resman` (фичи `resman`, `resman-mods`, `resman-resourcepacks`, `resman-shaders`, `resman-worlds`) — локальный менеджер модов, ресурспаков, шейдеров и миров.
 
-`default = ["core", "ely", "fabric", "neoforge", "profiles", "modrinth", "instances", "resman", "resman-mods", "resman-resourcepacks", "resman-shaders", "resman-worlds"]` — все текущие фичи включены по умолчанию. Каждая фича-область в `extra` подразумевает `core` (`ely = ["core"]`, `fabric = ["core"]`, `neoforge = ["core"]`, `profiles = ["core"]`).
+`default = ["core", "ely", "fabric", "quilt", "neoforge", "profiles", "modrinth", "instances", "resman", "resman-mods", "resman-resourcepacks", "resman-shaders", "resman-worlds"]` — все текущие фичи включены по умолчанию. Каждая фича-область в `extra` подразумевает `core` (`ely = ["core"]`, `fabric = ["core"]`, `quilt = ["core"]`, `neoforge = ["core"]`, `profiles = ["core"]`).
 
 ```
 src/
@@ -275,10 +276,11 @@ src/
 │   ├── types/
 │   ├── version/
 │   └── test.rs
-├── extra/              # feature = "ely" | "fabric" | "neoforge" | "profiles" | "modrinth" | "resman*"
+├── extra/              # feature = "ely" | "fabric" | "quilt" | "neoforge" | "profiles" | "modrinth" | "resman*"
 │   ├── mod.rs
 │   ├── ely/
 │   ├── fabric/
+│   ├── quilt/
 │   ├── neoforge/
 │   ├── profiles/
 │   ├── modrinth/
@@ -314,7 +316,7 @@ docs/                   # исходники сайта MkDocs (см. разде
     └── ffi/
 
 mkdocs.yml              # конфигурация MkDocs и навигация
-Makefile                # make test / lint / check / docs-check / build-ffi / dist
+Makefile                # make quick / test / lint / check / docs-check / build-ffi / dist
 ```
 
 `mod.rs` — только для объявлений `mod` и реэкспорта через `pub use`. Не складывайте всю реализацию модуля в его `mod.rs`.
@@ -327,7 +329,7 @@ Makefile                # make test / lint / check / docs-check / build-ffi / di
    - Базовая функциональность → `src/core/` (в соответствующий подмодуль: `config/`, `run/`, `types/`, `version/`).
    - Дополнительная/опциональная функциональность → `src/extra/<area>/` (например, `extra/ely/`, `extra/fabric/`, `extra/neoforge/` и будущие области вроде `extra/mods/`, `extra/servers/`).
 
-3. **Каждая область в `extra` — отдельная Cargo-фича.** Создайте `<area> = ["core"]` в `Cargo.toml`, оберните подмодуль `#[cfg(feature = "<area>")] pub mod <area>;` в `src/extra/mod.rs`, а весь `pub mod extra;` оберните `#[cfg(any(feature = "ely", feature = "fabric", feature = "neoforge", ...))]` в `src/lib.rs`. Модуль `extra` не должен существовать, если не включена ни одна фича-область.
+3. **Каждая область в `extra` — отдельная Cargo-фича.** Создайте `<area> = ["core"]` в `Cargo.toml`, оберните подмодуль `#[cfg(feature = "<area>")] pub mod <area>;` в `src/extra/mod.rs`, а весь `pub mod extra;` оберните `#[cfg(any(feature = "ely", feature = "fabric", feature = "quilt", feature = "neoforge", ...))]` в `src/lib.rs`. Модуль `extra` не должен существовать, если не включена ни одна фича-область.
 
 4. **`core` не должен зависеть от `extra`.** `core` обязан собираться и работать с `--no-default-features --features core`. Если какой-то части `core` нужна опциональная функциональность из `extra`, — либо перенесите эту часть в `extra/<area>/`, либо оберните `#[cfg(feature = "<area>")]` и задокументируйте контракт.
 
@@ -353,7 +355,7 @@ Makefile                # make test / lint / check / docs-check / build-ffi / di
 
     Тесты должны быть детерминированными, независимыми, безопасными для файловой системы (используйте `tests/common::TempDir`, никаких реальных пользовательских путей) и устойчивыми к параллельному запуску. Тесты, трогающие `HOME` или другие переменные окружения, должны защищаться через `tests/common::HomeGuard` / `tests/common::env_lock()`. Не хардкодьте сетевые вызовы — для частей, которым нужна сеть (получение версий, списки модлоадеров, auth и т. п.), интеграционные тесты не пишите; покрывайте окружающую чистую логику.
 
-12. **Тесты нужно реально прогонять.** Перед пушем запустите `make test` и `make test-ffi`. Оба должны пройти. PR, добавляющий функциональность с тестами, которые не были прогнаны локально, считается незавершённым.
+12. **Тесты нужно реально прогонять.** После правки запускайте `make quick T=<часть>` для изменённого (для FFI добавьте `F="--features ffi"`). Не повторяйте прошедшие проверки, если код с тех пор не менялся; при ошибке исправьте и перезапустите только упавшее. `make check` — один раз перед пушем; прогон с фичами по умолчанию — дело CI. PR, добавляющий функциональность с тестами, которые не были прогнаны локально, считается незавершённым.
 
 13. **Любое публичное изменение отражается в документации.** Это тоже обязательное требование:
     - **Новый или изменённый публичный элемент** (функция, тип, модуль, FFI-экспорт) — обновите соответствующую страницу в `docs/pages/` — см. таблицу ниже.
@@ -415,24 +417,22 @@ Makefile                # make test / lint / check / docs-check / build-ffi / di
 
 ### Прогон проверок
 
-Перед пушем запустите:
+После правки запускайте только проверки для изменённого:
 
 ```bash
-make fmt-check
-make clippy
-make clippy-ffi
-make test
-make test-ffi
-make docs-check
+make quick T=worlds                        # fmt-check, Clippy, тесты, подходящие под T
+make quick T=worlds F="--features ffi"     # то же с ffi
 ```
 
-Либо одной командой:
+Не повторяйте прошедшие проверки, если код с тех пор не менялся; при ошибке исправьте и перезапустите только упавшее.
+
+Полную проверку запускайте один раз, в конце всей доработки или перед релизом:
 
 ```bash
 make check
 ```
 
-`make check` прогоняет `test`, `test-ffi`, `fmt-check`, `clippy`, `clippy-ffi` и `docs-check`. Всё должно быть зелёным.
+`make check` прогоняет `test-all` (все фичи), `fmt-check`, `clippy`, `clippy-ffi` и `docs-check`. Всё должно быть зелёным. CI дополнительно прогоняет тесты с фичами по умолчанию и с `ffi` (`make test`, `make test-ffi`).
 
 `make docs-check` запускает `mkdocs build --strict`. В строгом режиме битые ссылки, отсутствующие цели навигации и любые другие предупреждения становятся ошибками — не пушьте изменение документации, если `make docs-check` не проходит.
 

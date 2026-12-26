@@ -9,18 +9,31 @@ pub mod crash;
 mod error;
 #[cfg(feature = "modrinth")]
 mod export;
+mod icon;
 mod install;
 mod launch;
 #[cfg(feature = "modrinth")]
 mod mrpack;
 mod name;
+#[cfg(feature = "modrinth")]
+mod pack;
 mod playtime;
+mod preview;
 mod prism;
+mod rename;
 mod settings;
 mod shortcut;
 pub(crate) mod snapshot;
 mod store;
-#[cfg(all(feature = "modrinth", feature = "resman-mods"))]
+#[cfg(all(
+    feature = "modrinth",
+    any(
+        feature = "resman-mods",
+        feature = "resman-resourcepacks",
+        feature = "resman-shaders",
+        feature = "server"
+    )
+))]
 mod upgrade;
 mod world_backup;
 
@@ -31,14 +44,29 @@ pub use clean::{
 pub use error::InstanceError;
 #[cfg(feature = "modrinth")]
 pub use export::{ExportError, ExportOptions, ExportReport};
+pub use icon::IconChange;
+#[cfg(feature = "server")]
+pub(crate) use install::{Shared, chosen_java};
 pub use launch::{
     LaunchOutput, PlayEvent, PlayOptions, PreparedLaunch, Stop, launch, launch_stoppable,
 };
 #[cfg(feature = "modrinth")]
 pub use mrpack::PackImport;
+#[cfg(all(feature = "modrinth", feature = "server"))]
+pub(crate) use mrpack::name_neoforge;
 pub use name::{sanitize_name, validate_name};
+#[cfg(feature = "modrinth")]
+pub use pack::{
+    KeptFile, KeptReason, PackError, PackEvent, PackFileUpdate, PackPlan, PackRepairOptions,
+    PackReport, PackStep, PackUpdateOptions, PackUpdates, ReplacedFile, ReplacedReason,
+    download_pack_version, find_pack_version,
+};
 pub use playtime::Playtime;
+#[cfg(feature = "resman-servers")]
+pub(crate) use playtime::running;
+pub use preview::{ImportPreview, PreviewFile};
 pub use prism::{PrismError, PrismImport, Skipped};
+pub use rename::RenameReport;
 pub use settings::{LaunchSettings, load_launch_settings};
 pub use shortcut::ShortcutError;
 pub use snapshot::{
@@ -46,8 +74,18 @@ pub use snapshot::{
     SnapshotInfo, SnapshotKind, Snapshots,
 };
 pub use store::{Instance, Instances, Loader, PackInfo};
-#[cfg(all(feature = "modrinth", feature = "resman-mods"))]
+#[cfg(all(
+    feature = "modrinth",
+    any(
+        feature = "resman-mods",
+        feature = "resman-resourcepacks",
+        feature = "resman-shaders",
+        feature = "server"
+    )
+))]
 pub use upgrade::{
-    ModUpgrade, NewMod, Problem, SkippedMod, UpgradeError, UpgradeEvent, UpgradeOptions,
-    UpgradePlan, UpgradeReport,
+    ModUpgrade, NewMod, OtherLoaderDependency, Problem, SkippedMod, UpgradeError, UpgradeEvent,
+    UpgradeKind, UpgradeOptions, UpgradePlan, UpgradeReport,
 };
+#[cfg(all(feature = "modrinth", feature = "server"))]
+pub(crate) use upgrade::{Site, channel_of, check_unchanged, install_plan, stage, upgrade_plan};

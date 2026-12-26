@@ -8,20 +8,23 @@
 core
 ├── ely       (implies core)
 ├── fabric    (implies core)
+├── quilt     (implies core)
 ├── neoforge  (implies core)
 └── profiles  (implies core)
     └── instances
+        └── server    (implies resman-worlds too)
 
 ffi           (independent of area features)
 ```
 
-`default = ["core", "ely", "fabric", "neoforge", "profiles", "modrinth", "instances", "resman", "resman-mods", "resman-resourcepacks", "resman-shaders", "resman-worlds"]`.
+`default = ["core", "ely", "fabric", "quilt", "neoforge", "profiles", "modrinth", "instances", "resman", "resman-mods", "resman-resourcepacks", "resman-plugins", "resman-shaders", "resman-worlds", "resman-screenshots", "resman-servers", "server"]`.
 
 ## `core`
 
 The base launcher. Turns on:
 
 - `rmlib::core::config` — configuration files and path getters.
+- `rmlib::core::icons` — icon files of instances and servers.
 - `rmlib::core::types` — `VersionType`, `build_maven_path`.
 - `rmlib::core::version` — manifest fetching, version JSON, sorting, stripping.
 - `rmlib::core::version::install` — client JAR / libraries / assets download, natives extraction, installation orchestration.
@@ -55,22 +58,27 @@ Saved account profiles for Ely.by and Microsoft accounts. Implies `core`.
 
 ### `instances`
 
-Named instances: a game directory per name with its own `rml.json`, installed and started on demand. Implies `profiles`. The loader parts need `fabric` / `neoforge`, modpack import needs `modrinth`. See [instances](../extra/instances.md).
+Named instances: a game directory per name with its own `rml.json`, installed and started on demand. Implies `profiles`. The loader parts need `fabric` / `quilt` / `neoforge`, modpack import needs `modrinth`. See [instances](../extra/instances.md).
+
+### `server`
+
+Minecraft servers of one's own, vanilla or with a core (Fabric, Quilt, NeoForge, Paper, Folia, Purpur): creating them, their settings and files, changing version or core, a background process that runs them, and a client to control it. Implies `instances` (for Java) and `resman-worlds`. Not to be confused with `resman-servers`, the multiplayer list of the game. See [server](../extra/server.md).
 
 ### `modrinth`
 
 Modrinth API v2 client: search, project/version metadata, users, tags, dependencies and content installation. Implies `core`.
 
-### `resman` / `resman-mods` / `resman-resourcepacks` / `resman-shaders` / `resman-worlds`
+### `resman` / `resman-mods` / `resman-resourcepacks` / `resman-plugins` / `resman-shaders` / `resman-worlds` / `resman-screenshots` / `resman-servers`
 
-Local content manager for installed mods, resource packs, shader packs and worlds. `resman` is only a namespace; each submodule has its own feature, which implies `resman` and `core`.
+Local content manager for installed mods, resource packs, shader packs, worlds, screenshots and the server list. `resman` is only a namespace; each submodule has its own feature, which implies `resman` and `core`.
 
 - `resman::mods` (`resman-mods`) — `scan`, `scan_dir`, `info_from_file`, `info_by_id`, `enable` / `disable` / `toggle` (`.disabled` suffix), `Priority` / `FallbackPolicy`, field selection, `json` / `table` / `plain` rendering.
 - `resman::mods::lock` — create and verify a JSON snapshot of installed mod filenames, enabled states, SHA-1 hashes and available local metadata.
 - `resman::resourcepacks` (`resman-resourcepacks`) — `scan`, `scan_dir`, `info_from_file`, `Priority` / `FallbackPolicy`, field selection, `pack_format` → Minecraft mapping.
+- `resman::plugins` (`resman-plugins`) — scan the plugins of a server, read `plugin.yml` or `paper-plugin.yml`, toggle with `.disabled`.
 - `resman::shaders` (`resman-shaders`) — scan ZIP and folder shader packs, inspect local information, toggle with `.disabled`, and optionally query Modrinth by ZIP hash when `modrinth` is enabled.
 - `resman::worlds` (`resman-worlds`) — list the worlds of a game directory, back them up as ZIP archives and restore them. See [resman::worlds](../extra/resman-worlds.md).
-- Mods and resource packs extract icons into the OS temp directory. All three modules support local metadata and optional Modrinth metadata when the `modrinth` feature is enabled.
+- Mods and resource packs extract icons into the OS cache directory. All three modules support local metadata and optional Modrinth metadata when the `modrinth` feature is enabled.
 
 ### `fabric`
 
@@ -78,6 +86,14 @@ Fabric Loader version listing and installation. Implies `core`.
 
 - `rmlib::extra::fabric::fetch_list` — list Fabric Loader versions for a given Minecraft version.
 - `rmlib::extra::fabric::install` — soft-install the base version, write the Fabric profile JSON, and download Fabric libraries.
+
+### `quilt`
+
+Quilt Loader version listing and installation. Implies `core`.
+
+- `rmlib::extra::quilt::fetch_list` — list Quilt Loader versions for a given Minecraft version.
+- `rmlib::extra::quilt::latest` — the newest stable one of a list.
+- `rmlib::extra::quilt::install` — soft-install the base version, write the Quilt profile JSON, and download Quilt libraries.
 
 ### `neoforge`
 
@@ -92,6 +108,7 @@ Turns on `rmlib::ffi` and the C ABI exports (`rmlib_*`). Does **not** imply any 
 
 - Core exports under `#[cfg(feature = "core")]`.
 - `rmlib_fabric_*` under `#[cfg(feature = "fabric")]`.
+- `rmlib_quilt_*` under `#[cfg(feature = "quilt")]`.
 - `rmlib_neoforge_*` under `#[cfg(feature = "neoforge")]`.
 - `rmlib_ely_*` under `#[cfg(feature = "ely")]`.
 
@@ -100,8 +117,8 @@ The crate always sets `crate-type = ["rlib", "cdylib"]`, so `librmlib.so` / `.dy
 ## Cross-feature interaction
 
 - The launch flags `ely: bool` and `betafix: bool` in `core::run` are **runtime flags**, not a compile-time dependency on `extra::ely`. You can build with only `core` and still pass `ely: true` — the launcher will inject `-javaagent:authlib-injector.jar=ely.by` if the JAR exists.
-- `available_modules()` reports the enabled areas (`core`, `ely`, `fabric`, `neoforge`, `profiles`, `modrinth`, `instances`, `resman`, `resman-mods`, `resman-resourcepacks`, `resman-shaders`, `resman-worlds`) — see [Core API](../lib.md).
-- `ffi` exports for an area are gated with that area's feature. Building `--features "core ffi"` produces a `.so` without `rmlib_fabric_*` / `rmlib_neoforge_*` / `rmlib_ely_*`.
+- `available_modules()` reports the enabled areas (`core`, `ely`, `fabric`, `quilt`, `neoforge`, `profiles`, `modrinth`, `instances`, `resman`, `resman-mods`, `resman-resourcepacks`, `resman-plugins`, `resman-shaders`, `resman-worlds`, `resman-screenshots`, `resman-servers`, `server`) — see [Core API](../lib.md).
+- `ffi` exports for an area are gated with that area's feature. Building `--features "core ffi"` produces a `.so` without `rmlib_fabric_*` / `rmlib_quilt_*` / `rmlib_neoforge_*` / `rmlib_ely_*`.
 
 ## Inter-feature conflicts
 
@@ -112,12 +129,12 @@ There are none: area features are additive, and `ffi` can be combined with any s
 | Use case | Features |
 |---|---|
 | Library for a custom launcher (vanilla only) | `core` |
-| Launcher with mod loaders | `core`, `fabric`, `neoforge` |
+| Launcher with mod loaders | `core`, `fabric`, `quilt`, `neoforge` |
 | Launcher with Ely.by auth | `core`, `ely` |
 | Launcher with saved account profiles | `core`, `profiles` |
-| Full featured launcher | `core`, `ely`, `fabric`, `neoforge`, `profiles`, `modrinth`, `instances`, `resman`, `resman-mods`, `resman-resourcepacks`, `resman-shaders`, `resman-worlds` (default) |
+| Full featured launcher | `core`, `ely`, `fabric`, `quilt`, `neoforge`, `profiles`, `modrinth`, `instances`, `resman`, `resman-mods`, `resman-resourcepacks`, `resman-plugins`, `resman-shaders`, `resman-worlds`, `resman-screenshots`, `resman-servers`, `server` (default) |
 | Shared library for other languages (vanilla only) | `core`, `ffi` |
-| Shared library for other languages (full) | `core`, `ely`, `fabric`, `neoforge`, `profiles`, `modrinth`, `instances`, `resman`, `resman-mods`, `resman-resourcepacks`, `resman-shaders`, `resman-worlds`, `ffi` |
+| Shared library for other languages (full) | `core`, `ely`, `fabric`, `quilt`, `neoforge`, `profiles`, `modrinth`, `instances`, `resman`, `resman-mods`, `resman-resourcepacks`, `resman-plugins`, `resman-shaders`, `resman-worlds`, `resman-screenshots`, `resman-servers`, `server`, `ffi` |
 
 ## See also
 

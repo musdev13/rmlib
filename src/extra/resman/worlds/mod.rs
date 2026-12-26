@@ -7,10 +7,14 @@ mod archive;
 mod backup;
 mod error;
 mod in_use;
+mod progress;
 mod recover;
 mod restore;
 
 pub use backup::{BackupInfo, BackupOptions, BackupReason, WorldInfo, Worlds};
 pub use error::WorldError;
+#[cfg(feature = "server")]
+pub(crate) use in_use::in_use;
+pub use progress::WorldProgress;
 pub use recover::Recovery;
 pub use restore::{RestoreOptions, Restored};

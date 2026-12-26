@@ -10,9 +10,12 @@ mod process_assets;
 mod resolve_installation_paths;
 mod resolve_version_data;
 mod verify;
+pub use crate::core::download::DownloadBytes;
 pub use download_client_jar::download_client_jar;
 pub use download_libraries::download_libraries;
 pub(crate) use download_libraries::download_libraries_reporting;
+#[cfg(any(feature = "fabric", feature = "quilt", feature = "server"))]
+pub(crate) use download_libraries::download_loader_libraries;
 pub use extract_native_libraries::{extract_native_libraries, extract_version_natives};
 pub use install::{install, install_with, install_with_cancel};
 pub use install_event::{InstallEvent, InstallStage};
@@ -25,7 +28,7 @@ pub use resolve_version_data::resolve_version_data;
 pub(crate) use verify::sha1_file;
 pub use verify::{InstallVerification, verify_installation, verify_installation_with};
 
-async fn cached(path: &std::path::Path, expected: Option<&str>) -> bool {
+pub(crate) async fn cached(path: &std::path::Path, expected: Option<&str>) -> bool {
     use sha1::{Digest, Sha1};
     use tokio::io::AsyncReadExt;
     let Some(hash) = expected else {

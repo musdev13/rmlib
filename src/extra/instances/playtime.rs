@@ -133,6 +133,21 @@ fn records(dir: &Path) -> Vec<(PathBuf, PathBuf, Record)> {
         .collect()
 }
 
+/// Whether a launcher holds a session in this game directory, so its game runs.
+pub(crate) fn running(game_dir: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(game_dir.join(DIRECTORY).join(SESSIONS)) else {
+        return false;
+    };
+    entries.flatten().any(|entry| {
+        let path = entry.path();
+        path.extension().is_some_and(|e| e == "lock")
+            && path.is_file()
+            // Shared, so that two that ask do not see each other
+            && File::open(&path)
+                .is_ok_and(|file| matches!(file.try_lock_shared(), Err(TryLockError::WouldBlock)))
+    })
+}
+
 /// Adds the sessions whose launcher is gone. The caller holds the lock of `dir`.
 fn recover(dir: &Path, totals: &mut Totals) -> Vec<PathBuf> {
     let mut done = Vec::new();

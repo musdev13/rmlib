@@ -21,6 +21,7 @@ use rmlib::core::run::{build_argv, build_command, run_client, spawn_client, Laun
 pub struct LaunchOptions {
     pub version_id: String,
     pub fabric_version: Option<String>,
+    pub quilt_version: Option<String>,
     pub neoforge_version: Option<String>,
     pub ram_count: String,
     pub username: String,
@@ -40,6 +41,8 @@ pub struct LaunchOptions {
     pub runtime_path: Option<String>,
     pub custom_jvm_args: Vec<String>,
     pub custom_game_args: Vec<String>,
+    pub version_json: Option<String>,
+    pub client_jar: Option<String>,
 }
 ```
 
@@ -49,6 +52,7 @@ Everything `core::config` + `core::run` need to assemble a launch. Taken by [`bu
 |---|---|
 | `version_id` | Version to launch (e.g. `"1.20.1"`). |
 | `fabric_version` | Fabric Loader version, if any. |
+| `quilt_version` | Quilt Loader version, if any. Not used when `fabric_version` is set. |
 | `neoforge_version` | NeoForge version, if any. |
 | `ram_count` | Heap size (e.g. `"4G"`). |
 | `username` | Player name. |
@@ -68,6 +72,8 @@ Everything `core::config` + `core::run` need to assemble a launch. Taken by [`bu
 | `runtime_path` | Java runtimes directory (see [`core::java`](../java.md)). If set and `java_path` is not, the Java of the version installed there is used, else a fitting Java on the system. `None` looks for neither and uses `java` from `PATH`. |
 | `custom_jvm_args` | Extra JVM args appended at the end. |
 | `custom_game_args` | Extra game args appended at the end. |
+| `version_json` | A version JSON used instead of the installed one, see [files given directly](#files-given-directly). |
+| `client_jar` | A client JAR used instead of the installed one. |
 
 `Default` sets `ram_count` to `"2G"`; every other field is empty, `false` or `None`. Fill in at least `version_id`, `username` and the five paths.
 
@@ -104,6 +110,34 @@ pub fn spawn_dir(&self) -> &str
 
 Returns the working directory of the launch — `spawn_path`, or `game_path` if it is `None`. The value is returned as stored, without expanding `~`.
 
+## Files given directly
+
+`version_json` replaces `versions/<id>/<id>.json`. `inheritsFrom` is still looked up in `versions_path`, and may name the version of the same id. `version_id` still picks the loader profile and, when `native_path` is empty, the natives.
+
+The client JAR is, in this order: `client_jar`; with `version_json`, the file of the same name and extension `.jar` beside it; the installed one. It stands on the classpath instead of the installed JAR. With NeoForge `client_jar` is an error and a JAR beside the JSON is not used: NeoForge does not take the game from it.
+
+Both paths may start with `~` or be relative to the current directory; they are made absolute. A file that is missing or not a regular file is an error. Nothing is installed or copied for them, and libraries that are not on disk are left out, as always.
+
+### `launch_files`
+
+```rust
+pub fn launch_files(
+    version_id: Option<&str>,
+    version_json: Option<&str>,
+    client_jar: Option<&str>,
+) -> Result<LaunchFiles, String>
+```
+
+Checks the files, makes their paths absolute and names the version: `version_id`, else the `id` of the JSON, else its file name. With a JAR and neither of the other two, the JSON of the same name beside the JAR is used. Put the three fields of `LaunchFiles` into `LaunchOptions`.
+
+### `missing_libraries`
+
+```rust
+pub fn missing_libraries(version_json: &str, libs_path: &str) -> Result<usize, String>
+```
+
+How many libraries that the JSON lists for this system are not in `libs_path`. Those of the versions it inherits from are not counted.
+
 ## `build_argv`
 
 ```rust
@@ -121,19 +155,20 @@ Returns the full `java` argument vector for the launch — the same vector `run_
 
 Internally:
 
-1. `prepare_paths(version_id, versions_path, assets_path, libs_path, native_path, game_path)`.
-2. `load_version_data(version_id, fabric_version, neoforge_version, &paths, logs)`.
-3. `resolve_environment()`.
-4. `build_classpath(...)`.
-5. `build_launch_context(...)`.
-6. `build_arguments(...)`.
-7. `assemble_argv(main_class, arguments, &context)`.
-8. If `java_path` is set and non-empty, it replaces `argv[0]`. Otherwise, if `runtime_path` is set and the Java of the version is installed there, that Java does.
+1. `prepare_paths(version_id, versions_path, assets_path, libs_path, native_path, game_path)`, with [`version_json` and `client_jar`](#files-given-directly) in place of the installed files.
+2. `load_version_data(version_id, fabric_version, neoforge_version, &paths, logs)`, or `load_quilt_version_data(version_id, quilt_version, &paths, logs)` for Quilt.
+3. Checks the file of [`prepare_log_config`](#prepare_log_config), if the version needs one.
+4. `resolve_environment()`.
+5. `build_classpath(...)`.
+6. `build_launch_context(...)`.
+7. `build_arguments(...)`.
+8. `assemble_argv(main_class, arguments, &context)`.
+9. If `java_path` is set and non-empty, it replaces `argv[0]`. Otherwise, if `runtime_path` is set and the Java of the version is installed there, that Java does.
 
 ### Returns
 
 - `Ok(Vec<String>)` — `["java", …jvm args…, main_class, …game args…]`, with placeholders already substituted. With `java_path` set, the first element is that path.
-- `Err(String)` — one of the errors from `prepare_paths` (`client json not found at …`) or `load_version_data` (`failed to read client json: …`, `failed to parse client json: …`, `missing mainClass inside json`, `Fabric … is not installed for …`).
+- `Err(String)` — one of the errors from `prepare_paths` (`client json not found at …`) or `load_version_data` (`failed to read client json: …`, `failed to parse client json: …`, `missing mainClass inside json`, `Fabric … is not installed for …`), or the file of [`prepare_log_config`](#prepare_log_config) is missing or damaged.
 
 ### Example
 
@@ -185,7 +220,7 @@ Same as [`spawn_client`](#spawn_client) without captured output, followed by [`G
 ### Behaviour
 
 1. Prints `Status::Task: preparing launch sequence...`.
-2. Calls `build_argv` internally. On error, returns `Err(<message>)`.
+2. Calls [`prepare_log_config`](#prepare_log_config) and `build_argv` internally. On error, returns `Err(<message>)`.
 3. If the argv is empty, returns `Err("empty command")`.
 4. Resolves [`spawn_dir`](#launchoptionsspawn_dir) (tilde-expanded).
 5. Prints `Status::Inf: spawn dir - <path>`.
@@ -200,7 +235,7 @@ Same as [`spawn_client`](#spawn_client) without captured output, followed by [`G
 ### Returns
 
 - `Ok(ExitStatus)` — the game ran and exited. A non-zero status means the game itself failed or crashed.
-- `Err(String)` — the command could not be assembled, the sounds of a version before 1.6 could not be copied, or `java` could not be spawned or waited for. These errors are **not** printed; the caller is expected to report them.
+- `Err(String)` — the file of [`prepare_log_config`](#prepare_log_config) could not be downloaded, the command could not be assembled, the sounds of a version before 1.6 could not be copied, or `java` could not be spawned or waited for. These errors are **not** printed; the caller is expected to report them.
 
 ### Example
 
@@ -241,7 +276,7 @@ With `capture_output = true`, read the lines until `None`. Up to 4096 lines wait
 ### Returns
 
 - `Ok(GameHandle)` — the game was started.
-- `Err(String)` — the command could not be assembled, the sounds could not be copied (`could not copy sounds to <path>: <e>`), or `java` could not be spawned (`failed to execute java process: <e>`).
+- `Err(String)` — the file of [`prepare_log_config`](#prepare_log_config) could not be downloaded, the command could not be assembled, the sounds could not be copied (`could not copy sounds to <path>: <e>`), or `java` could not be spawned (`failed to execute java process: <e>`).
 
 Must be called from within a Tokio runtime.
 
@@ -263,6 +298,26 @@ tokio::spawn(async move {
 let status = game.wait().await?;
 println!("game exited: {status}");
 ```
+
+## `prepare_log_config`
+
+```rust
+pub async fn prepare_log_config(opts: &LaunchOptions) -> Result<(), String>
+```
+
+Downloads the file that protects the game from Log4Shell, if the version needs one and it is not in `<assets_path>/log_configs` yet. [`install`](../version-install.md#install) downloads it with the assets; `run_client` and `spawn_client` call this function for versions installed before. `build_argv` and `build_command` do not, and return an error without the file: call it before them.
+
+Log4Shell is a hole in Log4j that other players can use through the chat. The protection depends on the Log4j in the classpath, or on the oldest one in the version JSON if none is installed:
+
+| Log4j | Minecraft | Protection |
+|---|---|---|
+| 2.0-beta9 | 1.7–1.11.2 | `log4j2_17-111.xml` of Mojang. Messages with `${...}` are not logged |
+| 2.8.1 | 1.12–1.16.5 | `log4j2_112-116.xml` of Mojang. Messages are logged as they are |
+| 2.14.1 | 1.17–1.18.1 | `-Dlog4j2.formatMsgNoLookups=true` |
+
+A `-Dlog4j.configurationFile` in `custom_jvm_args` replaces the file, and with it the protection. The file is needed all the same.
+
+A path with a comma, `#`, `%`, `?` or letters outside of ASCII is passed as an address, `file:///C:/a%2Cb/...`: Log4j does not always find the file otherwise.
 
 ## `GameHandle`
 
@@ -348,11 +403,11 @@ One line of the game's output. Derives `Debug`, `Clone`, `PartialEq`, `Eq`, `Ser
 | Actually start the game | `run_client` |
 | Start the game and read its output or kill it | `spawn_client` → `GameHandle` |
 
-`build_argv` and `build_command` do not touch the filesystem beyond reading the version JSON and checking library presence (`prepare_paths` / `verify_libraries`). `run_client` and `spawn_client` spawn a process.
+`build_argv` and `build_command` do not touch the filesystem beyond reading the version JSON and checking the presence of libraries and of the [Log4Shell protection](#prepare_log_config) (`prepare_paths` / `verify_libraries`). `run_client` and `spawn_client` spawn a process.
 
 ## Error handling
 
-`build_argv` / `build_command` return `Err(String)` when the version JSON is missing, unreadable or invalid, when `mainClass` is absent, or when the profile of the requested Fabric or NeoForge version is not installed. They never panic.
+`build_argv` / `build_command` return `Err(String)` when the version JSON is missing, unreadable or invalid, when `mainClass` is absent, when the profile of the requested Fabric, Quilt or NeoForge version is not installed, or when the file of [`prepare_log_config`](#prepare_log_config) is missing or damaged. They never panic.
 
 `run_client` returns the same `Err(String)` from `build_argv`, plus spawn and wait errors, and `Ok(ExitStatus)` once the game exits.
 

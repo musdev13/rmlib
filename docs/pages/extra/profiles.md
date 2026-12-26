@@ -20,6 +20,30 @@ Instance files live wherever the caller puts them; by default `<game_path>/rml.j
 - `Some(dir)` — use `dir` as the auth directory instead of the configured `auth_path`; `~` is expanded.
 - `None` — resolve `auth_path` from `paths.json`.
 
+## Default account and offline names
+
+Both are in `<auth_path>/accounts.json`; without the file there are none.
+
+```rust
+pub enum DefaultAccount {
+    Offline { username: String },
+    Profile { kind: ProfileKind, username: String },
+}
+
+pub fn default_account_at(auth_dir: Option<&Path>) -> Result<Option<DefaultAccount>, ProfileError>
+pub fn set_default_account_at(auth_dir: Option<&Path>, account: &DefaultAccount) -> Result<(), ProfileError>
+pub fn clear_default_account_at(auth_dir: Option<&Path>) -> Result<(), ProfileError>
+pub fn offline_players_at(auth_dir: Option<&Path>) -> Result<Vec<String>, ProfileError>
+pub fn add_offline_player_at(auth_dir: Option<&Path>, username: &str) -> Result<(), ProfileError>
+pub fn remove_offline_player_at(auth_dir: Option<&Path>, username: &str) -> Result<bool, ProfileError>
+```
+
+Each also has a variant without `_at` for the configured `auth_path`.
+
+Names are checked like profile names. A default profile has to be saved already (`NotFound` otherwise); deleting it, or removing the default offline name, clears the default.
+
+`Instances::prepare`, and so every launch of an instance, uses the default when neither the instance nor the launch gives `username`, `uuid`, `token` or `xuid`. It is not used against the settings: a default profile is skipped with `profile: false` or with an `ely` of the other kind, a default offline name with `profile: true`. An unreadable `accounts.json` stops the launch. `InstanceConfig::apply_default_account` does the same for a caller that launches itself.
+
 ## Choosing launch credentials
 
 `find_profile(auth_dir, kind, username, refresh, on_warning)` loads a saved profile and, with `refresh`, renews a Microsoft token that is about to expire. An unreadable file or a failed refresh is reported as an `AccountWarning`; after a failed refresh the saved token is used.
@@ -202,6 +226,7 @@ pub struct InstanceConfig {
     pub spawn_path: Option<PathBuf>,
     pub java: Option<PathBuf>,
     pub fabric: Option<String>,
+    pub quilt: Option<String>,
     pub neoforge: Option<String>,
     pub auth_path: Option<PathBuf>,
 }

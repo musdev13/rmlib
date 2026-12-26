@@ -3,7 +3,8 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use crate::core::run::{LaunchOptions, load_version_data, prepare_paths};
+use crate::core::run::LaunchOptions;
+use crate::core::run::launch_files::load_launch;
 use crate::core::{safe_name, safe_relative};
 
 #[derive(Debug, PartialEq)]
@@ -29,15 +30,7 @@ impl LegacyAssets {
 }
 
 pub(super) async fn prepare_resources(opts: &LaunchOptions) -> Result<(), String> {
-    let paths = prepare_paths(
-        &opts.version_id,
-        &opts.versions_path,
-        &opts.assets_path,
-        &opts.libs_path,
-        &opts.native_path,
-        &opts.game_path,
-    )?;
-    let version = load_version_data(&opts.version_id, None, None, &paths, true)?;
+    let (paths, version) = load_launch(opts, true)?;
     if LegacyAssets::of(&version.version_json) != Some(LegacyAssets::Resources) {
         return Ok(());
     }

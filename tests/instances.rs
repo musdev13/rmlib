@@ -9,8 +9,10 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use common::{HomeGuard, TempDir};
+#[cfg(target_os = "linux")]
+use rmlib::core::icons;
 use rmlib::extra::instances::{
-    InstanceError, Instances, PlayEvent, PlayOptions, PreparedLaunch, launch,
+    InstanceError, Instances, PlayEvent, PlayOptions, PreparedLaunch, Skipped, launch,
 };
 use rmlib::extra::profiles::InstanceConfig;
 
@@ -67,9 +69,18 @@ fn create_list_edit_and_load() {
     let mut both = config("1.21");
     both.fabric = Some("1".into());
     both.neoforge = Some("2".into());
+    let mut quilt = config("1.21");
+    quilt.quilt = Some("1".into());
+    quilt.fabric = Some("2".into());
     let mut quotes = config("1.21");
     quotes.jvm_args = Some("\"open".into());
-    for bad in [both, quotes, InstanceConfig::default(), config("../1")] {
+    for bad in [
+        both,
+        quilt,
+        quotes,
+        InstanceConfig::default(),
+        config("../1"),
+    ] {
         assert!(matches!(
             instances.create("bad", &bad),
             Err(InstanceError::InvalidSettings(_))
@@ -299,6 +310,40 @@ fn prepare_uses_the_instance_and_needs_no_install() {
 }
 
 #[test]
+fn given_files_apply_to_one_launch_of_an_instance() {
+    let tmp = TempDir::new("inst_files");
+    let _home = HomeGuard::new(tmp.path());
+    let instances = Instances::at(tmp.join("instances"));
+    instances.create("fun", &installed(&tmp)).unwrap();
+    let jar = tmp.write("in/patched.jar", b"");
+    let json = tmp.write(
+        "in/custom.json",
+        br#"{"id":"custom","mainClass":"Other","libraries":[]}"#,
+    );
+    let mut options = PlayOptions::default();
+    // With the separators of the system
+    let text = |path| {
+        let path = std::path::absolute(path).unwrap();
+        Some(path.to_string_lossy().into_owned())
+    };
+    options.client_jar = text(jar);
+    options.version_json = text(json);
+    let prepare = |options: &PlayOptions| {
+        block_on(instances.prepare("fun", options, |_: PlayEvent| {})).map(|p| p.options)
+    };
+
+    let launch = prepare(&options).unwrap();
+    assert_eq!(launch.version_id, "local");
+    assert_eq!(launch.client_jar, options.client_jar);
+    assert_eq!(launch.version_json, options.version_json);
+    assert!(launch.native_path.is_empty());
+
+    options.client_jar = Some(tmp.join("none.jar").to_string_lossy().into_owned());
+    let error = prepare(&options).unwrap_err().to_string();
+    assert!(error.contains("none.jar"), "{error}");
+}
+
+#[test]
 fn a_missing_profile_stops_the_launch() {
     let tmp = TempDir::new("inst_profile");
     let _home = HomeGuard::new(tmp.path());
@@ -348,6 +393,57 @@ fn offline_reports_what_is_missing() {
 
     let mut wanted = installed(&tmp);
     wanted.fabric = Some("latest".into());
+    instances.create("latest", &wanted).unwrap();
+    assert!(prepare(&instances, "latest", true).0.is_err());
+}
+
+#[cfg(feature = "quilt")]
+#[test]
+fn a_quilt_instance_is_prepared_offline() {
+    let tmp = TempDir::new("inst_quilt");
+    let _home = HomeGuard::new(tmp.path());
+    let instances = Instances::at(tmp.join("instances"));
+    let mut wanted = installed(&tmp);
+    wanted.quilt = Some("0.29.2".into());
+    let instance = instances.create("quilt", &wanted).unwrap();
+    let (loader, release) = instance.loader().unwrap();
+    assert_eq!((loader.id(), release), ("quilt", "0.29.2"));
+    // Never vanilla instead of the loader
+    let (result, _) = prepare(&instances, "quilt", true);
+    assert!(matches!(result, Err(InstanceError::NotInstalled(ref what))
+        if what.contains("Quilt Loader 0.29.2")));
+
+    tmp.write(
+        "versions/modloaders/quilt/local/0.29.2.json",
+        br#"{"libraries":[{"name":"g:loader:1"}]}"#,
+    );
+    let (result, events) = prepare(&instances, "quilt", true);
+    let options = result.unwrap().options;
+    assert_eq!(options.quilt_version.as_deref(), Some("0.29.2"));
+    assert_eq!(
+        (options.fabric_version, options.neoforge_version),
+        (None, None)
+    );
+    assert!(
+        events.iter().any(|e| e.contains("MissingFiles")),
+        "{events:?}"
+    );
+    tmp.write("libs/modloaders/quilt/g/loader/1/loader-1.jar", b"");
+    let (result, events) = prepare(&instances, "quilt", true);
+    assert!(result.is_ok());
+    assert!(
+        !events.iter().any(|e| e.contains("MissingFiles")),
+        "{events:?}"
+    );
+
+    // A loader of one launch takes its place
+    let mut options = PlayOptions::default();
+    options.offline = true;
+    options.overrides.neoforge = Some("1".into());
+    let result = block_on(instances.prepare("quilt", &options, |_: PlayEvent| {}));
+    assert!(!matches!(result, Err(InstanceError::InvalidSettings(_))));
+
+    wanted.quilt = Some("latest".into());
     instances.create("latest", &wanted).unwrap();
     assert!(prepare(&instances, "latest", true).0.is_err());
 }
@@ -598,6 +694,111 @@ fn a_shortcut_names_an_instances_directory_that_is_not_configured() {
     );
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn a_chosen_icon_is_kept_and_given_to_the_shortcut() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let tmp = TempDir::new("inst_icon");
+    let _home = HomeGuard::new(tmp.path());
+    // HomeGuard holds the lock for the environment
+    let saved = std::env::var_os("XDG_DATA_HOME");
+    unsafe { std::env::set_var("XDG_DATA_HOME", tmp.join("data")) };
+    let dir = icons::icons_dir();
+    assert!(dir.starts_with(tmp.path()));
+    let instances = Instances::at(tmp.join("instances"));
+    let made = instances.create("fun", &config("1.21")).unwrap();
+    assert_eq!(instances.icon("fun").unwrap(), None);
+    assert_eq!(instances.icon_path("fun").unwrap(), None);
+
+    let error = instances.set_icon("fun", Some("grass")).unwrap_err();
+    assert!(error.to_string().contains(&dir.display().to_string()));
+    assert_eq!(instances.icon("fun").unwrap(), None);
+
+    let launcher = Path::new("/usr/bin/rml");
+    let icon_line = |path: &Path| {
+        let text = fs::read_to_string(path).unwrap();
+        text.lines()
+            .find(|l| l.starts_with("Icon="))
+            .unwrap()
+            .to_string()
+    };
+    // No shortcut is made by choosing
+    for name in ["grass", "stone", "unknown"] {
+        tmp.write(&format!(".config/rml/icons/{name}.png"), b"png");
+    }
+    let change = instances.set_icon("fun", Some("grass")).unwrap();
+    assert!(change.shortcuts.is_empty() && change.shortcut_error.is_none());
+    assert!(!tmp.join("data").exists());
+
+    let entry = instances.create_shortcut("fun", launcher, false).unwrap()[0].clone();
+    let line = |name: &str| format!("Icon={}", dir.join(name).display());
+    assert_eq!(icon_line(&entry), line("grass.png"));
+    let before = fs::read_to_string(&entry).unwrap();
+    let change = instances.set_icon("fun", Some("stone")).unwrap();
+    assert_eq!(change.shortcuts, std::slice::from_ref(&entry));
+    assert_eq!(
+        fs::read_to_string(&entry).unwrap(),
+        before.replace("grass.png", "stone.png")
+    );
+
+    // Saving and cloning keep the choice
+    instances.save(&made).unwrap();
+    assert_eq!(instances.icon("fun").unwrap().as_deref(), Some("stone"));
+    instances.clone_instance("fun", "copy").unwrap();
+    assert_eq!(instances.icon("copy").unwrap().as_deref(), Some("stone"));
+
+    // A removed file of the icon is no error
+    fs::remove_file(dir.join("stone.png")).unwrap();
+    assert_eq!(
+        instances.icon_path("fun").unwrap(),
+        Some(dir.join("unknown.png"))
+    );
+    let own = made.dir.join("icon.png");
+    fs::write(&own, b"png").unwrap();
+    assert_eq!(instances.icon_path("fun").unwrap(), Some(own.clone()));
+    instances.set_icon("fun", None).unwrap();
+    assert_eq!(instances.icon("fun").unwrap(), None);
+    assert_eq!(icon_line(&entry), format!("Icon={}", own.display()));
+    fs::remove_file(&own).unwrap();
+    fs::remove_file(dir.join("unknown.png")).unwrap();
+    instances.set_icon("fun", None).unwrap();
+    assert_eq!(icon_line(&entry), "Icon=applications-games");
+
+    // An invalid value can be replaced and removed
+    let file = made.dir.join("rml.json");
+    for replacement in [Some("grass"), None] {
+        fs::write(&file, r#"{"version_id":"1.21","icon":7}"#).unwrap();
+        assert!(matches!(
+            instances.icon("fun"),
+            Err(InstanceError::InvalidSettings(_))
+        ));
+        instances.set_icon("fun", replacement).unwrap();
+        assert_eq!(instances.icon("fun").unwrap().as_deref(), replacement);
+    }
+
+    // A shortcut that cannot be written leaves the choice stored
+    let menu = entry.parent().unwrap();
+    fs::set_permissions(menu, fs::Permissions::from_mode(0o555)).unwrap();
+    let change = instances.set_icon("fun", Some("grass")).unwrap();
+    fs::set_permissions(menu, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(change.shortcut_error.is_some() && change.shortcuts.is_empty());
+    assert_eq!(instances.icon("fun").unwrap().as_deref(), Some("grass"));
+
+    // A foreign entry is not touched
+    let foreign = "[Desktop Entry]\nIcon=mine\n";
+    fs::write(&entry, foreign).unwrap();
+    instances.set_icon("fun", Some("grass")).unwrap();
+    assert_eq!(fs::read_to_string(&entry).unwrap(), foreign);
+
+    unsafe {
+        match saved {
+            Some(value) => std::env::set_var("XDG_DATA_HOME", value),
+            None => std::env::remove_var("XDG_DATA_HOME"),
+        }
+    }
+}
+
 #[cfg(not(feature = "resman-worlds"))]
 #[test]
 fn a_world_backup_setting_stops_a_build_without_worlds() {
@@ -750,13 +951,34 @@ mod modpacks {
     }
 
     #[test]
+    fn optional_files_can_be_left_out() {
+        let tmp = TempDir::new("inst_pack_skip");
+        let server = http::Server::start(|_, stream| http::ok(stream, b"data"));
+        let instances = Instances::at(tmp.join("instances"));
+        let manifest = manifest(&server, r#"{"minecraft":"1.21.1"}"#);
+        let optional = manifest.replace(r#""hashes""#, r#""env":{"client":"optional"},"hashes""#);
+        let skip = ["mods/a.jar".to_string()];
+        let import = |manifest: &str| {
+            let archive = pack(&tmp, manifest, &[("overrides/config/a.txt", b"a")]);
+            block_on(instances.import_mrpack_without(&archive, None, &skip, |_, _| {}))
+        };
+
+        assert!(import(&manifest).is_err());
+        assert!(entries(&tmp.join("instances")).is_empty());
+
+        let done = import(&optional).unwrap();
+        assert_eq!(done.files, 1);
+        assert!(!done.instance.dir.join("mods").exists());
+        assert_eq!(server.hits(), 0);
+    }
+
+    #[test]
     fn unsupported_loaders_fail_before_any_download() {
         let tmp = TempDir::new("inst_pack_loader");
         let server = http::Server::start(|_, stream| http::ok(stream, b"data"));
         let instances = Instances::at(tmp.join("instances"));
         for dependencies in [
             r#"{"minecraft":"1.21","forge":"1"}"#,
-            r#"{"minecraft":"1.21","quilt-loader":"1"}"#,
             r#"{"fabric-loader":"1"}"#,
         ] {
             let archive = pack(&tmp, &manifest(&server, dependencies), &[]);
@@ -771,6 +993,26 @@ mod modpacks {
         }
         assert_eq!(server.hits(), 0);
         assert!(entries(&tmp.join("instances")).is_empty());
+    }
+
+    #[cfg(feature = "quilt")]
+    #[test]
+    fn a_quilt_pack_is_exported_and_imported() {
+        let tmp = TempDir::new("inst_pack_quilt");
+        let _home = HomeGuard::new(tmp.path());
+        let instances = Instances::at(tmp.join("instances"));
+        let mut wanted = config("1.21");
+        wanted.quilt = Some("0.29.2".into());
+        let source = instances.create("source", &wanted).unwrap();
+        fs::create_dir_all(source.dir.join("config")).unwrap();
+        fs::write(source.dir.join("config/a.txt"), b"a").unwrap();
+        let archive = tmp.join("quilt.mrpack");
+        block_on(instances.export_mrpack("source", &archive, &Default::default())).unwrap();
+        let info = rmlib::extra::modrinth::read_mrpack_info(&archive).unwrap();
+        assert_eq!(info.dependencies["quilt-loader"], "0.29.2");
+        let done = import(&instances, &archive, Some("copy")).unwrap();
+        assert_eq!(done.instance.config, wanted);
+        assert!(done.instance.dir.join("config/a.txt").is_file());
     }
 
     #[cfg(feature = "neoforge")]
@@ -797,4 +1039,126 @@ mod modpacks {
         assert!(import(&instances, &archive, None).is_err());
         assert!(entries(&tmp.join("instances")).is_empty());
     }
+
+    #[test]
+    fn preview_mrpack_tells_the_files_and_writes_nothing() {
+        let tmp = TempDir::new("inst_preview");
+        let instances = Instances::at(tmp.join("instances"));
+        let manifest = r#"{"name":"Fun: Pack","versionId":"1.2",
+            "dependencies":{"minecraft":"1.21.1"},
+            "files":[
+              {"path":"mods/a.jar","downloads":["http://127.0.0.1:1/a"],"hashes":{"sha1":"0000000000000000000000000000000000000000"},"fileSize":4},
+              {"path":"mods/server.jar","downloads":["http://127.0.0.1:1/s"],"hashes":{"sha1":"0000000000000000000000000000000000000000"},"env":{"client":"unsupported","server":"required"}}]}"#;
+        let archive = pack(
+            &tmp,
+            manifest,
+            &[
+                ("overrides/config/a.txt", b"common"),
+                ("client-overrides/config/a.txt", b"client!"),
+                ("overrides/rml.json", b"{}"),
+            ],
+        );
+        let preview = instances.preview_mrpack(&archive).unwrap();
+        assert_eq!(preview.name, "Fun- Pack");
+        assert_eq!(preview.minecraft, "1.21.1");
+        assert_eq!(preview.loader, None);
+        let files: Vec<_> = preview
+            .files
+            .iter()
+            .map(|f| (f.path.as_str(), f.size, f.download))
+            .collect();
+        assert_eq!(
+            files,
+            [
+                ("config/a.txt", Some(7), false),
+                ("mods/a.jar", Some(4), true)
+            ]
+        );
+        assert_eq!(
+            preview.skipped,
+            [
+                Skipped::ServerOnly("mods/server.jar".into()),
+                Skipped::OwnSettings
+            ]
+        );
+        assert!(!tmp.join("instances").exists());
+
+        let forge = pack(
+            &tmp,
+            r#"{"name":"x","versionId":"1","dependencies":{"minecraft":"1.21.1","forge":"1"},"files":[]}"#,
+            &[],
+        );
+        assert!(matches!(
+            instances.preview_mrpack(&forge),
+            Err(InstanceError::UnsupportedLoader(_))
+        ));
+    }
+}
+
+#[test]
+fn version_users_names_the_instances_of_a_version() {
+    let tmp = TempDir::new("inst_users");
+    let instances = Instances::at(tmp.join("instances"));
+    instances.create("b", &config("1.0")).unwrap();
+    instances.create("a", &config("1.0")).unwrap();
+    instances.create("c", &config("2.0")).unwrap();
+    assert_eq!(instances.version_users("1.0").unwrap(), ["a", "b"]);
+    assert!(instances.version_users("3.0").unwrap().is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn launch_refuses_a_change_interrupted_after_prepare() {
+    let tmp = TempDir::new("inst_pending");
+    let _home = HomeGuard::new(tmp.path());
+    let instances = Instances::at(tmp.join("instances"));
+    let fun = instances.create("fun", &installed(&tmp)).unwrap();
+    let prepared = prepare(&instances, "fun", true).0.unwrap();
+    tmp.write(
+        "instances/fun/.rml/snapshots/journal.json",
+        br#"{"before":1}"#,
+    );
+    let result = block_on(launch(&prepared, None, |_| {}));
+    assert!(matches!(result, Err(InstanceError::Interrupted(name)) if name == fun.name));
+    assert!(!prepared.latest_log.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn launch_refuses_an_instance_renamed_after_prepare() {
+    let tmp = TempDir::new("inst_renamed");
+    let _home = HomeGuard::new(tmp.path());
+    let instances = Instances::at(tmp.join("instances"));
+    instances.create("fun", &installed(&tmp)).unwrap();
+    let prepared = prepare(&instances, "fun", true).0.unwrap();
+    instances.rename("fun", "other").unwrap();
+    let result = block_on(launch(&prepared, None, |_| {}));
+    assert!(matches!(result, Err(InstanceError::NotFound(name)) if name == "fun"));
+    assert!(!prepared.latest_log.exists());
+}
+
+#[test]
+fn an_instance_without_a_name_plays_as_the_default_account() {
+    let tmp = TempDir::new("inst_default");
+    let _home = HomeGuard::new(tmp.path());
+    let instances = Instances::at(tmp.join("instances"));
+    let mut wanted = installed(&tmp);
+    wanted.username = None;
+    wanted.auth_path = Some(tmp.join("auth"));
+    instances.create("fun", &wanted).unwrap();
+    let username = || {
+        prepare(&instances, "fun", true)
+            .0
+            .map(|p| p.options.username)
+    };
+    assert_eq!(username().unwrap(), "MusPlayer");
+
+    tmp.write(
+        "auth/accounts.json",
+        br#"{"default":{"type":"offline","username":"Steve"}}"#,
+    );
+    assert_eq!(username().unwrap(), "Steve");
+    tmp.write("auth/accounts.json", b"{");
+    let error = username().unwrap_err().to_string();
+    assert!(error.contains("default account"), "{error}");
 }

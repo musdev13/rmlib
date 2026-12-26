@@ -8,7 +8,7 @@ use super::runtime_dir::{
     MANIFEST_FILE, entry_path, forget_version, is_installed, link_stays_inside, path_outside_links,
     remove_abandoned_parts, safe_join, write_version,
 };
-use crate::core::download::{Job, batch};
+use crate::core::download::{Job, batch, check_jobs, count_failures};
 use crate::core::version::install::{InstallEvent, InstallStage, sha1_file};
 use crate::core::version::{ErrorType, with_path};
 
@@ -156,17 +156,20 @@ pub(crate) async fn install(
     })
     .await
     .map_err(|e| ErrorType::Java(format!("checking Java {version} failed: {e}")))?;
-    if !changed.is_empty() {
-        forget_version(dir);
-    }
-    let jobs = changed
+    let jobs: Vec<Job> = changed
         .into_iter()
         .map(|file| Job {
             url: file.url,
             path: file.path,
             sha1: file.sha1,
+            size: file.size,
         })
         .collect();
+    if !jobs.is_empty() {
+        // Without space the installed version stays usable
+        check_jobs(&jobs)?;
+        forget_version(dir);
+    }
 
     let on_progress = |done, total, errors| {
         on_event(InstallEvent::Progress {
@@ -177,9 +180,9 @@ pub(crate) async fn install(
         })
     };
     if let Err(errors) = batch(jobs, max_concurrent, on_progress).await {
+        let failed = count_failures(errors)?;
         return Err(ErrorType::Java(format!(
-            "{} runtime file(s) failed to download; rerun install to retry",
-            errors.len()
+            "{failed} runtime file(s) failed to download; rerun install to retry"
         )));
     }
     remove_abandoned_parts(dir);

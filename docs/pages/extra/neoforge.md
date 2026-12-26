@@ -218,7 +218,7 @@ The shared "install the vanilla base first" step is identical — see `core::ver
 ## Interaction with other features
 
 - **`neoforge` implies `core`.**
-- **`fabric` conflicts** at the CLI level (`--fabric` and `--neoforge` are `conflicts_with`). At the API level, only one of `fabric_version` / `neoforge_version` should be `Some` when calling `load_version_data`.
+- **`fabric` conflicts** at the CLI level (`--fabric`, `--quilt` and `--neoforge` are `conflicts_with`). At the API level, use only one loader when calling `load_version_data`.
 - **`ely` is orthogonal.** `ely` / `betafix` flags work with NeoForge the same way they work with vanilla.
 
 ## Notes
@@ -229,7 +229,7 @@ The shared "install the vanilla base first" step is identical — see `core::ver
 
 ## See also
 
-- [Fabric](fabric.md) — same shape, different source
+- [Fabric](fabric.md), [Quilt](quilt.md) — same shape, different source
 - [core::run — Paths](../core/run/paths.md) — how the NeoForge profile is picked up at launch time
 - [core::version — Installation](../core/version-install.md) — the vanilla base install
 - [Features](../getting-started/features.md) — `neoforge` feature

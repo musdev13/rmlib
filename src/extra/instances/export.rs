@@ -17,6 +17,7 @@ use zip::write::SimpleFileOptions;
 use super::error::InstanceError;
 use super::store::{Instance, Instances};
 use crate::core::config::Paths;
+use crate::core::disk::check_space;
 use crate::extra::modrinth::hash::{sha1_file, sha512_file};
 use crate::extra::modrinth::version::versions_from_hashes;
 use crate::extra::modrinth::{ModrinthError, Version};
@@ -176,6 +177,7 @@ fn dependencies(instance: &Instance) -> Result<BTreeMap<&'static str, String>, E
     let mut out = BTreeMap::from([("minecraft", minecraft.clone())]);
     for (key, loader) in [
         ("fabric-loader", &config.fabric),
+        ("quilt-loader", &config.quilt),
         ("neoforge", &config.neoforge),
     ] {
         let Some(loader) = loader else { continue };
@@ -471,6 +473,8 @@ impl Instances {
             Some(parent) if !parent.as_os_str().is_empty() => parent,
             _ => Path::new("."),
         };
+        let size = |entry: &Entry| entry.path.metadata().map_or(0, |m| m.len());
+        check_space(parent, stored.iter().map(size).sum()).map_err(io(parent))?;
         let mut builder = tempfile::Builder::new();
         builder.prefix(".rml-export-");
         // Temporary files are private by default, a pack is made to be shared

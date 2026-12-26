@@ -15,6 +15,10 @@ pub struct InstallParams {
     pub minecraft_version: Option<String>,
     #[serde(default)]
     pub loader: Option<String>,
+    /// Loaders whose versions are taken when none for `loader` fits, see
+    /// [`fallback_loaders`](crate::extra::modrinth::fallback_loaders).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fallback_loaders: Vec<String>,
     #[serde(default)]
     pub version_type: Option<VersionType>,
     #[serde(default)]

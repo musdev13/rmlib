@@ -1,47 +1,18 @@
 use crate::core::run::assemble_command::assemble_argv;
 use crate::core::run::build_arguments::build_arguments_with;
+use crate::core::run::launch_files::load_launch;
+use crate::core::run::log_config::check_log_config;
 use crate::core::run::run_client::resolve_java_executable;
 use crate::core::run::{LaunchExtras, LaunchOptions};
-use crate::core::run::{
-    build_classpath, build_launch_context, load_version_data, prepare_paths, resolve_environment,
-};
+use crate::core::run::{build_classpath, build_launch_context, resolve_environment};
 
 pub struct BuiltCommand {
     pub argv: Vec<String>,
 }
 
 fn build(opts: &LaunchOptions, extras: &LaunchExtras, logs: bool) -> Result<BuiltCommand, String> {
-    let mut paths = prepare_paths(
-        &opts.version_id,
-        &opts.versions_path,
-        &opts.assets_path,
-        &opts.libs_path,
-        &opts.native_path,
-        &opts.game_path,
-    )?;
-
-    let fabric_version = opts.fabric_version.as_deref();
-    let neoforge_version = opts.neoforge_version.as_deref();
-
-    let version_data = load_version_data(
-        &opts.version_id,
-        fabric_version,
-        neoforge_version,
-        &paths,
-        logs,
-    )?;
-
-    if !paths.client_jar.is_file()
-        && let Some(id) = version_data.version_json["jar"].as_str()
-    {
-        if !crate::core::safe_name(id) {
-            return Err("invalid jar id".into());
-        }
-        paths.client_jar = paths.versions.join(id).join(format!("{id}.jar"));
-        if opts.native_path.is_empty() {
-            paths.native = paths.libs.join("natives").join(id)
-        }
-    }
+    let (paths, version_data) = load_launch(opts, logs)?;
+    check_log_config(&version_data.version_json, &paths)?;
     let environment = resolve_environment();
 
     let classpath = build_classpath(
@@ -76,7 +47,7 @@ fn build(opts: &LaunchOptions, extras: &LaunchExtras, logs: bool) -> Result<Buil
         &opts.ram_count,
         opts.ely,
         opts.betafix,
-        neoforge_version,
+        opts.neoforge_version.as_deref(),
         &paths,
         &version_data,
         &context,

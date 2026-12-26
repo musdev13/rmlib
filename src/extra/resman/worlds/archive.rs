@@ -1,4 +1,5 @@
-//! The zip format of a world backup: a manifest and the files under `world/`.
+//! The zip format of a world backup: a manifest, the files under `world/`, and those
+//! of the folders beside it, see [`SIBLINGS`].
 
 use std::fs::File;
 use std::io::{Read, Write};
@@ -12,9 +13,13 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use super::backup::BackupReason;
 use super::error::WorldError;
+use super::progress::Work;
 
 const MANIFEST: &str = "rml-backup.json";
 const PREFIX: &str = "world/";
+/// Servers made from Bukkit keep the Nether and the End of `world` in folders beside
+/// it: what is added to its name, and where they are in the archive.
+pub(super) const SIBLINGS: [(&str, &str); 2] = [("_nether", "nether/"), ("_the_end", "the_end/")];
 const SESSION_LOCK: &str = "session.lock";
 const FORMAT: u32 = 1;
 const MANIFEST_LIMIT: u64 = 64 * 1024;
@@ -31,6 +36,13 @@ pub(super) struct Manifest {
     pub fingerprint: String,
     files: u64,
     pub bytes: u64,
+    /// The [`SIBLINGS`] there were, by what they add to the name. `None` if nobody
+    /// looked for them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub siblings: Option<Vec<String>>,
+    /// The fingerprint without them, if there were any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub world_fingerprint: Option<String>,
 }
 
 impl Manifest {
@@ -43,13 +55,20 @@ impl Manifest {
             fingerprint: tree.fingerprint(),
             files: tree.entries.iter().filter(|e| !e.dir).count() as u64,
             bytes: tree.bytes(),
+            siblings: tree.siblings.clone(),
+            world_fingerprint: tree
+                .siblings
+                .as_ref()
+                .filter(|found| !found.is_empty())
+                .map(|_| tree.fingerprint_of(|name| name.starts_with(PREFIX))),
         }
     }
 }
 
 struct Entry {
-    /// Relative path with `/`.
+    /// Path in the archive.
     name: String,
+    path: PathBuf,
     dir: bool,
     size: u64,
     modified: u128,
@@ -58,17 +77,31 @@ struct Entry {
 /// The files of a world as they are now.
 pub(super) struct Tree {
     entries: Vec<Entry>,
+    siblings: Option<Vec<String>>,
     /// Links and special files, which are not backed up.
     pub skipped: Vec<PathBuf>,
 }
 
 impl Tree {
-    pub(super) fn read(world: &Path) -> Result<Self, WorldError> {
+    /// With `siblings` also the folders beside it, as far as there are any.
+    pub(super) fn read(world: &Path, siblings: bool) -> Result<Self, WorldError> {
+        let found = |(suffix, _): &(&str, &str)| sibling(world, suffix).is_dir();
+        let beside: Vec<_> = SIBLINGS
+            .into_iter()
+            .filter(|s| siblings && found(s))
+            .collect();
         let mut tree = Tree {
             entries: Vec::new(),
+            siblings: siblings.then(|| beside.iter().map(|(s, _)| s.to_string()).collect()),
             skipped: Vec::new(),
         };
-        tree.walk(world, "", 0)?;
+        // What is beside it can be left when the world itself is gone
+        if beside.is_empty() || world.is_dir() {
+            tree.walk(world, PREFIX, 0)?;
+        }
+        for (suffix, prefix) in beside {
+            tree.walk(&sibling(world, suffix), prefix, 0)?;
+        }
         tree.entries.sort_by(|a, b| a.name.cmp(&b.name));
         Ok(tree)
     }
@@ -99,6 +132,7 @@ impl Tree {
                 self.walk(&path, &format!("{name}/"), depth + 1)?;
                 self.entries.push(Entry {
                     name,
+                    path,
                     dir: true,
                     size: 0,
                     modified: 0,
@@ -106,6 +140,7 @@ impl Tree {
             } else if metadata.is_file() {
                 self.entries.push(Entry {
                     name,
+                    path,
                     dir: false,
                     size: metadata.len(),
                     modified: metadata
@@ -127,12 +162,19 @@ impl Tree {
 
     /// Changes with any change of a name, size or modification time.
     pub(super) fn fingerprint(&self) -> String {
+        self.fingerprint_of(|_| true)
+    }
+
+    fn fingerprint_of(&self, wanted: impl Fn(&str) -> bool) -> String {
         let mut hasher = Sha256::new();
-        for e in &self.entries {
-            hasher.update(format!(
-                "{}\0{}\0{}\0{}\n",
-                e.name, e.dir, e.size, e.modified
-            ));
+        for e in self.entries.iter().filter(|e| wanted(&e.name)) {
+            // Older backups have the names without the folder. No name in a world
+            // begins with `/`
+            let name = match e.name.strip_prefix(PREFIX) {
+                Some(name) => name.to_string(),
+                None => format!("/{}", e.name),
+            };
+            hasher.update(format!("{name}\0{}\0{}\0{}\n", e.dir, e.size, e.modified));
         }
         hasher
             .finalize()
@@ -142,12 +184,19 @@ impl Tree {
     }
 }
 
+/// `world_nether` for `world`.
+pub(super) fn sibling(world: &Path, suffix: &str) -> PathBuf {
+    let mut name = world.file_name().unwrap_or_default().to_os_string();
+    name.push(suffix);
+    world.with_file_name(name)
+}
+
 pub(super) fn write(
-    world: &Path,
     tree: &Tree,
     manifest: &Manifest,
     out: &mut File,
     path: &Path,
+    work: &Work<'_>,
 ) -> Result<(), WorldError> {
     let zip_error = |e: zip::result::ZipError| WorldError::Io {
         path: path.to_path_buf(),
@@ -162,16 +211,19 @@ pub(super) fn write(
     serde_json::to_writer(&mut zip, manifest)
         .map_err(|e| WorldError::io(path)(std::io::Error::other(e)))?;
     for entry in &tree.entries {
-        let name = format!("{PREFIX}{}", entry.name);
+        let name = entry.name.as_str();
         if entry.dir {
             zip.add_directory(name, options).map_err(zip_error)?;
             continue;
         }
-        let source = world.join(&entry.name);
-        let mut file = File::open(&source).map_err(WorldError::io(&source))?;
+        let source = &entry.path;
+        let mut file = File::open(source).map_err(WorldError::io(source))?;
         zip.start_file(name, options.large_file(entry.size >= 0xF000_0000))
             .map_err(zip_error)?;
-        std::io::copy(&mut file, &mut zip).map_err(WorldError::io(&source))?;
+        copy(&mut file, &mut zip, work).map_err(|e| match e {
+            CopyError::Read(e) | CopyError::Write(e) => WorldError::io(source)(e),
+            CopyError::Cancelled(e) => e,
+        })?;
     }
     zip.finish()
         .map_err(zip_error)?
@@ -198,6 +250,10 @@ fn manifest_of(zip: &mut ZipArchive<File>, path: &Path) -> Result<Manifest, Worl
     if manifest.format != FORMAT {
         return Err(WorldError::corrupt(path, "made by a newer rml"));
     }
+    let known = |suffix: &String| SIBLINGS.iter().any(|(known, _)| known == suffix);
+    if !manifest.siblings.iter().flatten().all(known) {
+        return Err(WorldError::corrupt(path, "made by a newer rml"));
+    }
     Ok(manifest)
 }
 
@@ -205,10 +261,28 @@ pub(super) fn read_manifest(path: &Path) -> Result<Manifest, WorldError> {
     manifest_of(&mut open(path)?, path)
 }
 
-/// The path below `world/`, if it cannot lead anywhere else.
-fn safe_name(name: &str) -> Option<&str> {
-    let rest = name.strip_prefix(PREFIX)?;
-    let rest = rest.strip_suffix('/').unwrap_or(rest);
+/// Bytes of the world once unpacked, as far as the archive can be believed.
+pub(super) fn unpacked_size(path: &Path) -> Result<u64, WorldError> {
+    let bytes = read_manifest(path)?.bytes;
+    if bytes > MAX_BYTES {
+        return Err(WorldError::corrupt(path, "too large"));
+    }
+    Ok(bytes)
+}
+
+/// `name` without a `/` at its end, if it is below a folder that the manifest names
+/// and cannot lead anywhere else.
+fn safe_name<'a>(name: &'a str, manifest: &Manifest) -> Option<&'a str> {
+    let siblings = SIBLINGS.iter().filter(|(suffix, _)| {
+        let mut there = manifest.siblings.iter().flatten();
+        there.any(|sibling| sibling == suffix)
+    });
+    let prefix = siblings
+        .map(|(_, prefix)| *prefix)
+        .chain([PREFIX])
+        .find(|prefix| name.starts_with(prefix))?;
+    let whole = name.strip_suffix('/').unwrap_or(name);
+    let rest = whole.get(prefix.len()..)?;
     let safe = |part: &str| {
         !part.is_empty()
             && part != "."
@@ -216,7 +290,13 @@ fn safe_name(name: &str) -> Option<&str> {
             && !part.contains(['\\', '\0'])
             && !(cfg!(windows) && part.contains(':'))
     };
-    rest.split('/').all(safe).then_some(rest)
+    rest.split('/').all(safe).then_some(whole)
+}
+
+/// The folder in the archive of what adds `suffix` to the name; none for the world.
+pub(super) fn part(suffix: &str) -> &'static str {
+    let found = SIBLINGS.iter().find(|(known, _)| *known == suffix);
+    found.map_or(PREFIX, |(_, prefix)| prefix)
 }
 
 enum CopyError {
@@ -224,9 +304,10 @@ enum CopyError {
     Read(std::io::Error),
     /// The disk is at fault.
     Write(std::io::Error),
+    Cancelled(WorldError),
 }
 
-fn copy(from: &mut impl Read, to: &mut impl Write) -> Result<u64, CopyError> {
+fn copy(from: &mut impl Read, to: &mut impl Write, work: &Work<'_>) -> Result<u64, CopyError> {
     let mut buffer = vec![0; 64 * 1024];
     let mut total = 0;
     loop {
@@ -238,17 +319,31 @@ fn copy(from: &mut impl Read, to: &mut impl Write) -> Result<u64, CopyError> {
         };
         to.write_all(&buffer[..n]).map_err(CopyError::Write)?;
         total += n as u64;
+        work.advance(n as u64).map_err(CopyError::Cancelled)?;
     }
 }
 
 /// Reads every entry: names and sizes are checked, and so is every CRC. With `into`
-/// the files are written there; `into` must be an empty directory.
-pub(super) fn check(path: &Path, into: Option<&Path>) -> Result<Manifest, WorldError> {
+/// the files are written there, each folder of the archive in one of its own; `into`
+/// must be an empty directory.
+pub(super) fn check(
+    path: &Path,
+    into: Option<&Path>,
+    work: &Work<'_>,
+) -> Result<Manifest, WorldError> {
     let mut zip = open(path)?;
     let manifest = manifest_of(&mut zip, path)?;
     let corrupt = |reason: String| WorldError::corrupt(path, reason);
     if zip.len() > MAX_ENTRIES || manifest.bytes > MAX_BYTES {
         return Err(corrupt("too large".into()));
+    }
+    if let Some(into) = into {
+        // Also those that are empty
+        let there = manifest.siblings.iter().flatten();
+        for suffix in there.map(String::as_str).chain([""]) {
+            let dir = into.join(part(suffix));
+            std::fs::create_dir(&dir).map_err(WorldError::io(&dir))?;
+        }
     }
     let (mut files, mut bytes) = (0u64, 0u64);
     for index in 0..zip.len() {
@@ -263,7 +358,7 @@ pub(super) fn check(path: &Path, into: Option<&Path>) -> Result<Manifest, WorldE
         if entry.is_symlink() {
             return Err(corrupt(format!("{name:?} is a link")));
         }
-        let Some(relative) = safe_name(&name) else {
+        let Some(relative) = safe_name(&name, &manifest) else {
             return Err(corrupt(format!("unsafe path {name:?}")));
         };
         let target = into.map(|dir| dir.join(relative));
@@ -287,15 +382,18 @@ pub(super) fn check(path: &Path, into: Option<&Path>) -> Result<Manifest, WorldE
                     std::fs::create_dir_all(parent).map_err(WorldError::io(parent))?;
                 }
                 let mut file = File::create_new(&target).map_err(WorldError::io(&target))?;
-                let read = copy(&mut limited, &mut file).map_err(|e| match e {
+                let read = copy(&mut limited, &mut file, work).map_err(|e| match e {
                     CopyError::Read(e) => corrupt(format!("{name:?}: {e}")),
                     CopyError::Write(e) => WorldError::io(&target)(e),
+                    CopyError::Cancelled(e) => e,
                 })?;
                 file.sync_all().map_err(WorldError::io(&target))?;
                 read
             }
-            None => std::io::copy(&mut limited, &mut std::io::sink())
-                .map_err(|e| corrupt(format!("{name:?}: {e}")))?,
+            None => copy(&mut limited, &mut std::io::sink(), work).map_err(|e| match e {
+                CopyError::Read(e) | CopyError::Write(e) => corrupt(format!("{name:?}: {e}")),
+                CopyError::Cancelled(e) => e,
+            })?,
         };
         if read != size {
             return Err(corrupt(format!("{name:?} has the wrong size")));

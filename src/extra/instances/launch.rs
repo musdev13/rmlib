@@ -8,20 +8,23 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 
 use super::error::InstanceError;
-use super::install::{Events, Shared};
+use super::install::{Events, Shared, chosen_java};
 use super::playtime::{HEARTBEAT, Session};
 use super::settings::load_launch_settings;
-use super::store::{Instance, Instances, Loader};
+use super::store::{Instance, Instances, Loader, one_loader};
 use crate::core::config::Paths;
+#[cfg(feature = "neoforge")]
+use crate::core::run::NEOFORGE_JAR;
 #[cfg(unix)]
 use crate::core::run::descendants;
 use crate::core::run::{
-    GameHandle, GameLine, GameStream, LaunchExtras, LaunchOptions, spawn_client_with, split_args,
+    GameHandle, GameLine, GameStream, LaunchExtras, LaunchOptions, given_version, launch_files,
+    prepare_log_config, require_log_config, spawn_client_with, split_args,
 };
 use crate::core::version::install::InstallEvent;
 use crate::extra::profiles::{
     Account, AccountWarning, DEFAULT_INSTANCE_FILE, DEFAULT_USERNAME, InstanceConfig, ProfileKind,
-    find_profile,
+    default_account_at, find_profile,
 };
 
 const DEFAULT_RAM: &str = "4G";
@@ -67,6 +70,10 @@ pub struct PlayOptions {
     pub uuid: Option<String>,
     pub token: Option<String>,
     pub xuid: Option<String>,
+    /// Files of this launch, as in [`LaunchOptions`]. The version of the instance
+    /// is installed as usual and still names the natives and the loader.
+    pub version_json: Option<String>,
+    pub client_jar: Option<String>,
 }
 
 impl std::fmt::Debug for PlayOptions {
@@ -78,6 +85,8 @@ impl std::fmt::Debug for PlayOptions {
             .field("uuid", &self.uuid)
             .field("token", &self.token.as_ref().map(|_| "<token>"))
             .field("xuid", &self.xuid)
+            .field("version_json", &self.version_json)
+            .field("client_jar", &self.client_jar)
             .finish()
     }
 }
@@ -119,32 +128,49 @@ impl Instances {
         super::world_backup::check_supported(&instance.dir)?;
         let mut own = instance.config.resolved_in(&instance.dir);
         // One loader per instance: an overriding one takes the place of the other
-        if play.overrides.fabric.is_some() {
-            own.neoforge = None;
-        }
-        if play.overrides.neoforge.is_some() {
-            own.fabric = None;
+        if play.overrides.has_loader() {
+            own.clear_loader();
         }
         let mut config = play.overrides.clone();
         config.merge_missing_from(&own);
+        // Account values of this launch name one too
+        if config.username.is_none()
+            && play.uuid.is_none()
+            && play.token.is_none()
+            && play.xuid.is_none()
+            && let Some(account) = default_account_at(config.auth_path.as_deref())
+                .map_err(|e| InstanceError::InvalidSettings(format!("default account: {e}")))?
+        {
+            config.apply_default_account(&account);
+        }
         let version = config.version_id.clone().ok_or_else(|| {
             InstanceError::InvalidSettings("the instance has no Minecraft version".into())
         })?;
-        if config.fabric.is_some() && config.neoforge.is_some() {
-            return Err(InstanceError::InvalidSettings(
-                "an instance has one mod loader: Fabric or NeoForge".into(),
-            ));
+        let mut loader = one_loader(&config)?;
+        if let Some((loader, _)) = &loader
+            && !loader.available()
+        {
+            return Err(InstanceError::UnsupportedLoader(format!(
+                "{loader} is not in this build"
+            )));
         }
-        if config.fabric.is_some() && !cfg!(feature = "fabric") {
-            return Err(InstanceError::UnsupportedLoader(
-                "Fabric is not in this build".into(),
-            ));
-        }
-        if config.neoforge.is_some() && !cfg!(feature = "neoforge") {
-            return Err(InstanceError::UnsupportedLoader(
-                "NeoForge is not in this build".into(),
-            ));
-        }
+        // Before anything is downloaded: a wrong file stops the launch
+        let (version_json, client_jar) = if play.version_json.is_some() || play.client_jar.is_some()
+        {
+            #[cfg(feature = "neoforge")]
+            if play.client_jar.is_some() && matches!(loader, Some((Loader::NeoForge, _))) {
+                return Err(InstanceError::Launch(NEOFORGE_JAR.into()));
+            }
+            let files = launch_files(
+                Some(&version),
+                play.version_json.as_deref(),
+                play.client_jar.as_deref(),
+            )
+            .map_err(InstanceError::Launch)?;
+            (files.version_json, files.client_jar)
+        } else {
+            (None, None)
+        };
         let split = |name: &str, value: &Option<String>| {
             split_args(value.as_deref().unwrap_or(""))
                 .map_err(|e| InstanceError::InvalidSettings(format!("invalid {name}: {e}")))
@@ -202,30 +228,13 @@ impl Instances {
         let java_path = config
             .java
             .as_ref()
-            .map(|java| {
-                crate::core::java::resolve_java(&java.to_string_lossy(), &shared.runtime)
-                    // A relative path must work from the installer's directory too
-                    .map(|path| {
-                        if path.components().count() > 1 {
-                            musutils::fs::expand(path)
-                        } else {
-                            path
-                        }
-                    })
-                    .map_err(InstanceError::Java)
-            })
+            .map(|java| chosen_java(java, &shared.runtime))
             .transpose()?;
 
-        let mut fabric = config.fabric.clone();
-        let mut neoforge = config.neoforge.clone();
-        for loader in [Loader::Fabric, Loader::NeoForge] {
-            let wanted = match loader {
-                Loader::Fabric => &mut fabric,
-                Loader::NeoForge => &mut neoforge,
-            };
-            if wanted.as_deref() != Some(LATEST) {
-                continue;
-            }
+        if let Some((loader, wanted)) = &mut loader
+            && wanted == LATEST
+        {
+            let loader = *loader;
             if play.offline {
                 return Err(InstanceError::NotInstalled(format!(
                     "{loader} (no release chosen yet)"
@@ -233,7 +242,7 @@ impl Instances {
             }
             events(PlayEvent::ResolvingLoader(loader));
             let release = latest_release(loader, &version).await?;
-            *wanted = Some(release.clone());
+            wanted.clone_from(&release);
             if record_release(
                 &mut instance.config,
                 &play.overrides,
@@ -254,19 +263,36 @@ impl Instances {
         ])
         .await;
         let json = shared.minecraft(&version, events).await?;
-        #[cfg(feature = "fabric")]
-        if let Some(loader) = &fabric {
-            shared.fabric(&version, loader, events).await?;
+        #[cfg(any(feature = "fabric", feature = "quilt"))]
+        {
+            let meta = match &loader {
+                #[cfg(feature = "fabric")]
+                Some((Loader::Fabric, release)) => Some((&crate::extra::fabric::META, release)),
+                #[cfg(feature = "quilt")]
+                Some((Loader::Quilt, release)) => Some((&crate::extra::quilt::META, release)),
+                _ => None,
+            };
+            if let (Some((kind, _)), Some((meta, release))) = (&loader, meta) {
+                shared
+                    .meta_loader(*kind, meta, &version, release, events)
+                    .await?;
+            }
         }
         if java_path.is_none() {
             shared.java(&json, events).await?;
+            // The game runs with what the given JSON asks for
+            if let Some(path) = &version_json {
+                let given = given_version(&version, &shared.versions, path)
+                    .map_err(InstanceError::Launch)?;
+                shared.java(&given, events).await?;
+            }
         }
         #[cfg(feature = "neoforge")]
-        if let Some(loader) = &neoforge {
+        if let Some((Loader::NeoForge, release)) = &loader {
             let java = java_path
                 .clone()
                 .unwrap_or_else(|| shared.installed_java(&json));
-            shared.neoforge(&version, loader, &java, events).await?;
+            shared.neoforge(&version, release, &java, events).await?;
         }
         #[cfg(feature = "ely")]
         {
@@ -287,15 +313,22 @@ impl Instances {
         .ok()
         .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
         .is_some_and(|json| !json["inheritsFrom"].is_null() || !json["jar"].is_null());
+        let release = |wanted: Loader| {
+            loader
+                .as_ref()
+                .filter(|(loader, _)| *loader == wanted)
+                .map(|(_, release)| release.clone())
+        };
         let options = LaunchOptions {
-            native_path: if inherits {
+            native_path: if inherits || version_json.is_some() {
                 String::new()
             } else {
                 text(&shared.libs.join("natives").join(&version))
             },
             version_id: version,
-            fabric_version: fabric,
-            neoforge_version: neoforge,
+            fabric_version: release(Loader::Fabric),
+            quilt_version: release(Loader::Quilt),
+            neoforge_version: release(Loader::NeoForge),
             ram_count: config.ram.clone().unwrap_or_else(|| DEFAULT_RAM.into()),
             username: account.username,
             profile_name: account.profile_name,
@@ -318,7 +351,15 @@ impl Instances {
             runtime_path: Some(text(&shared.runtime)),
             custom_jvm_args: jvm_args,
             custom_game_args: game_args,
+            version_json,
+            client_jar,
         };
+        let protected = if play.offline {
+            require_log_config(&options)
+        } else {
+            prepare_log_config(&options).await
+        };
+        protected.map_err(InstanceError::Launch)?;
         Ok(PreparedLaunch {
             latest_log: log_path(&instance),
             options,
@@ -336,17 +377,13 @@ fn record_release(
     minecraft: &str,
     release: String,
 ) -> bool {
-    let (wanted, overridden) = match loader {
-        Loader::Fabric => (&mut stored.fabric, &overrides.fabric),
-        Loader::NeoForge => (&mut stored.neoforge, &overrides.neoforge),
-    };
-    if overridden.is_some()
+    if loader.of(overrides).is_some()
         || stored.version_id.as_deref() != Some(minecraft)
-        || wanted.as_deref() != Some(LATEST)
+        || loader.of(stored).as_deref() != Some(LATEST)
     {
         return false;
     }
-    *wanted = Some(release);
+    *loader.of_mut(stored) = Some(release);
     true
 }
 
@@ -358,6 +395,14 @@ async fn latest_release(loader: Loader, minecraft: &str) -> Result<String, Insta
     let releases: Vec<String> = match loader {
         #[cfg(feature = "fabric")]
         Loader::Fabric => crate::extra::fabric::fetch_list(minecraft).await?,
+        #[cfg(feature = "quilt")]
+        Loader::Quilt => {
+            let releases = crate::extra::quilt::fetch_list(minecraft).await?;
+            crate::extra::quilt::latest(&releases)
+                .cloned()
+                .into_iter()
+                .collect()
+        }
         #[cfg(feature = "neoforge")]
         Loader::NeoForge => crate::extra::neoforge::fetch_list(minecraft).await?,
         #[allow(unreachable_patterns)]
@@ -424,8 +469,8 @@ fn create_log(path: &Path) -> Result<(PathBuf, std::fs::File), InstanceError> {
 /// What a caller of [`launch_stoppable`] asks of the game.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stop {
-    /// Ask it to end: `SIGTERM` to it and to what a wrapper started. Elsewhere
-    /// than on Unix nothing is sent, and the game is only waited for.
+    /// Ask it to end: `SIGTERM` to it and to what a wrapper started. On Windows its
+    /// window is closed, which does nothing while it has none or if a wrapper started it.
     Terminate,
     /// Kill it.
     Kill,
@@ -455,7 +500,36 @@ fn terminate(game: &GameHandle) {
     }
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+fn terminate(game: &GameHandle) {
+    use windows_sys::Win32::Foundation::{HWND, LPARAM};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetWindowThreadProcessId, IsWindowVisible, PostMessageW, SC_CLOSE,
+        WM_SYSCOMMAND,
+    };
+
+    unsafe extern "system" fn close(window: HWND, pid: LPARAM) -> windows_sys::core::BOOL {
+        let mut owner = 0;
+        // SAFETY: `owner` outlives the call, and a window that is gone is only an error
+        unsafe {
+            GetWindowThreadProcessId(window, &mut owner);
+            if owner as LPARAM == pid && IsWindowVisible(window) != 0 {
+                // As the close button does: LWJGL 2 loses its window on a bare `WM_CLOSE`
+                PostMessageW(window, WM_SYSCOMMAND, SC_CLOSE as usize, 0);
+            }
+        }
+        1
+    }
+
+    if game.try_wait().is_some() {
+        return;
+    }
+    let Some(pid) = game.pid() else { return };
+    // SAFETY: `close` is called only until this returns
+    unsafe { EnumWindows(Some(close), pid as LPARAM) };
+}
+
+#[cfg(not(any(unix, windows)))]
 fn terminate(_game: &GameHandle) {}
 
 /// Starts the game and waits for it. The output goes to `on_output`, to the latest log
@@ -496,6 +570,18 @@ pub async fn launch_stoppable(
     if stops.try_recv().is_ok() {
         return Err(InstanceError::Stopped);
     }
+    // Renamed or deleted since `prepare`: the game would start in a new, empty directory
+    let instance = prepared.latest_log.parent().and_then(Path::parent);
+    if let Some(dir) = instance.filter(|dir| !dir.join(DEFAULT_INSTANCE_FILE).is_file()) {
+        let name = dir.file_name().unwrap_or_default().to_string_lossy();
+        return Err(InstanceError::NotFound(name.into_owned()));
+    }
+    // A rollback or an upgrade may have been interrupted since `prepare`
+    let game_dir = Path::new(&prepared.options.game_path);
+    if super::snapshot::pending(game_dir) {
+        let name = game_dir.file_name().unwrap_or_default().to_string_lossy();
+        return Err(InstanceError::Interrupted(name.into_owned()));
+    }
     let game = spawn_client_with(&prepared.options, &prepared.extras, true)
         .await
         .map_err(InstanceError::Launch)?;
@@ -523,7 +609,6 @@ pub async fn launch_stoppable(
         }
     }
     // Time is counted for instances only, and never stops the game
-    let game_dir = Path::new(&prepared.options.game_path);
     let session = game_dir
         .join(DEFAULT_INSTANCE_FILE)
         .is_file()
@@ -595,6 +680,27 @@ pub async fn launch_stoppable(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn terminate_closes_the_window() {
+        let script = "Add-Type -AssemblyName System.Windows.Forms; \
+            $form = New-Object Windows.Forms.Form; \
+            $form.WindowState = 'Minimized'; \
+            $form.Add_Shown({ [Console]::WriteLine('shown') }); \
+            $form.Add_FormClosing({ [Console]::WriteLine('saved') }); \
+            [Windows.Forms.Application]::Run($form); exit 7";
+        let argv = ["powershell", "-NoProfile", "-Command", script].map(String::from);
+        let game = crate::core::run::spawn_argv(&argv, &std::env::temp_dir(), true).unwrap();
+        assert_eq!(game.next_line().await.unwrap().text, "shown");
+        terminate(&game);
+        let ended = async { (game.next_line().await, game.wait().await) };
+        let (line, status) = tokio::time::timeout(Duration::from_secs(30), ended)
+            .await
+            .expect("the window was not closed");
+        assert_eq!(line.unwrap().text, "saved");
+        assert_eq!(status.unwrap().code(), Some(7));
+    }
 
     #[test]
     fn only_an_instances_own_latest_is_stored() {

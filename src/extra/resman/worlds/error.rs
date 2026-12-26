@@ -28,6 +28,8 @@ pub enum WorldError {
         path: PathBuf,
         source: std::io::Error,
     },
+    /// Nothing was changed.
+    Cancelled,
 }
 
 impl WorldError {
@@ -67,6 +69,7 @@ impl fmt::Display for WorldError {
                 write!(f, "bad backup {}: {reason}", path.display())
             }
             WorldError::Io { path, source } => write!(f, "{}: {source}", path.display()),
+            WorldError::Cancelled => f.write_str("operation cancelled"),
         }
     }
 }

@@ -12,10 +12,13 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 use zip::ZipArchive;
 
+use super::clean::size_of;
 use super::error::InstanceError;
 use super::name::sanitize_name;
+use super::preview::{ImportPreview, PreviewFile};
 use super::settings::{LaunchSettings, write_settings};
-use super::store::{Instance, Instances, write_config};
+use super::store::{Instance, Instances, one_loader, write_config};
+use crate::core::disk::{check_copy, check_space};
 use crate::core::run::{Resolution, split_args};
 use crate::extra::profiles::{DEFAULT_INSTANCE_FILE, InstanceConfig};
 
@@ -58,6 +61,10 @@ pub enum Skipped {
         file: PathBuf,
         reason: String,
     },
+    /// The `rml.json` of the source, which could name any Java and command.
+    OwnSettings,
+    /// A file of a modpack that is not for the client.
+    ServerOnly(String),
 }
 
 impl fmt::Display for Skipped {
@@ -74,6 +81,8 @@ impl fmt::Display for Skipped {
                 "settings of {}, which is damaged ({reason}); defaults are used instead",
                 file.display()
             ),
+            Skipped::OwnSettings => f.write_str("the rml.json of the source"),
+            Skipped::ServerOnly(path) => write!(f, "server-only file {path:?}"),
         }
     }
 }
@@ -249,15 +258,15 @@ fn components(text: &str, patched: &[String]) -> Result<InstanceConfig, PrismErr
             )));
         }
         let slot = match uid {
-            // Libraries that come with the game and the Fabric Loader
-            "org.lwjgl" | "org.lwjgl3" | "net.fabricmc.intermediary" => continue,
+            // Libraries that come with the game and the loaders
+            "org.lwjgl" | "org.lwjgl3" | "net.fabricmc.intermediary" | "org.quiltmc.hashed" => {
+                continue;
+            }
             "net.minecraft" => &mut config.version_id,
             "net.fabricmc.fabric-loader" if cfg!(feature = "fabric") => &mut config.fabric,
+            "org.quiltmc.quilt-loader" if cfg!(feature = "quilt") => &mut config.quilt,
             "net.neoforged" if cfg!(feature = "neoforge") => &mut config.neoforge,
             "net.minecraftforge" => return Err(PrismError::Unsupported("Forge".into())),
-            "org.quiltmc.quilt-loader" | "org.quiltmc.hashed" => {
-                return Err(PrismError::Unsupported("Quilt".into()));
-            }
             other => {
                 return Err(PrismError::Unsupported(format!("the component {other}")));
             }
@@ -272,7 +281,7 @@ fn components(text: &str, patched: &[String]) -> Result<InstanceConfig, PrismErr
     let Some(minecraft) = &config.version_id else {
         return Err(PrismError::Invalid("no Minecraft version".into()));
     };
-    if config.fabric.is_some() && config.neoforge.is_some() {
+    if one_loader(&config).is_err() {
         return Err(PrismError::Unsupported("two mod loaders".into()));
     }
     if minecraft == "1.20.1"
@@ -491,10 +500,16 @@ impl Directory {
         Ok((Self { root, game }, metadata))
     }
 
-    /// Copies the game directory. A link is followed only to a place inside it.
-    fn copy(&self, to: &Path, skipped: &mut Vec<Skipped>) -> Result<usize, PrismError> {
+    /// Copies the game directory into `to`, or only lists what would be copied.
+    /// A link is followed only to a place inside it.
+    fn copy(
+        &self,
+        to: Option<&Path>,
+        skipped: &mut Vec<Skipped>,
+    ) -> Result<Vec<PreviewFile>, PrismError> {
+        let mut files = Vec::new();
         let Some(game) = &self.game else {
-            return Ok(0);
+            return Ok(files);
         };
         let game = game.canonicalize().map_err(io(game))?;
         // Else a prepared source could have any directory copied
@@ -503,65 +518,91 @@ impl Directory {
                 "the game directory is a link that leads out of the instance".into(),
             ));
         }
-        let mut budget = Budget::new();
-        let mut ancestors = vec![game.clone()];
-        let mut files = 0;
-        copy_directory(
-            &game,
-            &game,
-            to,
-            &mut ancestors,
-            &mut budget,
-            &mut files,
+        if let Some(to) = to {
+            check_copy(&game, to, size_of(&game)).map_err(io(to))?;
+        }
+        let mut walk = Walk {
+            game: &game,
+            ancestors: vec![game.clone()],
+            budget: Budget::new(),
+            files: &mut files,
             skipped,
-        )?;
+        };
+        walk.directory(&game, to, Path::new(""))?;
         Ok(files)
     }
 }
 
-fn copy_directory(
-    game: &Path,
-    from: &Path,
-    to: &Path,
-    ancestors: &mut Vec<PathBuf>,
-    budget: &mut Budget,
-    files: &mut usize,
-    skipped: &mut Vec<Skipped>,
-) -> Result<(), PrismError> {
-    for entry in std::fs::read_dir(from).map_err(io(from))? {
-        let entry = entry.map_err(io(from))?;
-        let mut path = entry.path();
-        let copy = to.join(entry.file_name());
-        let mut kind = entry.file_type().map_err(io(&path))?;
-        if kind.is_symlink() {
-            let target = path.canonicalize().ok().filter(|t| {
-                t.starts_with(game) && !ancestors.iter().any(|a| a.starts_with(t.as_path()))
-            });
-            let Some(target) = target else {
-                skipped.push(Skipped::Link(path));
-                continue;
-            };
-            kind = target.metadata().map_err(io(&target))?.file_type();
-            path = target;
-        }
-        if kind.is_dir() {
-            if ancestors.len() >= MAX_DEPTH {
-                return Err(too_large());
+struct Walk<'a> {
+    game: &'a Path,
+    ancestors: Vec<PathBuf>,
+    budget: Budget,
+    files: &'a mut Vec<PreviewFile>,
+    skipped: &'a mut Vec<Skipped>,
+}
+
+impl Walk<'_> {
+    fn directory(
+        &mut self,
+        from: &Path,
+        to: Option<&Path>,
+        inside: &Path,
+    ) -> Result<(), PrismError> {
+        for entry in std::fs::read_dir(from).map_err(io(from))? {
+            let entry = entry.map_err(io(from))?;
+            let mut path = entry.path();
+            let copy = to.map(|to| to.join(entry.file_name()));
+            let inside = inside.join(entry.file_name());
+            let mut kind = entry.file_type().map_err(io(&path))?;
+            if kind.is_symlink() {
+                let target = path.canonicalize().ok().filter(|t| {
+                    t.starts_with(self.game)
+                        && !self.ancestors.iter().any(|a| a.starts_with(t.as_path()))
+                });
+                let Some(target) = target else {
+                    self.skipped.push(Skipped::Link(path));
+                    continue;
+                };
+                kind = target.metadata().map_err(io(&target))?.file_type();
+                path = target;
             }
-            budget.take(0)?;
-            std::fs::create_dir(&copy).map_err(io(&copy))?;
-            ancestors.push(path.clone());
-            copy_directory(game, &path, &copy, ancestors, budget, files, skipped)?;
-            ancestors.pop();
-        } else if kind.is_file() {
-            budget.take(path.metadata().map_err(io(&path))?.len())?;
-            std::fs::copy(&path, &copy).map_err(io(&path))?;
-            *files += 1;
-        } else {
-            skipped.push(Skipped::Link(path));
+            if kind.is_dir() {
+                if self.ancestors.len() >= MAX_DEPTH {
+                    return Err(too_large());
+                }
+                self.budget.take(0)?;
+                if let Some(copy) = &copy {
+                    std::fs::create_dir(copy).map_err(io(copy))?;
+                }
+                self.ancestors.push(path.clone());
+                self.directory(&path, copy.as_deref(), &inside)?;
+                self.ancestors.pop();
+            } else if kind.is_file() {
+                let size = path.metadata().map_err(io(&path))?.len();
+                self.budget.take(size)?;
+                if let Some(copy) = &copy {
+                    std::fs::copy(&path, copy).map_err(io(&path))?;
+                }
+                self.files.push(copied(&inside, size));
+            } else {
+                self.skipped.push(Skipped::Link(path));
+            }
         }
+        Ok(())
     }
-    Ok(())
+}
+
+fn copied(path: &Path, size: u64) -> PreviewFile {
+    PreviewFile {
+        path: path
+            .components()
+            .map(|part| part.as_os_str().to_string_lossy())
+            .collect::<Vec<_>>()
+            .join("/"),
+        size: Some(size),
+        download: false,
+        optional: false,
+    }
 }
 
 /// An exported zip.
@@ -569,6 +610,7 @@ struct Archive {
     zip: ZipArchive<File>,
     /// Entries of the game directory: index and path inside it.
     game: Vec<(usize, PathBuf)>,
+    size: u64,
     /// Names of entries that are left out for their absolute paths.
     absolute: Vec<String>,
 }
@@ -581,10 +623,12 @@ impl Archive {
         }
         // Every name and size is checked before anything is written
         let mut names = Vec::with_capacity(zip.len());
+        let mut sizes = Vec::with_capacity(zip.len());
         let mut total = 0u64;
         let mut absolute = Vec::new();
         for i in 0..zip.len() {
             let entry = zip.by_index_raw(i)?;
+            sizes.push(entry.size());
             let raw = entry.name_raw();
             if raw.starts_with(b"/")
                 || raw.starts_with(b"\\")
@@ -646,7 +690,7 @@ impl Archive {
             .iter()
             .map(|dir| prefix.join(dir))
             .find(|dir| names.iter().any(|n| n.starts_with(dir)));
-        let game = match game_dir {
+        let game: Vec<(usize, PathBuf)> = match game_dir {
             Some(dir) => names
                 .iter()
                 .enumerate()
@@ -658,6 +702,8 @@ impl Archive {
         Ok((
             Self {
                 zip,
+                // Not over `MAX_TOTAL`, see above
+                size: game.iter().map(|(i, _)| sizes[*i]).sum(),
                 game,
                 absolute,
             },
@@ -670,23 +716,37 @@ impl Archive {
         ))
     }
 
-    fn copy(&mut self, to: &Path, skipped: &mut Vec<Skipped>) -> Result<usize, PrismError> {
+    /// Extracts the game directory into `to`, or only lists what would be.
+    fn copy(
+        &mut self,
+        to: Option<&Path>,
+        skipped: &mut Vec<Skipped>,
+    ) -> Result<Vec<PreviewFile>, PrismError> {
+        if let Some(to) = to {
+            check_space(to, self.size).map_err(io(to))?;
+        }
         let mut budget = Budget::new();
-        let mut files = 0;
+        let mut files = Vec::new();
         for (index, name) in &self.game {
             let mut entry = self.zip.by_index(*index)?;
-            let target = to.join(name);
+            let target = to.map(|to| to.join(name));
             if entry.is_symlink() {
                 skipped.push(Skipped::Link(name.clone()));
                 continue;
             }
             if entry.is_dir() {
                 budget.take(0)?;
-                std::fs::create_dir_all(&target).map_err(io(&target))?;
+                if let Some(target) = &target {
+                    std::fs::create_dir_all(target).map_err(io(target))?;
+                }
                 continue;
             }
             let size = entry.size();
             budget.take(size)?;
+            let Some(target) = target else {
+                files.push(copied(name, size));
+                continue;
+            };
             if let Some(parent) = target.parent() {
                 std::fs::create_dir_all(parent).map_err(io(parent))?;
             }
@@ -700,7 +760,7 @@ impl Archive {
                     name.display()
                 )));
             }
-            files += 1;
+            files.push(copied(name, size));
         }
         Ok(files)
     }
@@ -711,7 +771,46 @@ enum Source {
     Archive(Box<Archive>),
 }
 
+/// The source read, with its plan and the name it gets.
+fn open(source: &Path, name: Option<&str>) -> Result<(Source, Plan, String), PrismError> {
+    let source = musutils::fs::expand(source);
+    let (mut opened, metadata) = if source.is_dir() {
+        let (directory, metadata) = Directory::open(&source)?;
+        (Source::Directory(directory), metadata)
+    } else if source.is_file() {
+        let (archive, metadata) = Archive::open(&source)?;
+        (Source::Archive(Box::new(archive)), metadata)
+    } else {
+        return Err(PrismError::Invalid(format!(
+            "{} is not a directory or a zip",
+            source.display()
+        )));
+    };
+    let mut plan = plan(&metadata)?;
+    let name = match (name, &plan.name) {
+        (Some(name), _) => name.to_string(),
+        (None, Some(own)) => sanitize_name(own),
+        (None, None) => sanitize_name(&source.file_stem().unwrap_or_default().to_string_lossy()),
+    };
+    if let Source::Archive(archive) = &mut opened {
+        let absolute = std::mem::take(&mut archive.absolute);
+        plan.skipped
+            .extend(absolute.into_iter().map(Skipped::AbsolutePath));
+    }
+    Ok((opened, plan, name))
+}
+
 impl Instances {
+    /// What [`import_prism`](Self::import_prism) would make of `source`. Writes nothing.
+    pub fn preview_prism(&self, source: &Path) -> Result<ImportPreview, PrismError> {
+        let (mut opened, mut plan, name) = open(source, None)?;
+        let files = match &mut opened {
+            Source::Directory(directory) => directory.copy(None, &mut plan.skipped)?,
+            Source::Archive(archive) => archive.copy(None, &mut plan.skipped)?,
+        };
+        Ok(ImportPreview::new(name, plan.config, files, plan.skipped))
+    }
+
     /// Creates an instance from the Prism Launcher or MultiMC instance at `source`,
     /// a directory or an exported zip, named `name` or like the source. An instance
     /// that cannot be launched here is refused before anything is copied, and a
@@ -721,27 +820,7 @@ impl Instances {
         source: &Path,
         name: Option<&str>,
     ) -> Result<PrismImport, PrismError> {
-        let source = musutils::fs::expand(source);
-        let (mut opened, metadata) = if source.is_dir() {
-            let (directory, metadata) = Directory::open(&source)?;
-            (Source::Directory(directory), metadata)
-        } else if source.is_file() {
-            let (archive, metadata) = Archive::open(&source)?;
-            (Source::Archive(Box::new(archive)), metadata)
-        } else {
-            return Err(PrismError::Invalid(format!(
-                "{} is not a directory or a zip",
-                source.display()
-            )));
-        };
-        let mut plan = plan(&metadata)?;
-        let name = match (name, &plan.name) {
-            (Some(name), _) => name.to_string(),
-            (None, Some(own)) => sanitize_name(own),
-            (None, None) => {
-                sanitize_name(&source.file_stem().unwrap_or_default().to_string_lossy())
-            }
-        };
+        let (mut opened, mut plan, name) = open(source, name)?;
         let staging = self.staging(&name)?;
         if let Source::Directory(directory) = &opened
             && let Ok(root) = self.root().canonicalize()
@@ -751,14 +830,11 @@ impl Instances {
                 "the source holds the instances directory".into(),
             ));
         }
-        if let Source::Archive(archive) = &mut opened {
-            let absolute = std::mem::take(&mut archive.absolute);
-            plan.skipped
-                .extend(absolute.into_iter().map(Skipped::AbsolutePath));
-        }
         let files = match &mut opened {
-            Source::Directory(directory) => directory.copy(staging.path(), &mut plan.skipped)?,
-            Source::Archive(archive) => archive.copy(staging.path(), &mut plan.skipped)?,
+            Source::Directory(directory) => {
+                directory.copy(Some(staging.path()), &mut plan.skipped)?
+            }
+            Source::Archive(archive) => archive.copy(Some(staging.path()), &mut plan.skipped)?,
         };
         // Its own rml.json could name any Java and command: it is discarded
         let own = staging.path().join(DEFAULT_INSTANCE_FILE);
@@ -771,7 +847,7 @@ impl Instances {
         staging.commit()?;
         Ok(PrismImport {
             instance: self.get(&name)?,
-            files,
+            files: files.len(),
             skipped: plan.skipped,
         })
     }

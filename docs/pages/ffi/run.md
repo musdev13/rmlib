@@ -16,7 +16,7 @@ All exports on this page require `core` **and** `ffi`.
 char *rmlib_build_argv(const char *opts_json);
 ```
 
-Builds the full `java` argument vector for a launch — same as `core::run::build_argv`.
+Builds the full `java` argument vector for a launch — same as `core::run::build_argv`. For 1.7–1.16.5 first downloads the [log configuration against Log4Shell](../core/run/command.md#prepare_log_config), if it is not there.
 
 ### Options schema
 
@@ -24,6 +24,7 @@ Builds the full `java` argument vector for a launch — same as `core::run::buil
 {
   "version_id": "1.20.1",
   "fabric_version": null,
+  "quilt_version": null,
   "neoforge_version": null,
   "ram_count": "2G",
   "username": "Steve",
@@ -40,6 +41,8 @@ Builds the full `java` argument vector for a launch — same as `core::run::buil
   "game_path": "~/.minecraft",
   "custom_jvm_args": [],
   "custom_game_args": [],
+  "version_json": null,
+  "client_jar": null,
   "java_path": null,
   "runtime_path": null,
   "logs": false
@@ -48,8 +51,9 @@ Builds the full `java` argument vector for a launch — same as `core::run::buil
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `version_id` | string | — | Version to launch. **Required** — missing → `NULL`, `"missing version_id"`. |
+| `version_id` | string | — | Version to launch. **Required** — missing → `NULL`, `"missing version_id"` — unless `version_json` or `client_jar` is given: see [files given directly](../core/run/command.md#files-given-directly). |
 | `fabric_version` | string or `null` | `null` | Fabric Loader version. |
+| `quilt_version` | string or `null` | `null` | Quilt Loader version. |
 | `neoforge_version` | string or `null` | `null` | NeoForge version. |
 | `ram_count` | string | `"2G"` | Heap size for `-Xmx`. |
 | `username` | string | — | Player name. **Required** — missing → `NULL`, `"missing username"`. |
@@ -66,6 +70,8 @@ Builds the full `java` argument vector for a launch — same as `core::run::buil
 | `game_path` | string | `""` | Game directory. When empty, the current directory is used and a warning is printed to stderr, unless `logs` is `true`. |
 | `custom_jvm_args` | array of strings | `[]` | Extra JVM args. |
 | `custom_game_args` | array of strings | `[]` | Extra game args. |
+| `version_json` | string or `null` | `null` | Version JSON used instead of the installed one. A missing or non-regular file is an error. |
+| `client_jar` | string or `null` | `null` | Client JAR used instead of the installed one; refused with NeoForge. A missing or non-regular file is an error. |
 | `java_path` | string or `null` | `null` | Path to a Java executable (e.g. `/usr/lib/jvm/temurin-21/bin/java`). Becomes `argv[0]`; when absent or empty, the Java installed in `runtime_path` is used, then a fitting Java on the system, else `java` from `PATH`. |
 | `runtime_path` | string or `null` | `null` | Java runtimes directory, see [FFI — Java](java.md). `null` looks for neither installed nor system Java. |
 | `logs` | bool | `false` | If `true`, suppresses informational messages during assembly. |
@@ -95,6 +101,7 @@ NUL-terminated UTF-8 **JSON array of strings** — the same vector the Rust `bui
 - the JSON options string is missing required keys (`version_id`, `username`, `versions_path`, `assets_path`, `libs_path`);
 - the JSON is malformed;
 - the version JSON cannot be read or parsed — same conditions that make the Rust `build_argv` return `Err(String)`. The message is the Rust error string;
+- the log configuration against Log4Shell is missing and cannot be downloaded;
 - the whole call panics.
 
 Message via `rmlib_last_error`.
@@ -134,7 +141,7 @@ else:
     print(" ".join(argv))
 ```
 
-**Network required** only if the version JSON or its libraries need fetching — otherwise it reads the local version JSON. No process is spawned.
+**Network required** only if the version JSON, its libraries or the log configuration against Log4Shell need fetching — otherwise it reads the local version JSON. No process is spawned.
 
 ## `rmlib_build_command`
 

@@ -10,14 +10,14 @@ pub(crate) fn default_auth_dir() -> Result<PathBuf, ConfigError> {
     Ok(paths.auth_pathbuf())
 }
 
-fn resolve_auth_dir(auth_dir: Option<&Path>) -> Result<PathBuf, ProfileError> {
+pub(super) fn resolve_auth_dir(auth_dir: Option<&Path>) -> Result<PathBuf, ProfileError> {
     match auth_dir {
         Some(p) => Ok(musutils::fs::expand(p)),
         None => Ok(default_auth_dir()?),
     }
 }
 
-fn validate_username(username: &str) -> Result<(), ProfileError> {
+pub(super) fn validate_username(username: &str) -> Result<(), ProfileError> {
     let bad = username.is_empty()
         || username == "."
         || username == ".."
@@ -83,6 +83,13 @@ pub fn delete_profile_at(
     username: &str,
 ) -> Result<(), ProfileError> {
     let path = profile_path_at(auth_dir, kind, username)?;
+    // First, or a failure would leave a default without its profile
+    super::accounts::forget_profile(auth_dir, kind, username)?;
+    // Best effort: a damaged file of the skin site must not keep the account
+    #[cfg(feature = "ely")]
+    if kind == ProfileKind::Ely {
+        let _ = crate::extra::ely::skins::unlink_profile_at(auth_dir, username);
+    }
     if path.exists() {
         std::fs::remove_file(&path)?;
     }

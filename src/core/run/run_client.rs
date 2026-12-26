@@ -2,6 +2,8 @@ use std::process::ExitStatus;
 
 use crate::core::run::GameStream;
 use crate::core::run::game_handle::spawn_client_with;
+use crate::core::run::launch_files::load_launch;
+use crate::core::run::log_config::prepare_log_config;
 use crate::core::run::{LaunchExtras, LaunchOptions, build_argv_with};
 use std::path::Path;
 use tokio::io::AsyncWriteExt;
@@ -22,6 +24,7 @@ pub async fn run_client_with(
     opts: &LaunchOptions,
     extras: &LaunchExtras,
 ) -> Result<ExitStatus, String> {
+    prepare_log_config(opts).await?;
     let argv = build_argv_with(opts, extras, false)?;
     print_launch_info(opts, java_of(&argv, extras));
     println!(
@@ -64,6 +67,7 @@ pub async fn run_client_to_log_with(
             .await
             .map_err(|e| format!("could not create log directory: {e}"))?;
     }
+    prepare_log_config(opts).await?;
     let argv = build_argv_with(opts, extras, false)?;
     print_launch_info(opts, java_of(&argv, extras));
     let game = spawn_client_with(opts, extras, true).await?;
@@ -107,24 +111,18 @@ fn print_launch_info(opts: &LaunchOptions, java: &str) {
     let info = Status::Inf.as_colored_str();
     eprintln!("{}: launch configuration", Status::Task.as_colored_str());
     eprintln!("{info}: Minecraft version: {}", opts.version_id);
-    let metadata = std::path::Path::new(&opts.versions_path)
-        .join(&opts.version_id)
-        .join(format!("{}.json", opts.version_id));
-    let client_id = std::fs::read(&metadata)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-        .and_then(|json| {
-            json.get("jar")
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_owned)
-        })
-        .unwrap_or_else(|| opts.version_id.clone());
-    let client_jar = std::path::Path::new(&opts.versions_path)
-        .join(&client_id)
-        .join(format!("{client_id}.jar"));
-    eprintln!("{info}: version metadata: {}", metadata.display());
-    eprintln!("{info}: client ID: {client_id}");
-    eprintln!("{info}: client JAR: {}", client_jar.display());
+    // The command was built from them, so they load
+    if let Ok((paths, _)) = load_launch(opts, true) {
+        // A JAR given directly is not named after a version
+        let client_id = match &opts.client_jar {
+            Some(_) => None,
+            None => paths.client_jar.file_stem().and_then(|name| name.to_str()),
+        };
+        let client_id = client_id.unwrap_or(&opts.version_id);
+        eprintln!("{info}: version metadata: {}", paths.version_json.display());
+        eprintln!("{info}: client ID: {client_id}");
+        eprintln!("{info}: client JAR: {}", paths.client_jar.display());
+    }
     eprintln!(
         "{info}: profile: {}",
         opts.profile_name
@@ -166,6 +164,10 @@ fn print_launch_info(opts: &LaunchOptions, java: &str) {
     eprintln!(
         "{info}: Fabric Loader: {}",
         opts.fabric_version.as_deref().unwrap_or("none")
+    );
+    eprintln!(
+        "{info}: Quilt Loader: {}",
+        opts.quilt_version.as_deref().unwrap_or("none")
     );
     eprintln!(
         "{info}: NeoForge: {}",

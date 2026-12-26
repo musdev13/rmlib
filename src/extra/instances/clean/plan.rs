@@ -360,6 +360,11 @@ impl Planner {
             components.insert(required.component);
             majors.insert(required.major);
         }
+        #[cfg(feature = "server")]
+        for required in &context.refs.server_java {
+            components.insert(required.component.clone());
+            majors.insert(required.major);
+        }
         let chosen: Vec<PathBuf> = context
             .refs
             .java
@@ -402,7 +407,14 @@ pub(super) fn plan(instances: &Instances, dirs: &CleanDirs, options: &CleanOptio
         auth: resolved(&dirs.auth),
     };
     let shared = [&dirs.versions, &dirs.libs, &dirs.assets, &dirs.runtime];
-    let protected = [resolved(instances.root()), dirs.auth.clone()];
+    let protected = [
+        Some(resolved(instances.root())),
+        Some(dirs.auth.clone()),
+        #[cfg(feature = "server")]
+        crate::core::config::get_servers_path()
+            .ok()
+            .map(|path| resolved(&musutils::fs::expand(path))),
+    ];
     let mut usable = [false; 4];
     let users: [&[CleanCategory]; 4] = [
         &[Versions, LoaderProfiles],
@@ -416,7 +428,7 @@ pub(super) fn plan(instances: &Instances, dirs: &CleanDirs, options: &CleanOptio
             .enumerate()
             .filter(|(j, _)| *j != i)
             .map(|(_, d)| (*d).clone())
-            .chain(protected.iter().cloned())
+            .chain(protected.iter().flatten().cloned())
             .collect();
         match unsafe_root(given[i], dir, &others) {
             Some(reason) => {
@@ -435,6 +447,10 @@ pub(super) fn plan(instances: &Instances, dirs: &CleanDirs, options: &CleanOptio
                 planner.refuse(category, format!("an instance cannot be read: {reason}"));
             }
         }
+    }
+    #[cfg(feature = "server")]
+    if let Some(reason) = refs.unreadable_servers.first() {
+        planner.refuse(Java, format!("a server cannot be read: {reason}"));
     }
     let installed = Installed::read(&dirs.versions, &refs.version_dirs);
     if let Some(reason) = installed.broken_versions.first() {
@@ -489,7 +505,7 @@ pub(super) fn plan(instances: &Instances, dirs: &CleanDirs, options: &CleanOptio
         planner.versions(&context);
     }
     if usable[1] && !planner.refused(Libraries) {
-        for loader in [None, Some("fabric"), Some("neoforge")] {
+        for loader in [None, Some("fabric"), Some("quilt"), Some("neoforge")] {
             planner.library_tree(&context, loader);
         }
     }

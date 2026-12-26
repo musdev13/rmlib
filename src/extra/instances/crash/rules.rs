@@ -3,12 +3,14 @@
 use super::analyze::{Confidence, CrashCause, CrashContext, Finding, shorten};
 
 /// Ids that are the game or the platform, not mods.
-const PLATFORM: [&str; 9] = [
+const PLATFORM: [&str; 11] = [
     "minecraft",
     "neoforge",
     "forge",
     "fabricloader",
     "fabric-loader",
+    "quilt_loader",
+    "quilt-loader",
     "java",
     "fml",
     "javafml",
@@ -42,8 +44,10 @@ pub(super) fn detect_game(lines: &[&str], context: &mut CrashContext) {
             if context.minecraft.is_none() {
                 context.minecraft = words.next().map(str::to_string);
             }
-            if rest.contains("Fabric Loader") && context.loader.is_none() {
-                context.loader = Some("fabric".into());
+            for (name, id) in [("Fabric Loader", "fabric"), ("Quilt Loader", "quilt")] {
+                if rest.contains(name) && context.loader.is_none() {
+                    context.loader = Some(id.into());
+                }
             }
         }
         if context.loader.is_none()
@@ -84,6 +88,7 @@ fn is_platform_jar(jar: &str) -> bool {
         "server",
         "minecraft",
         "fabric-loader",
+        "quilt-loader",
         "neoforge",
         "forge-",
         "fmlcore",
@@ -269,8 +274,12 @@ impl<'a> Rules<'a> {
         if !is_id(id) {
             return None;
         }
-        // The id mods use for Fabric API is not always its project name
-        let slug = if id == "fabric" { "fabric-api" } else { id };
+        // The ids mods use for these are not always their project names
+        let slug = match id {
+            "fabric" => "fabric-api",
+            "quilted_fabric_api" => "qvIfYCYJ",
+            _ => id,
+        };
         let mut command = format!("rml modrinth install {slug}{}", self.game_path());
         if let Some(version) = self.context.minecraft.as_deref().filter(|v| {
             v.chars()
@@ -481,15 +490,26 @@ impl<'a> Rules<'a> {
                     "get the release of the mod for this Minecraft version, or disable it",
                     command,
                 );
-            } else if dependency == "fabricloader" || dependency == "fabric-loader" {
-                let command = self.edit("--fabric");
+            } else if dependency == "quilt_loader"
+                || dependency == "fabricloader"
+                || dependency == "fabric-loader"
+            {
+                // Quilt stands in for the Fabric Loader
+                let quilt =
+                    dependency == "quilt_loader" || self.context.loader.as_deref() == Some("quilt");
+                let (name, flag) = if quilt {
+                    ("Quilt", "--quilt")
+                } else {
+                    ("Fabric", "--fabric")
+                };
+                let command = self.edit(flag);
                 self.add(
                     CrashCause::IncompatibleMods,
                     Confidence::High,
                     line,
-                    format!("mod {id} needs another Fabric Loader version"),
+                    format!("mod {id} needs another {name} Loader version"),
                     mods,
-                    "use the latest Fabric Loader",
+                    format!("use the latest {name} Loader"),
                     command,
                 );
             } else if breaks || wrong {
@@ -764,18 +784,23 @@ impl<'a> Rules<'a> {
     }
 
     fn wrong_loader(&mut self) {
+        // Quilt runs mods of both
+        let quilt = self.context.loader.as_deref() == Some("quilt");
+        let related = [
+            "is a fabric mod",
+            "is a quilt mod",
+            "is for fabric",
+            "brokenfile.fabric",
+        ];
         for (i, line) in self.lines.iter().enumerate() {
             let foreign = [
-                "is a fabric mod",
-                "is a quilt mod",
-                "is for fabric",
                 "is for forge",
                 "is for minecraft forge",
-                "brokenfile.fabric",
                 "brokenfile.minecraft_forge",
                 "is for an older version of neoforge",
             ]
             .iter()
+            .chain(related.iter().filter(|_| !quilt))
             .any(|m| contains_ci(line, m))
                 // Only about a file, not any sentence with these words
                 && (contains_ci(line, ".jar") || contains_ci(line, "cannot be loaded"));
@@ -844,11 +869,13 @@ impl<'a> Rules<'a> {
             ("net/minecraftforge/", "Forge"),
             ("net/neoforged/", "NeoForge"),
             ("net/fabricmc/", "Fabric"),
+            ("org/quiltmc/", "Quilt"),
         ] {
             let native = match belongs {
                 "Forge" => loader == Some("neoforge") && old_neoforge,
                 "NeoForge" => loader == Some("neoforge"),
-                _ => loader == Some("fabric"),
+                "Quilt" => loader == Some("quilt"),
+                _ => matches!(loader, Some("fabric" | "quilt")),
             };
             if native {
                 continue;

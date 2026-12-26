@@ -101,10 +101,10 @@ The parsed version and mod loader JSONs, plus the fields a launch needs from the
 | Field | Meaning |
 |---|---|
 | `version_json` | The version's `versions/<id>/<id>.json` parsed as JSON. |
-| `modloader_json` | The mod loader profile JSON (`fabric` / `neoforge`), if one was requested. |
+| `modloader_json` | The mod loader profile JSON (`fabric` / `quilt` / `neoforge`), if one was requested. |
 | `main_class` | The Java main class to launch. Takes the mod loader profile's `mainClass` if present, otherwise the version's. |
 | `asset_index_name` | The `assetIndex.id` field, or `"legacy"` if absent. |
-| `loader_libs_path` | The libraries directory the mod loader's libraries live in. `libs` for vanilla, `libs/modloaders/fabric` for Fabric, `libs/modloaders/neoforge` for NeoForge. |
+| `loader_libs_path` | The libraries directory the mod loader's libraries live in. `libs` for vanilla, `libs/modloaders/fabric` for Fabric, `libs/modloaders/quilt` for Quilt, `libs/modloaders/neoforge` for NeoForge. |
 
 ## `load_version_data`
 
@@ -132,12 +132,24 @@ Reads the version JSON, optionally reads a mod loader profile JSON, and returns 
 
 `fabric_version` and `neoforge_version` are independent — if both are `Some`, only the Fabric profile is loaded (the caller is expected to pass exactly one). The launcher's CLI enforces `conflicts_with` between them.
 
+Quilt has a function of its own, which reads `versions/modloaders/quilt/<version_id>/<quilt_version>.json`:
+
+```rust
+pub fn load_quilt_version_data(
+    version_id: &str,
+    quilt_version: &str,
+    paths: &LaunchPaths,
+    logs: bool,
+) -> Result<VersionData, String>
+```
+
 ### Mod loader profile resolution
 
 | Case | `modloader_json` | `main_class` source | `loader_libs_path` |
 |---|---|---|---|
 | No mod loader | `None` | `version_json.mainClass` | `paths.libs` |
 | `fabric_version` given, profile exists | `Some(fabric profile)` | `fabric profile.mainClass` | `paths.libs/modloaders/fabric` |
+| `quilt_version` given, profile exists | `Some(quilt profile)` | `quilt profile.mainClass` | `paths.libs/modloaders/quilt` |
 | `neoforge_version` given, profile exists | `Some(neoforge profile)` | `neoforge profile.mainClass` | `paths.libs/modloaders/neoforge` |
 
 A requested profile that is missing is an error: the vanilla game would drop the blocks and items of mods from a world.
@@ -145,7 +157,7 @@ A requested profile that is missing is an error: the vanilla game would drop the
 ### Returns
 
 - `Ok(VersionData)` — everything parsed.
-- `Err(String)` — `failed to read client json: ...` (the version JSON is missing or unreadable), or `failed to parse client json: ...`, or `missing mainClass inside json` (no `mainClass` field in either the profile or the version JSON), or `Fabric <version> is not installed for <version_id>: no <path>` (the same for NeoForge).
+- `Err(String)` — `failed to read client json: ...` (the version JSON is missing or unreadable), or `failed to parse client json: ...`, or `missing mainClass inside json` (no `mainClass` field in either the profile or the version JSON), or `Fabric <version> is not installed for <version_id>: no <path>` (the same for Quilt and NeoForge).
 
 ```rust
 use rmlib::core::run::{prepare_paths, load_version_data};

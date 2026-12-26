@@ -13,10 +13,11 @@ The crate is **modular** — `core` is always available; each additional area un
 - **`core`** — version fetching, installation (client JAR, libraries, assets, natives), path configuration, command assembly and game launch.
 - **`ely`** — Ely.by authentication (`login`), `authlib-injector` patch installation (`install_patch`), and a local beta skin proxy (`start_beta_proxy`).
 - **`fabric`** — Fabric Loader version listing and installation.
+- **`quilt`** — Quilt Loader version listing and installation.
 - **`neoforge`** — NeoForge version listing and installation.
 - **`ffi`** — C ABI exports (`rmlib_*`) and a `cdylib` for use from Python, C/C++, Go, Node.js, and any other language with C FFI support.
 
-`default = ["core", "ely", "fabric", "neoforge"]`.
+`default = ["core", "ely", "fabric", "quilt", "neoforge"]`.
 
 ## Installation
 
@@ -125,7 +126,8 @@ A convenience `Makefile` is provided:
 make test          # cargo test with default features
 make test-ffi      # cargo test --features ffi (needed for tests/ffi.rs)
 make lint          # fmt-check + clippy + clippy-ffi
-make check         # test + test-ffi + lint + docs-check
+make quick T=worlds  # fmt-check + clippy + only the tests matching T
+make check         # all-features tests + lint + docs-check
 make build-ffi     # cdylib with FFI exports
 make dist          # build-ffi + copy into dist/
 make docs          # build the MkDocs site

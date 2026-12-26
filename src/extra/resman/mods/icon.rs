@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use super::error::ModError;
 
 pub fn icons_dir() -> PathBuf {
-    musutils::fs::config::config_dir("rml").join("icons/mods")
+    musutils::fs::config::cache_dir("rml").join("icons/mods")
 }
 
 pub fn save_icon(id: &str, bytes: &[u8]) -> Result<PathBuf, ModError> {

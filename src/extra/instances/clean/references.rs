@@ -23,6 +23,12 @@ pub(super) struct InstanceRefs {
     pub version_dirs: BTreeSet<PathBuf>,
     /// Why the instances are not fully known.
     pub unreadable: Vec<String>,
+    /// The Java that servers run on, beside that chosen in `java`.
+    #[cfg(feature = "server")]
+    pub server_java: Vec<crate::core::java::JavaRequirement>,
+    /// The same for servers, which need nothing else.
+    #[cfg(feature = "server")]
+    pub unreadable_servers: Vec<String>,
 }
 
 impl InstanceRefs {
@@ -46,7 +52,11 @@ impl InstanceRefs {
         let Some(version) = config.version_id else {
             return;
         };
-        for (loader, release) in [("fabric", config.fabric), ("neoforge", config.neoforge)] {
+        for (loader, release) in [
+            ("fabric", config.fabric),
+            ("quilt", config.quilt),
+            ("neoforge", config.neoforge),
+        ] {
             if let Some(release) = release {
                 let release = (release != "latest").then_some(release);
                 self.loaders.insert((loader, version.clone(), release));
@@ -81,7 +91,33 @@ impl InstanceRefs {
                 Err(e) => refs.unreadable.push(format!("{}: {e}", file.display())),
             }
         }
+        #[cfg(feature = "server")]
+        refs.servers();
         refs
+    }
+
+    #[cfg(feature = "server")]
+    fn servers(&mut self) {
+        use crate::core::config::{configured_servers_path, get_servers_path};
+        // With another directory for this run, the configured servers still need theirs
+        let mut roots = BTreeSet::new();
+        for path in [get_servers_path(), configured_servers_path()] {
+            match path {
+                Ok(path) => {
+                    roots.insert(musutils::fs::expand(path));
+                }
+                Err(e) => self.unreadable_servers.push(format!("paths.json: {e}")),
+            }
+        }
+        for root in roots {
+            match crate::extra::server::java_in_use(&root) {
+                Ok((chosen, required)) => {
+                    self.java.extend(chosen);
+                    self.server_java.extend(required);
+                }
+                Err(e) => self.unreadable_servers.push(e.to_string()),
+            }
+        }
     }
 
     /// Adds the `rml.json` of every instance of `root` to `files`.
@@ -239,7 +275,7 @@ impl Installed {
             (shared && !linked).then(|| path.to_path_buf())
         };
         let mut found: BTreeMap<PathBuf, (&'static str, String, String)> = BTreeMap::new();
-        for loader in ["fabric", "neoforge"] {
+        for loader in ["fabric", "quilt", "neoforge"] {
             for (game, _) in list(&loaders.join(loader), &mut broken) {
                 let minecraft = name(&game).to_string();
                 // Left by the NeoForge installer
@@ -247,7 +283,7 @@ impl Installed {
                     continue;
                 }
                 for (path, _) in list(&game, &mut broken) {
-                    let (file, release) = if loader == "fabric" {
+                    let (file, release) = if loader != "neoforge" {
                         let Some(release) = name(&path).strip_suffix(".json") else {
                             continue;
                         };

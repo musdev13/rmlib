@@ -207,7 +207,7 @@ pub enum ErrorType {
 }
 ```
 
-Functions that can fail return `ErrorType`. It is also the error type of [`core::version::install`](version-install.md), [`extra::fabric`](../extra/fabric.md) and [`extra::neoforge`](../extra/neoforge.md).
+Functions that can fail return `ErrorType`. It is also the error type of [`core::version::install`](version-install.md), [`extra::fabric`](../extra/fabric.md), [`extra::quilt`](../extra/quilt.md) and [`extra::neoforge`](../extra/neoforge.md).
 
 | Variant | Cause |
 |---|---|
@@ -223,6 +223,10 @@ Functions that can fail return `ErrorType`. It is also the error type of [`core:
 | `Java(_)` | Java could not be installed: no build for this platform, a failed download, a broken runtime manifest, or `runtime_path` could not be read. |
 
 Implements `Display`, `Error` (with `source()` returning the inner error for `Http`, `Io`, `Json` and `Config`), `From<HttpError>`, `From<std::io::Error>`, `From<serde_json::Error>` and `From<ConfigError>`.
+
+## `remove_version`
+
+`remove_version(versions, id)` removes an installed version and the loader profiles installed for it; libraries and assets are shared and stay. It refuses anything that is not a plain name (`InvalidData`), and a directory without `<id>.json` or a link (`NotFound`). It does not ask about instances: `Instances::version_users(id)` names those set to the version.
 
 ## See also
 

@@ -171,7 +171,7 @@ pub fn icons_dir() -> PathBuf
 pub fn save_icon(key: &str, bytes: &[u8]) -> Result<PathBuf, RpError>
 ```
 
-Icons (`pack.png`) are written to `std::env::temp_dir()/rmlib_icons/<key>.png`.
+Icons (`pack.png`) are written to the OS cache directory under `rml/icons/resourcepacks/<key>.png`.
 
 ## Errors
 
@@ -186,8 +186,14 @@ pub enum RpError {
 }
 ```
 
+To upgrade the resource packs of an instance from Modrinth, see [snapshots and upgrades](instances-snapshots.md#resource-packs-and-shaders).
+
 ## See also
 
 - [resman](resman.md)
 - [resman::mods](resman-mods.md)
 - [FFI — resman::resourcepacks](../ffi/resman-resourcepacks.md)
+
+## Adding files
+
+`resourcepacks::add(source, dir)` copies a `.zip` into a resource pack directory, like [`mods::add`](resman-mods.md).

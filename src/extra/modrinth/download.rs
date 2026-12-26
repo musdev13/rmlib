@@ -79,6 +79,7 @@ mod tests {
             retries: 2,
             backoff: Duration::from_millis(1),
             sync: true,
+            bytes: None,
         }
     }
 

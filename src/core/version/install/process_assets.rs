@@ -3,6 +3,7 @@ use std::fs;
 use std::path::Path;
 
 use crate::core::download::{Job, batch};
+use crate::core::log4j::log_config;
 use musutils::http::HttpError;
 
 use crate::core::run::legacy_assets::LegacyAssets;
@@ -57,6 +58,7 @@ pub(crate) async fn process_assets_reporting(
             url: index_url.to_string(),
             path: index_file_path.clone(),
             sha1: index_sha1.map(str::to_string),
+            size: asset_index_obj.and_then(|i| i["size"].as_u64()),
         };
         batch(vec![job], 1, |_, _, _| {}).await?;
     }
@@ -115,7 +117,20 @@ pub(crate) async fn process_assets_reporting(
             url: final_url,
             path: object_file_path,
             sha1: Some(hash.to_string()),
+            size: desc["size"].as_u64(),
         });
+    }
+
+    if let Some(config) = log_config(version_json, None) {
+        let path = config.path(assets_path);
+        if !(soft && super::cached(&path, Some(config.sha1)).await) {
+            jobs.push(Job {
+                url: config.url.to_string(),
+                path,
+                sha1: Some(config.sha1.to_string()),
+                size: None,
+            });
+        }
     }
 
     let downloaded = batch(jobs, aassets, on_progress).await;

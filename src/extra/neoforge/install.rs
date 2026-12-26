@@ -1,28 +1,11 @@
-use std::collections::VecDeque;
-use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitStatus, Stdio};
+use std::process::Command;
 
 use crate::core::version::install::InstallOptions;
 use crate::core::version::{ErrorType, with_path};
-
-#[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
-pub(crate) const MAVEN_URL: &str = "https://maven.neoforged.net/releases";
-/// How much of the installer log goes into the error.
-const TAIL_LINES: usize = 40;
-const TAIL_LINE_BYTES: usize = 500;
-
-/// Where the output of the NeoForge installer goes. Its end is part of the error either way.
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum InstallerOutput {
-    /// To the launcher's stderr.
-    Stderr,
-    /// Nowhere.
-    #[cfg_attr(not(feature = "instances"), allow(dead_code))]
-    Silent,
-}
+use crate::extra::neoforge_meta::{
+    InstallerOutput, MAVEN_URL, installer_url, is_forge_named, run_and_collect,
+};
 
 pub async fn install(
     version_id: String,
@@ -133,11 +116,6 @@ pub(crate) async fn install_loader(
     )
 }
 
-// NeoForge for 1.20.1 still has the names of Forge
-fn is_forge_named(neoforge_version: &str) -> bool {
-    neoforge_version.starts_with("1.20.1-47.1.")
-}
-
 fn installed_version_id(neoforge_version: &str) -> String {
     if is_forge_named(neoforge_version) {
         neoforge_version.replacen('-', "-forge-", 1)
@@ -153,14 +131,7 @@ async fn run_installer(
     maven_url: &str,
     output: InstallerOutput,
 ) -> Result<(), ErrorType> {
-    let artifact = if is_forge_named(neoforge_version) {
-        "forge"
-    } else {
-        "neoforge"
-    };
-    let installer_url = format!(
-        "{maven_url}/net/neoforged/{artifact}/{neoforge_version}/{artifact}-{neoforge_version}-installer.jar"
-    );
+    let installer_url = installer_url(maven_url, neoforge_version);
 
     let installer_filename = format!("neoforge-{}-installer.jar", neoforge_version);
     let installer_path = temp_dir.join(&installer_filename);
@@ -182,65 +153,6 @@ async fn run_installer(
         .arg("--install-client")
         .arg("./fakemc");
     run_and_collect(command, output).await
-}
-
-async fn run_and_collect(command: Command, output: InstallerOutput) -> Result<(), ErrorType> {
-    let (status, tail) = tokio::task::spawn_blocking(move || run_captured(command, output))
-        .await
-        .map_err(|e| ErrorType::Installer(e.to_string()))?
-        .map_err(|e| ErrorType::Installer(format!("failed to execute java process: {e}")))?;
-
-    if !status.success() {
-        let mut message = format!("NeoForge installer exited with status: {status}");
-        if !tail.is_empty() {
-            message.push_str("\nlast lines of its output:\n");
-            message.push_str(&tail);
-        }
-        return Err(ErrorType::Installer(message));
-    }
-    Ok(())
-}
-
-/// Runs the command with stdout and stderr in one pipe and keeps the last lines.
-fn run_captured(
-    mut command: Command,
-    output: InstallerOutput,
-) -> std::io::Result<(ExitStatus, String)> {
-    let (reader, writer) = std::io::pipe()?;
-    command
-        .stdin(Stdio::null())
-        .stdout(writer.try_clone()?)
-        .stderr(writer);
-    // Otherwise a launcher without a console, like a GUI, opens a console window for java.exe
-    #[cfg(windows)]
-    std::os::windows::process::CommandExt::creation_flags(&mut command, CREATE_NO_WINDOW);
-    let mut child = command.spawn()?;
-    // The command holds the write ends: reading would never end
-    drop(command);
-
-    let mut reader = BufReader::new(reader);
-    let mut tail = VecDeque::with_capacity(TAIL_LINES);
-    let mut line = Vec::new();
-    loop {
-        line.clear();
-        match reader.read_until(b'\n', &mut line) {
-            Ok(0) | Err(_) => break,
-            Ok(_) => {}
-        }
-        if let InstallerOutput::Stderr = output {
-            // Not `eprintln!`: a closed stderr must not stop the reading
-            let _ = std::io::stderr().write_all(&line);
-        }
-        if tail.len() == TAIL_LINES {
-            tail.pop_front();
-        }
-        line.truncate(TAIL_LINE_BYTES);
-        tail.push_back(String::from_utf8_lossy(&line).trim_end().to_string());
-    }
-    // A failed read must not leave the installer blocked on a full pipe
-    drop(reader);
-    let status = child.wait()?;
-    Ok((status, Vec::from(tail).join("\n")))
 }
 
 fn installed_java(versions_path: &Path, version_id: &str) -> Option<PathBuf> {
@@ -302,55 +214,16 @@ mod tests {
 
     #[cfg(unix)]
     use super::install_loader;
-    use super::{
-        InstallerOutput, TAIL_LINES, failed_downloads, installer_error, move_installed_files,
-        run_and_collect,
-    };
+    use super::{failed_downloads, installer_error, move_installed_files};
     use crate::core::version::ErrorType;
+    #[cfg(unix)]
+    use crate::extra::neoforge_meta::InstallerOutput;
 
     fn temp_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("rmlib_{name}_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
-    }
-
-    fn shell(script: &str) -> Vec<String> {
-        if cfg!(windows) {
-            vec!["cmd".into(), "/C".into(), script.into()]
-        } else {
-            vec!["sh".into(), "-c".into(), script.into()]
-        }
-    }
-
-    fn command(script: &str) -> std::process::Command {
-        let argv = shell(script);
-        let mut command = std::process::Command::new(&argv[0]);
-        command.args(&argv[1..]).current_dir(std::env::temp_dir());
-        command
-    }
-
-    #[tokio::test]
-    async fn a_failed_installer_returns_its_last_lines() {
-        let message = async |script: &str| {
-            let err = run_and_collect(command(script), InstallerOutput::Stderr)
-                .await
-                .unwrap_err();
-            assert!(matches!(err, ErrorType::Installer(_)), "got: {err}");
-            err.to_string()
-        };
-        let lines: String = (1..=TAIL_LINES + 2)
-            .map(|n| format!("echo line{n}.&& "))
-            .collect();
-        let stdout = message(&(lines + "exit 3")).await;
-        assert!(stdout.contains("exited with status"), "got: {stdout}");
-        let last = format!("line{}.", TAIL_LINES + 2);
-        assert!(stdout.contains(&last), "got: {stdout}");
-        assert!(!stdout.contains("line1."), "got: {stdout}");
-        let stderr = message("echo reason>&2&& exit 3").await;
-        assert!(stderr.contains("reason"), "got: {stderr}");
-        let ok = run_and_collect(command("exit 0"), InstallerOutput::Silent).await;
-        assert!(ok.is_ok());
     }
 
     #[test]

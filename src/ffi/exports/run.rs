@@ -14,9 +14,25 @@ pub(super) fn parse_run_options(v: &Value) -> Result<(LaunchOptions, bool), Stri
             musutils::types::Status::Warn.as_colored_str()
         );
     }
+    let version_id = get_str_field(v, "version_id");
+    let version_json = get_str_field(v, "version_json");
+    let client_jar = get_str_field(v, "client_jar");
+    let (version_id, version_json, client_jar) = if version_json.is_some() || client_jar.is_some() {
+        let files = crate::core::run::launch_files(
+            version_id.as_deref(),
+            version_json.as_deref(),
+            client_jar.as_deref(),
+        )?;
+        (files.version_id, files.version_json, files.client_jar)
+    } else {
+        (version_id.ok_or("missing version_id")?, None, None)
+    };
     let opts = LaunchOptions {
-        version_id: get_str_field(v, "version_id").ok_or("missing version_id")?,
+        version_id,
+        version_json,
+        client_jar,
         fabric_version: get_str_field(v, "fabric_version"),
+        quilt_version: get_str_field(v, "quilt_version"),
         neoforge_version: get_str_field(v, "neoforge_version"),
         ram_count: get_str_field(v, "ram_count").unwrap_or_else(|| "2G".to_string()),
         username: get_str_field(v, "username").ok_or("missing username")?,
@@ -75,6 +91,7 @@ pub unsafe extern "C" fn rmlib_build_argv(opts_json: *const c_char) -> *mut c_ch
     catch_cstr(|| {
         let v = parse_json_arg(opts_json)?;
         let (opts, logs) = parse_run_options(&v)?;
+        block_on(crate::core::run::prepare_log_config(&opts))?;
         let argv = crate::core::run::build_argv(&opts, logs)?;
         json_out(&argv)
     })
@@ -86,6 +103,7 @@ pub unsafe extern "C" fn rmlib_build_command(opts_json: *const c_char) -> *mut c
     catch_cstr(|| {
         let v = parse_json_arg(opts_json)?;
         let (opts, logs) = parse_run_options(&v)?;
+        block_on(crate::core::run::prepare_log_config(&opts))?;
         let s = crate::core::run::build_command(&opts, logs)?;
         Ok(string_to_c(s))
     })
@@ -94,4 +112,14 @@ pub unsafe extern "C" fn rmlib_build_command(opts_json: *const c_char) -> *mut c
 fn omitted_spawn_dir() {
     let json = serde_json::json!({"version_id":"1","username":"Test","versions_path":"v","libs_path":"l","assets_path":"a","game_path":"game"});
     assert!(parse_run_options(&json).unwrap().0.spawn_path.is_none());
+}
+
+#[test]
+fn files_name_the_version_and_become_absolute() {
+    let mut json = serde_json::json!({"username":"Test","versions_path":"v","libs_path":"l","assets_path":"a","client_jar":"Cargo.toml","version_id":"1"});
+    let opts = parse_run_options(&json).unwrap().0;
+    assert!(std::path::Path::new(&opts.client_jar.unwrap()).is_absolute());
+    assert_eq!(opts.version_json, None);
+    json["version_json"] = "none.json".into();
+    assert!(parse_run_options(&json).unwrap_err().contains("none.json"));
 }

@@ -8,7 +8,9 @@ use serde::{Deserialize, Serialize};
 use super::archive::{self, Manifest, Tree};
 use super::error::WorldError;
 use super::in_use::in_use;
+use super::progress::{Work, WorldProgress};
 use super::recover::{BACKUPS_LOCK, PARTIAL, busy};
+use crate::core::cancellation::CancellationToken;
 #[cfg(feature = "instances")]
 use crate::extra::instances::Instance;
 
@@ -28,6 +30,8 @@ pub enum BackupReason {
     Launch,
     /// Before a restore replaced the world.
     Restore,
+    /// Before a server changed its version.
+    Update,
 }
 
 impl BackupReason {
@@ -36,6 +40,7 @@ impl BackupReason {
             BackupReason::Manual => "manual",
             BackupReason::Launch => "launch",
             BackupReason::Restore => "restore",
+            BackupReason::Update => "update",
         }
     }
 }
@@ -61,7 +66,7 @@ pub struct WorldInfo {
     pub backups: usize,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct BackupInfo {
     /// `YYYYMMDD-HHMMSS` in UTC, with a suffix when taken.
@@ -76,10 +81,15 @@ pub struct BackupInfo {
     pub skipped: Vec<PathBuf>,
 }
 
-/// The worlds of one game directory.
+/// The worlds of one game directory, or of one server.
 #[derive(Debug, Clone)]
 pub struct Worlds {
     dir: PathBuf,
+    /// Where the world folders are.
+    saves: PathBuf,
+    /// Whether the Nether and the End of a world may be in folders beside it, as
+    /// servers made from Bukkit have them. In a game they would be other worlds.
+    pub(super) siblings: bool,
 }
 
 /// An existing world is named as its folder is: any one path component.
@@ -147,8 +157,24 @@ fn directories(dir: &Path) -> Result<Vec<String>, WorldError> {
 impl Worlds {
     /// The worlds in `<game_dir>/saves`.
     pub fn at(game_dir: impl Into<PathBuf>) -> Self {
+        let dir = game_dir.into();
+        let saves = dir.join("saves");
         Self {
-            dir: game_dir.into(),
+            dir,
+            saves,
+            siblings: false,
+        }
+    }
+
+    /// The worlds of a server, which are folders of its directory. The backups are
+    /// in the same place under it as for a game directory. What servers made from
+    /// Bukkit keep in `<world>_nether` and `<world>_the_end` is part of the world.
+    pub fn server(server_dir: impl Into<PathBuf>) -> Self {
+        let dir = server_dir.into();
+        Self {
+            saves: dir.clone(),
+            dir,
+            siblings: true,
         }
     }
 
@@ -158,7 +184,7 @@ impl Worlds {
     }
 
     pub(super) fn saves(&self) -> PathBuf {
-        self.dir.join("saves")
+        self.saves.clone()
     }
 
     pub(super) fn backups_root(&self) -> PathBuf {
@@ -179,6 +205,15 @@ impl Worlds {
             let world = saves.join(name);
             world.join("level.dat").is_file() || world.join("level.dat_old").is_file()
         });
+        if self.siblings {
+            let all = names.clone();
+            names.retain(|name| {
+                !archive::SIBLINGS.iter().any(|(suffix, _)| {
+                    name.strip_suffix(suffix)
+                        .is_some_and(|world| all.iter().any(|other| other == world))
+                })
+            });
+        }
         Ok(names)
     }
 
@@ -193,7 +228,7 @@ impl Worlds {
             .map(|name| {
                 let path = self.saves().join(&name);
                 Ok(WorldInfo {
-                    size: Tree::read(&path)?.bytes(),
+                    size: self.tree(&path)?.bytes(),
                     modified: std::fs::metadata(path.join("level.dat"))
                         .and_then(|m| m.modified())
                         .ok(),
@@ -243,6 +278,10 @@ impl Worlds {
         Ok(found.into_iter().map(|(_, info)| info).collect())
     }
 
+    pub(super) fn tree(&self, world: &Path) -> Result<Tree, WorldError> {
+        Tree::read(world, self.siblings)
+    }
+
     fn existing(&self, world: &str) -> Result<PathBuf, WorldError> {
         check_name(world)?;
         let path = self.saves().join(world);
@@ -255,12 +294,38 @@ impl Worlds {
 
     /// Writes a new archive and reads it back before it gets its name.
     pub fn backup(&self, world: &str, options: &BackupOptions) -> Result<BackupInfo, WorldError> {
-        let path = self.existing(world)?;
+        self.existing(world)?;
+        self.backup_what_is_there(world, options, &Work::silent())
+    }
+
+    /// [`Worlds::backup`] with progress and cancellation.
+    pub fn backup_with_cancel(
+        &self,
+        world: &str,
+        options: &BackupOptions,
+        cancellation: &CancellationToken,
+        on_progress: impl Fn(WorldProgress),
+    ) -> Result<BackupInfo, WorldError> {
+        self.existing(world)?;
+        self.backup_what_is_there(world, options, &Work::new(cancellation, &on_progress))
+    }
+
+    /// Also when the world is gone and only the folders beside it are left.
+    pub(super) fn backup_what_is_there(
+        &self,
+        world: &str,
+        options: &BackupOptions,
+        work: &Work<'_>,
+    ) -> Result<BackupInfo, WorldError> {
+        let path = self.saves().join(world);
         if !options.force && in_use(&path) {
             return Err(WorldError::InUse(world.to_string()));
         }
-        let tree = Tree::read(&path)?;
+        let tree = self.tree(&path)?;
         let dir = self.backup_dir(world)?;
+        // No check of free space: the archive is smaller than the world by an unknown
+        // amount, so a disk that is really full is told by the write
+        work.expect(tree.bytes().saturating_mul(2));
         std::fs::create_dir_all(&dir).map_err(WorldError::io(&dir))?;
         // Keeps `recover` of another process off the partial file
         let _busy = busy(&self.backups_root().join(BACKUPS_LOCK));
@@ -274,17 +339,17 @@ impl Worlds {
             .tempfile_in(&dir)
             .map_err(WorldError::io(&dir))?;
         let temp = partial.path().to_path_buf();
-        archive::write(&path, &tree, &manifest, partial.as_file_mut(), &temp)?;
+        archive::write(&tree, &manifest, partial.as_file_mut(), &temp, work)?;
         partial
             .as_file()
             .sync_all()
             .map_err(WorldError::io(&temp))?;
-        archive::check(&temp, None)?;
+        archive::check(&temp, None, work)?;
         if !options.force {
             if in_use(&path) {
                 return Err(WorldError::InUse(world.to_string()));
             }
-            if Tree::read(&path)?.fingerprint() != manifest.fingerprint {
+            if self.tree(&path)?.fingerprint() != manifest.fingerprint {
                 return Err(WorldError::Changed(world.to_string()));
             }
         }
@@ -293,6 +358,7 @@ impl Worlds {
             .metadata()
             .map_err(WorldError::io(&temp))?
             .len();
+        work.check()?;
         let stamp = timestamp(now.as_secs());
         let mut number = 1u32;
         loop {
@@ -322,16 +388,28 @@ impl Worlds {
         world: &str,
         options: &BackupOptions,
     ) -> Result<Option<BackupInfo>, WorldError> {
+        self.backup_if_changed_with_cancel(world, options, &CancellationToken::new(), |_| {})
+    }
+
+    /// [`Worlds::backup_if_changed`] with progress and cancellation.
+    pub fn backup_if_changed_with_cancel(
+        &self,
+        world: &str,
+        options: &BackupOptions,
+        cancellation: &CancellationToken,
+        on_progress: impl Fn(WorldProgress),
+    ) -> Result<Option<BackupInfo>, WorldError> {
         let path = self.existing(world)?;
         // Archives were verified when made: reading them all back at every launch
         // would take as long as a backup. A truncated one is not listed
         if let Some(newest) = self.backups(world)?.first()
             && let Ok(manifest) = archive::read_manifest(&newest.path)
-            && manifest.fingerprint == Tree::read(&path)?.fingerprint()
+            && manifest.fingerprint == self.tree(&path)?.fingerprint()
         {
             return Ok(None);
         }
-        self.backup(world, options).map(Some)
+        self.backup_with_cancel(world, options, cancellation, on_progress)
+            .map(Some)
     }
 
     /// Deletes all but the `keep` newest backups of `world` (at least one stays).
@@ -349,6 +427,23 @@ impl Worlds {
             .filter(|b| reason.is_none_or(|r| b.reason == r))
             .skip(keep.max(1) as usize)
         {
+            std::fs::remove_file(&old.path).map_err(WorldError::io(&old.path))?;
+            removed.push(old.path);
+        }
+        Ok(removed)
+    }
+
+    /// Deletes the backups older than `age`, also the last one.
+    pub fn remove_older(
+        &self,
+        world: &str,
+        age: Duration,
+        reason: Option<BackupReason>,
+    ) -> Result<Vec<PathBuf>, WorldError> {
+        let mut removed = Vec::new();
+        for old in self.backups(world)?.into_iter().filter(|b| {
+            reason.is_none_or(|r| b.reason == r) && b.created.elapsed().is_ok_and(|e| e > age)
+        }) {
             std::fs::remove_file(&old.path).map_err(WorldError::io(&old.path))?;
             removed.push(old.path);
         }

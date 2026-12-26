@@ -17,6 +17,8 @@ mod modrinth;
 mod neoforge;
 #[cfg(feature = "profiles")]
 mod profiles;
+#[cfg(feature = "quilt")]
+mod quilt;
 #[cfg(feature = "resman-mods")]
 mod resman_mods;
 #[cfg(feature = "resman-resourcepacks")]

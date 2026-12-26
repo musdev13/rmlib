@@ -16,6 +16,7 @@ pub mod core;
 #[cfg(any(
     feature = "ely",
     feature = "fabric",
+    feature = "quilt",
     feature = "neoforge",
     feature = "profiles",
     feature = "modrinth",
@@ -47,6 +48,9 @@ pub fn available_modules() -> Vec<ModuleInfo> {
 
     #[cfg(feature = "fabric")]
     out.push(ModuleInfo { name: "fabric" });
+
+    #[cfg(feature = "quilt")]
+    out.push(ModuleInfo { name: "quilt" });
 
     #[cfg(feature = "neoforge")]
     out.push(ModuleInfo { name: "neoforge" });
@@ -82,6 +86,24 @@ pub fn available_modules() -> Vec<ModuleInfo> {
     out.push(ModuleInfo {
         name: "resman-worlds",
     });
+
+    #[cfg(feature = "resman-screenshots")]
+    out.push(ModuleInfo {
+        name: "resman-screenshots",
+    });
+
+    #[cfg(feature = "resman-servers")]
+    out.push(ModuleInfo {
+        name: "resman-servers",
+    });
+
+    #[cfg(feature = "resman-plugins")]
+    out.push(ModuleInfo {
+        name: "resman-plugins",
+    });
+
+    #[cfg(feature = "server")]
+    out.push(ModuleInfo { name: "server" });
 
     out
 }

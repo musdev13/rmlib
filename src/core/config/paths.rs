@@ -10,6 +10,7 @@ use super::overrides::path_overrides;
 const DEFAULT_AUTH_PATH: &str = "~/rml/auth";
 pub(crate) const DEFAULT_RUNTIME_PATH: &str = "~/rml/runtime";
 pub(crate) const DEFAULT_INSTANCES_PATH: &str = "~/rml/instances";
+pub(crate) const DEFAULT_SERVERS_PATH: &str = "~/rml/servers";
 
 pub static DEFAULT_PATHS_CONFIG: LazyLock<Value> = LazyLock::new(|| {
     json!({
@@ -18,12 +19,29 @@ pub static DEFAULT_PATHS_CONFIG: LazyLock<Value> = LazyLock::new(|| {
         "libs_path": "~/rml/libs",
         "auth_path": DEFAULT_AUTH_PATH,
         "runtime_path": DEFAULT_RUNTIME_PATH,
-        "instances_path": DEFAULT_INSTANCES_PATH
+        "instances_path": DEFAULT_INSTANCES_PATH,
+        "servers_path": DEFAULT_SERVERS_PATH
     })
 });
 
 pub(crate) const APP_NAME: &str = "rml";
 pub(crate) const FILE_NAME: &str = "paths.json";
+
+/// A key that `paths.json` may lack, or its default if the file or the key is absent.
+pub(super) fn optional_path(key: &str, default: &str) -> Result<String, ConfigError> {
+    let cfg = match Config::load(APP_NAME, FILE_NAME) {
+        Ok(cfg) => cfg,
+        Err(ConfigError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(default.to_string());
+        }
+        Err(e) => return Err(e),
+    };
+    match cfg.get_as::<String>(key) {
+        Ok(path) => Ok(path),
+        Err(ConfigError::KeyNotFound(_)) => Ok(default.to_string()),
+        Err(e) => Err(e),
+    }
+}
 
 const REQUIRED_KEYS: [&str; 5] = [
     "versions_path",

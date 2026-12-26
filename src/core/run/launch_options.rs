@@ -2,6 +2,7 @@
 pub struct LaunchOptions {
     pub version_id: String,
     pub fabric_version: Option<String>,
+    pub quilt_version: Option<String>,
     pub neoforge_version: Option<String>,
     pub ram_count: String,
     pub username: String,
@@ -25,6 +26,11 @@ pub struct LaunchOptions {
     pub runtime_path: Option<String>,
     pub custom_jvm_args: Vec<String>,
     pub custom_game_args: Vec<String>,
+    /// Used instead of `versions/<id>/<id>.json`. A JAR of the same name beside it
+    /// is used if `client_jar` is not given.
+    pub version_json: Option<String>,
+    /// Used instead of the installed client JAR. Not with NeoForge.
+    pub client_jar: Option<String>,
 }
 
 impl Default for LaunchOptions {
@@ -32,6 +38,7 @@ impl Default for LaunchOptions {
         Self {
             version_id: String::new(),
             fabric_version: None,
+            quilt_version: None,
             neoforge_version: None,
             ram_count: "2G".to_string(),
             username: String::new(),
@@ -51,6 +58,8 @@ impl Default for LaunchOptions {
             runtime_path: None,
             custom_jvm_args: Vec::new(),
             custom_game_args: Vec::new(),
+            version_json: None,
+            client_jar: None,
         }
     }
 }

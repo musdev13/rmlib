@@ -11,6 +11,13 @@ pub fn sha1_file(path: &Path) -> Result<String, ModrinthError> {
     Ok(hex(hasher.finalize().as_slice()))
 }
 
+#[cfg(feature = "instances")]
+pub(crate) fn sha1_reader(from: impl std::io::Read) -> Result<String, ModrinthError> {
+    let mut hasher = sha1::Sha1::new();
+    read(from, |chunk| hasher.update(chunk))?;
+    Ok(hex(hasher.finalize().as_slice()))
+}
+
 pub fn sha512_file(path: &Path) -> Result<String, ModrinthError> {
     let mut hasher = sha2::Sha512::new();
     stream(path, |chunk| hasher.update(chunk))?;
@@ -58,9 +65,11 @@ pub(super) fn hex(bytes: &[u8]) -> String {
     }
     out
 }
-fn stream(path: &Path, mut update: impl FnMut(&[u8])) -> std::io::Result<()> {
-    use std::io::Read;
-    let mut f = std::fs::File::open(path)?;
+fn stream(path: &Path, update: impl FnMut(&[u8])) -> std::io::Result<()> {
+    read(std::fs::File::open(path)?, update)
+}
+
+fn read(mut f: impl std::io::Read, mut update: impl FnMut(&[u8])) -> std::io::Result<()> {
     let mut buf = [0; 65536];
     loop {
         let n = f.read(&mut buf)?;

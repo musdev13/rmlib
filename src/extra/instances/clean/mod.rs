@@ -21,6 +21,8 @@ use super::store::Instances;
 use crate::core::config::Paths;
 use crate::core::dir_lock;
 
+pub(super) use files::size as size_of;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[non_exhaustive]
 pub enum CleanCategory {

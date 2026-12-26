@@ -4,15 +4,17 @@ use std::path::{Component, Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use super::clean::size_of;
 use super::error::InstanceError;
 use super::name::validate_name;
+use crate::core::disk::check_copy;
 use crate::extra::profiles::{DEFAULT_INSTANCE_FILE, InstanceConfig};
 
 const STAGING_PREFIX: &str = ".rml-tmp-";
 const TRASH_PREFIX: &str = ".rml-del-";
 const PACK_KEY: &str = "pack";
 /// Every key of [`InstanceConfig`]: other keys of `rml.json` are kept on save.
-const CONFIG_KEYS: [&str; 17] = [
+const CONFIG_KEYS: [&str; 18] = [
     "version_id",
     "ram",
     "username",
@@ -28,6 +30,7 @@ const CONFIG_KEYS: [&str; 17] = [
     "spawn_path",
     "java",
     "fabric",
+    "quilt",
     "neoforge",
     "auth_path",
 ];
@@ -43,13 +46,52 @@ pub struct PackInfo {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Loader {
     Fabric,
+    Quilt,
     NeoForge,
 }
 
 impl Loader {
+    pub const ALL: [Loader; 3] = [Loader::Fabric, Loader::Quilt, Loader::NeoForge];
+
+    /// The name in commands, on Modrinth and of the setting in `rml.json`.
+    pub fn id(&self) -> &'static str {
+        match self {
+            Loader::Fabric => "fabric",
+            Loader::Quilt => "quilt",
+            Loader::NeoForge => "neoforge",
+        }
+    }
+
+    /// Whether this build can install it.
+    pub(super) fn available(&self) -> bool {
+        match self {
+            Loader::Fabric => cfg!(feature = "fabric"),
+            Loader::Quilt => cfg!(feature = "quilt"),
+            Loader::NeoForge => cfg!(feature = "neoforge"),
+        }
+    }
+
+    /// The setting with its version.
+    pub(super) fn of<'a>(&self, config: &'a InstanceConfig) -> &'a Option<String> {
+        match self {
+            Loader::Fabric => &config.fabric,
+            Loader::Quilt => &config.quilt,
+            Loader::NeoForge => &config.neoforge,
+        }
+    }
+
+    pub(super) fn of_mut<'a>(&self, config: &'a mut InstanceConfig) -> &'a mut Option<String> {
+        match self {
+            Loader::Fabric => &mut config.fabric,
+            Loader::Quilt => &mut config.quilt,
+            Loader::NeoForge => &mut config.neoforge,
+        }
+    }
+
     pub fn as_str(&self) -> &'static str {
         match self {
             Loader::Fabric => "Fabric",
+            Loader::Quilt => "Quilt",
             Loader::NeoForge => "NeoForge",
         }
     }
@@ -74,14 +116,9 @@ pub struct Instance {
 impl Instance {
     /// The configured loader and its version, which may be `latest`.
     pub fn loader(&self) -> Option<(Loader, &str)> {
-        if let Some(v) = &self.config.fabric {
-            Some((Loader::Fabric, v))
-        } else {
-            self.config
-                .neoforge
-                .as_deref()
-                .map(|v| (Loader::NeoForge, v))
-        }
+        Loader::ALL
+            .into_iter()
+            .find_map(|loader| Some((loader, loader.of(&self.config).as_deref()?)))
     }
 }
 
@@ -120,28 +157,36 @@ impl Staging {
     }
 }
 
+/// The only loader of the settings with its version.
+pub(super) fn one_loader(
+    config: &InstanceConfig,
+) -> Result<Option<(Loader, String)>, InstanceError> {
+    let mut chosen = Loader::ALL
+        .into_iter()
+        .filter_map(|loader| Some((loader, loader.of(config).clone()?)));
+    let first = chosen.next();
+    if chosen.next().is_some() {
+        return Err(InstanceError::InvalidSettings(
+            "an instance has one mod loader: Fabric, Quilt or NeoForge".into(),
+        ));
+    }
+    Ok(first)
+}
+
 fn check_settings(config: &InstanceConfig) -> Result<(), InstanceError> {
     let invalid = |msg: &str| Err(InstanceError::InvalidSettings(msg.to_string()));
     let Some(version) = &config.version_id else {
         return invalid("a Minecraft version is required");
     };
-    for id in [
-        Some(version),
-        config.fabric.as_ref(),
-        config.neoforge.as_ref(),
-    ]
-    .into_iter()
-    .flatten()
-    {
+    let loaders = Loader::ALL.iter().filter_map(|l| l.of(config).as_ref());
+    for id in std::iter::once(version).chain(loaders) {
         if !crate::core::safe_name(id) || id == ".." {
             return Err(InstanceError::InvalidSettings(format!(
                 "invalid version identifier: {id:?}"
             )));
         }
     }
-    if config.fabric.is_some() && config.neoforge.is_some() {
-        return invalid("an instance has one mod loader: Fabric or NeoForge");
-    }
+    one_loader(config)?;
     for (name, value) in [("JVM", &config.jvm_args), ("game", &config.game_args)] {
         if let Err(e) = crate::core::run::split_args(value.as_deref().unwrap_or("")) {
             return Err(InstanceError::InvalidSettings(format!(
@@ -326,8 +371,24 @@ impl Instances {
         })
     }
 
+    /// The instances set to the version `version_id`, sorted. Ones that cannot be
+    /// read are left out.
+    pub fn version_users(&self, version_id: &str) -> Result<Vec<String>, InstanceError> {
+        let mut users = self.names()?;
+        users.retain(|name| {
+            self.get(name)
+                .is_ok_and(|i| i.config.version_id.as_deref() == Some(version_id))
+        });
+        Ok(users)
+    }
+
     /// Fails if an entry of the directory has this name in any case.
     pub(super) fn check_free(&self, name: &str) -> Result<(), InstanceError> {
+        self.check_free_except(name, "")
+    }
+
+    /// [`check_free`](Self::check_free) that does not count the entry `own`.
+    pub(super) fn check_free_except(&self, name: &str, own: &str) -> Result<(), InstanceError> {
         validate_name(name)?;
         let wanted = name.to_lowercase();
         let entries = match std::fs::read_dir(&self.root) {
@@ -338,7 +399,7 @@ impl Instances {
         for entry in entries {
             let entry = entry.map_err(InstanceError::io(&self.root))?;
             let existing = entry.file_name().to_string_lossy().into_owned();
-            if existing.to_lowercase() == wanted {
+            if existing.to_lowercase() == wanted && (existing != own || name == own) {
                 return Err(InstanceError::AlreadyExists(existing));
             }
         }
@@ -402,6 +463,8 @@ impl Instances {
                 source.dir.display()
             )));
         }
+        check_copy(&from, staging.path(), size_of(&from))
+            .map_err(InstanceError::io(staging.path()))?;
         copy_tree(
             &from,
             &source.dir,
@@ -440,7 +503,7 @@ impl Instances {
     }
 
     /// Removes an instance and everything in it. Links are removed, never followed;
-    /// a directory without `rml.json` is refused.
+    /// a directory without `rml.json` is refused, and so is an instance whose game runs.
     pub fn delete(&self, name: &str) -> Result<(), InstanceError> {
         let dir = self.dir(name)?;
         let metadata = dir
@@ -448,6 +511,9 @@ impl Instances {
             .map_err(|_| InstanceError::NotFound(name.to_string()))?;
         if !dir.join(DEFAULT_INSTANCE_FILE).is_file() {
             return Err(InstanceError::NotAnInstance(dir));
+        }
+        if super::playtime::running(&dir) {
+            return Err(InstanceError::Running(name.to_string()));
         }
         if metadata.file_type().is_symlink() {
             // A link to a directory is removed with `remove_dir` on Windows
@@ -463,7 +529,7 @@ impl Instances {
             .tempdir_in(&self.root)
             .map_err(InstanceError::io(&self.root))?;
         let doomed = trash.path().join("instance");
-        std::fs::rename(&dir, &doomed).map_err(InstanceError::io(&dir))?;
+        crate::core::rename::rename_dir(&dir, &doomed).map_err(InstanceError::io(&dir))?;
         super::shortcut::forget(name, &dir);
         std::fs::remove_dir_all(&doomed).map_err(InstanceError::io(&doomed))
     }

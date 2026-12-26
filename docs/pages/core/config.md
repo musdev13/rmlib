@@ -16,7 +16,8 @@ It contains these string fields:
   "libs_path": "~/rml/libs",
   "auth_path": "~/rml/auth",
   "runtime_path": "~/rml/runtime",
-  "instances_path": "~/rml/instances"
+  "instances_path": "~/rml/instances",
+  "servers_path": "~/rml/servers"
 }
 ```
 
@@ -31,7 +32,7 @@ rmlib = { git = "https://github.com/musdev13/rmlib", default-features = false, f
 
 ```rust
 use rmlib::core::config::{init, Paths, check_config, get_versions_path, get_libs_path, get_assets_path, get_auth_path, get_runtime_path, try_get_runtime_path};
-use rmlib::core::config::{configured_instances_path, path_overrides, set_path, set_path_overrides, PathOverrides, PATH_KEYS};
+use rmlib::core::config::{configured_instances_path, configured_servers_path, get_servers_path, path_overrides, set_path, set_path_overrides, PathOverrides, PATH_KEYS};
 ```
 
 ## `DEFAULT_PATHS_CONFIG`
@@ -49,7 +50,8 @@ The default configuration content, as a `serde_json::Value`:
   "libs_path": "~/rml/libs",
   "auth_path": "~/rml/auth",
   "runtime_path": "~/rml/runtime",
-  "instances_path": "~/rml/instances"
+  "instances_path": "~/rml/instances",
+  "servers_path": "~/rml/servers"
 }
 ```
 
@@ -71,18 +73,19 @@ pub struct PathOverrides {
     pub auth: Option<PathBuf>,
     pub runtime: Option<PathBuf>,
     pub instances: Option<PathBuf>,
+    pub servers: Option<PathBuf>,
 }
 
 pub fn set_path_overrides(overrides: PathOverrides)
 pub fn path_overrides() -> PathOverrides
 ```
 
-Directories used instead of those in `paths.json` by the whole process, without changing the file. Empty by default. `Paths::load`, `get_instances_path` and everything built on them apply them; `Paths::configured()` and `configured_instances_path()` return the values of the file alone. Directories set in an instance's `rml.json` still win. `rmlib` reads no environment variables for this.
+Directories used instead of those in `paths.json` by the whole process, without changing the file. Empty by default. `Paths::load`, `get_instances_path`, `get_servers_path` and everything built on them apply them; `Paths::configured()`, `configured_instances_path()` and `configured_servers_path()` return the values of the file alone. Directories set in an instance's `rml.json` still win. `rmlib` reads no environment variables for this.
 
 ## `set_path`
 
 ```rust
-pub const PATH_KEYS: [&str; 6] // versions_path, assets_path, libs_path, auth_path, runtime_path, instances_path
+pub const PATH_KEYS: [&str; 7] // versions_path, assets_path, libs_path, auth_path, runtime_path, instances_path, servers_path
 pub fn set_path(key: &str, value: Option<&str>) -> Result<(), ConfigError>
 ```
 
@@ -95,6 +98,14 @@ pub fn get_instances_path() -> Result<String, ConfigError>
 ```
 
 `instances_path` from `paths.json`, or `~/rml/instances` when the file or the key is absent. The key is optional: `Paths` does not carry it and existing files stay valid.
+
+## `get_servers_path`
+
+```rust
+pub fn get_servers_path() -> Result<String, ConfigError>
+```
+
+`servers_path` in the same way, by default `~/rml/servers`: where the [servers](../extra/server.md) are.
 
 ## `Paths`
 
@@ -355,3 +366,24 @@ Functions that can fail return `musutils::fs::config::ConfigError`:
 
 - [Installation](../getting-started/installation.md)
 - [core::run — Paths](run/paths.md) — how these strings are used at launch time.
+
+## Sizes of the directories
+
+`core::dir_size` tells what the data takes.
+
+```rust
+pub fn data_dirs() -> Result<Vec<(DataDir, PathBuf)>, ConfigError>
+pub fn dir_size(dir: &Path, cancel: &CancellationToken) -> Option<DirSize>
+```
+
+`DataDir` is `Versions`, `Assets`, `Libraries`, `Runtimes`, `Instances` or `Servers`. `DirSize` has `bytes` (file lengths), `files` and `unreadable` (entries that could not be read and are left out). Links inside the directory are not followed; a missing directory is empty. It blocks: run it on a blocking thread, and cancel the token to get `None`.
+
+```rust
+use rmlib::core::{cancellation::CancellationToken, dir_size::{data_dirs, dir_size}};
+
+let cancel = CancellationToken::new();
+for (kind, dir) in data_dirs()? {
+    let Some(size) = dir_size(&dir, &cancel) else { break };
+    println!("{kind:?}: {} bytes in {} files", size.bytes, size.files);
+}
+```

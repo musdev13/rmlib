@@ -1,6 +1,6 @@
 [package]
 name = "rmlib"
-version = "0.17.0"
+version = "0.18.0"
 edition = "2024"
 authors = ["Mus <cuteemus@gmail.com>"]
 description = "Rust Minecraft Launcher library"
@@ -16,12 +16,14 @@ crate-type = ["rlib", "cdylib"]
 tempfile = "3.20"
 serde_json = "1.0.154"
 serde = { version = "1.0", features = ["derive"] }
-musutils = { version = "0.8", path = "../musutils", features = ["fs", "http", "os", "types", "color", "vec"] }
+musutils = { version = "0.9", path = "../musutils", features = ["fs", "http", "os", "types", "color", "vec"] }
 clap = { optional=true, version = "4.6", features = ["derive"] }
 zip = "9.1"
 sha1 = "0.11.0"
+md-5 = { version = "0.11", optional = true }
 sha2 = "0.10"
 flate2 = "1.1"
+base64 = { version = "0.23", optional = true }
 tar = { version = "0.4", default-features = false }
 reqwest = { version = "0.13.5", features = ["blocking", "json", "form", "query"] }
 roxmltree = "=0.18.1"
@@ -40,8 +42,7 @@ libc = { version = "0.2", optional = true }
 
 [target.'cfg(windows)'.dependencies]
 aes-gcm = { version = "0.11", optional = true }
-base64 = { version = "0.23", optional = true }
-windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Security_Cryptography"], optional = true }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"], optional = true }
 
 [dev-dependencies]
 aes-gcm = "0.11"
@@ -49,11 +50,17 @@ rusqlite = { version = "0.44", default-features = false, features = ["bundled"] 
 tokio = { version = "1", features = ["rt", "macros"] }
 serde_json = "1.0.154"
 zip = "9.1"
-musutils = { version = "0.8", path = "../musutils", features = ["fs", "http", "os", "types", "color", "vec"] }
+musutils = { version = "0.9", path = "../musutils", features = ["fs", "http", "os", "types", "color", "vec"] }
+
+# Its executable also plays the Java of the servers under test
+[[test]]
+name = "server"
+harness = false
+required-features = ["server"]
 
 [features]
-default = ["core", "ely", "fabric", "neoforge", "profiles", "modrinth", "instances", "resman", "resman-mods", "resman-resourcepacks", "resman-shaders", "resman-worlds"]
-core = []
+default = ["core", "ely", "fabric", "quilt", "neoforge", "profiles", "modrinth", "instances", "resman", "resman-mods", "resman-resourcepacks", "resman-shaders", "resman-worlds", "resman-screenshots", "resman-servers", "resman-plugins", "server"]
+core = ["dep:libc", "dep:windows-sys"]
 ely = [
     "core",
     "reqwest/multipart",
@@ -67,13 +74,18 @@ ely = [
     "dep:windows-sys",
 ]
 fabric = ["core"]
+quilt = ["core"]
 neoforge = ["core"]
 profiles = ["core"]
 modrinth = ["core"]
-instances = ["profiles", "dep:libc"]
+instances = ["profiles"]
 resman = ["core"]
 resman-mods = ["resman"]
 resman-resourcepacks = ["resman"]
 resman-shaders = ["resman"]
 resman-worlds = ["resman", "dep:libc"]
+resman-screenshots = ["resman"]
+resman-servers = ["resman", "dep:base64"]
+resman-plugins = ["resman"]
+server = ["instances", "resman-worlds", "tokio/net", "tokio/signal", "dep:libc", "dep:windows-sys", "dep:md-5"]
 ffi = ["core"]

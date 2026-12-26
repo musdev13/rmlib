@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -8,7 +9,10 @@ use super::error::ElySkinsError;
 
 /// Environment variable holding the account key.
 pub const ELY_COOKIE_ENV: &str = "ELY_COOKIE";
+/// The current session, in the form it always had.
 const FILE_NAME: &str = "ely-site.json";
+/// All saved accounts and what they are linked to.
+const SITES_FILE_NAME: &str = "ely-sites.json";
 
 /// Ely.by website session: the value of the site's `identity` cookie.
 ///
@@ -65,33 +69,280 @@ pub fn session_path_at(auth_dir: Option<&Path>) -> Result<PathBuf, ElySkinsError
     Ok(dir.join(FILE_NAME))
 }
 
-/// Save the session, readable only by its owner on Unix.
+/// Read a file that holds keys. What the parser says about it is not passed on:
+/// it may quote the file.
+fn read_secret<T: serde::de::DeserializeOwned>(path: &Path) -> Result<Option<T>, ElySkinsError> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    serde_json::from_str(&text)
+        .map(Some)
+        .map_err(|_| ElySkinsError::InvalidArgument(format!("{} is damaged", path.display())))
+}
+
+fn write_secret<T: Serialize>(path: &Path, value: &T) -> Result<(), ElySkinsError> {
+    musutils::fs::write_atomic_private(path, serde_json::to_string_pretty(value)?)?;
+    Ok(())
+}
+
+fn remove(path: &Path) -> Result<bool, ElySkinsError> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// Save the current session, readable only by its owner on Unix.
+///
+/// It replaces the current one; [`add_site_at`] also keeps it in the list of accounts.
 pub fn save_session_at(
     auth_dir: Option<&Path>,
     session: &ElySession,
 ) -> Result<PathBuf, ElySkinsError> {
     let path = session_path_at(auth_dir)?;
-    musutils::fs::write_atomic_private(&path, serde_json::to_string_pretty(session)?)?;
+    write_secret(&path, session)?;
     Ok(path)
 }
 
+/// The current session.
 pub fn load_session_at(auth_dir: Option<&Path>) -> Result<Option<ElySession>, ElySkinsError> {
-    let text = match std::fs::read_to_string(session_path_at(auth_dir)?) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(e.into()),
-    };
-    let saved: ElySession = serde_json::from_str(&text)?;
-    ElySession::parse(&saved.identity).map(Some)
+    read_secret::<ElySession>(&session_path_at(auth_dir)?)?
+        .map(|saved| ElySession::parse(&saved.identity))
+        .transpose()
 }
 
-/// Remove the saved session. Returns `false` if there was none.
+/// Forget the current session. Returns `false` if there was none.
+///
+/// The other accounts stay, and none of them becomes current.
 pub fn delete_session_at(auth_dir: Option<&Path>) -> Result<bool, ElySkinsError> {
-    match std::fs::remove_file(session_path_at(auth_dir)?) {
-        Ok(()) => Ok(true),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(e) => Err(e.into()),
+    let mut sites = Sites::read(auth_dir)?;
+    let Some(current) = sites.current.take() else {
+        return Ok(false);
+    };
+    sites.drop_account(&current);
+    sites.write(auth_dir)?;
+    remove(&session_path_at(auth_dir)?)
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct Account {
+    name: String,
+    #[serde(flatten)]
+    session: ElySession,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct SitesFile {
+    #[serde(default)]
+    accounts: Vec<Account>,
+    /// Name of an Ely.by game profile to the name of a site account.
+    #[serde(default)]
+    links: BTreeMap<String, String>,
+}
+
+/// Both files read together.
+struct Sites {
+    file: SitesFile,
+    /// Name of the current account.
+    current: Option<String>,
+}
+
+impl Sites {
+    fn read(auth_dir: Option<&Path>) -> Result<Self, ElySkinsError> {
+        let current = load_session_at(auth_dir)?;
+        let path = session_path_at(auth_dir)?.with_file_name(SITES_FILE_NAME);
+        let mut file: SitesFile = read_secret(&path)?.unwrap_or_default();
+        // A session that is not in the list is from an older version, or was saved alone
+        let current = current.map(|session| {
+            if let Some(known) = file.accounts.iter().find(|a| a.session == session) {
+                return known.name.clone();
+            }
+            let taken = |name: &str| file.accounts.iter().any(|a| a.name == name);
+            let mut name = String::new();
+            let mut n = 1;
+            while taken(&name) {
+                n += 1;
+                name = format!("#{n}");
+            }
+            file.accounts.push(Account {
+                name: name.clone(),
+                session,
+            });
+            name
+        });
+        Ok(Self { file, current })
     }
+
+    fn write(&self, auth_dir: Option<&Path>) -> Result<(), ElySkinsError> {
+        let path = session_path_at(auth_dir)?.with_file_name(SITES_FILE_NAME);
+        write_secret(&path, &self.file)
+    }
+
+    fn find(&self, name: &str) -> Result<&Account, ElySkinsError> {
+        let found = self.file.accounts.iter().find(|a| a.name == name);
+        found.ok_or_else(|| {
+            ElySkinsError::NotAuthenticated(format!("no saved site account named {name:?}"))
+        })
+    }
+
+    fn drop_account(&mut self, name: &str) {
+        self.file.accounts.retain(|a| a.name != name);
+        self.file.links.retain(|_, site| site != name);
+    }
+
+    /// Gives the account `from` the name `to`, with its links.
+    fn rename(&mut self, from: &str, to: &str) {
+        for account in &mut self.file.accounts {
+            if account.name == from {
+                account.name = to.into();
+            }
+        }
+        for site in self.file.links.values_mut() {
+            if site == from {
+                *site = to.into();
+            }
+        }
+    }
+}
+
+/// A name that stands for an account whose user name on the site is not known yet.
+pub fn is_unnamed_site(name: &str) -> bool {
+    name.is_empty() || name.starts_with('#')
+}
+
+/// The saved accounts of the site, without their keys.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SiteAccounts {
+    /// User names on the site; see [`is_unnamed_site`].
+    pub names: Vec<String>,
+    pub current: Option<String>,
+    /// Name of an Ely.by game profile to the name of a site account.
+    pub links: BTreeMap<String, String>,
+}
+
+pub fn site_accounts_at(auth_dir: Option<&Path>) -> Result<SiteAccounts, ElySkinsError> {
+    let sites = Sites::read(auth_dir)?;
+    Ok(SiteAccounts {
+        names: sites.file.accounts.into_iter().map(|a| a.name).collect(),
+        current: sites.current,
+        links: sites.file.links,
+    })
+}
+
+/// The session of the saved account `name`.
+pub fn site_session_at(auth_dir: Option<&Path>, name: &str) -> Result<ElySession, ElySkinsError> {
+    let sites = Sites::read(auth_dir)?;
+    ElySession::parse(&sites.find(name)?.session.identity)
+}
+
+/// Save the session of the account `name` and make it current.
+///
+/// An account of the same name gets the new key.
+pub fn add_site_at(
+    auth_dir: Option<&Path>,
+    name: &str,
+    session: &ElySession,
+) -> Result<PathBuf, ElySkinsError> {
+    let mut sites = Sites::read(auth_dir)?;
+    // The same key under another name is the same account
+    let same = sites.file.accounts.iter().find(|a| a.session == *session);
+    if let Some(old) = same.map(|a| a.name.clone())
+        && old != name
+    {
+        sites.file.accounts.retain(|a| a.name != name);
+        sites.rename(&old, name);
+    }
+    match sites.file.accounts.iter_mut().find(|a| a.name == name) {
+        Some(account) => account.session = session.clone(),
+        None => sites.file.accounts.push(Account {
+            name: name.into(),
+            session: session.clone(),
+        }),
+    }
+    sites.write(auth_dir)?;
+    save_session_at(auth_dir, session)
+}
+
+/// Give the current account its user name, if it has none yet.
+pub fn name_current_site_at(auth_dir: Option<&Path>, name: &str) -> Result<(), ElySkinsError> {
+    let sites = Sites::read(auth_dir)?;
+    let Some(current) = sites.current.as_deref().filter(|c| is_unnamed_site(c)) else {
+        return Ok(());
+    };
+    let session = sites.find(current)?.session.clone();
+    add_site_at(auth_dir, name, &session).map(drop)
+}
+
+/// Make the saved account `name` current.
+pub fn select_site_at(auth_dir: Option<&Path>, name: &str) -> Result<(), ElySkinsError> {
+    let sites = Sites::read(auth_dir)?;
+    let session = sites.find(name)?.session.clone();
+    // Keeps the one that was current, if only the old file had it
+    sites.write(auth_dir)?;
+    save_session_at(auth_dir, &session).map(drop)
+}
+
+/// Forget the saved account `name`; if it was current, the first of the others becomes so.
+/// Returns `false` if there was none.
+pub fn forget_site_at(auth_dir: Option<&Path>, name: &str) -> Result<bool, ElySkinsError> {
+    let mut sites = Sites::read(auth_dir)?;
+    if sites.find(name).is_err() {
+        return Ok(false);
+    }
+    let was_current = sites.current.as_deref() == Some(name);
+    sites.drop_account(name);
+    sites.write(auth_dir)?;
+    if was_current {
+        match sites.file.accounts.first() {
+            Some(next) => drop(save_session_at(auth_dir, &next.session)?),
+            None => drop(remove(&session_path_at(auth_dir)?)?),
+        }
+    }
+    Ok(true)
+}
+
+/// Say which site account belongs to the Ely.by game profile, or that none does.
+///
+/// Only a saved Ely.by profile can be linked: not a Microsoft one or an offline name.
+#[cfg(feature = "profiles")]
+pub fn link_site_at(
+    auth_dir: Option<&Path>,
+    profile: &str,
+    site: Option<&str>,
+) -> Result<(), ElySkinsError> {
+    let mut sites = Sites::read(auth_dir)?;
+    match site {
+        Some(name) => {
+            use crate::extra::profiles::{ProfileKind, list_profiles_at};
+            let saved = list_profiles_at(auth_dir, ProfileKind::Ely)
+                .map_err(|e| ElySkinsError::InvalidArgument(e.to_string()))?;
+            if !saved.iter().any(|p| p == profile) {
+                return Err(ElySkinsError::InvalidArgument(format!(
+                    "{profile:?} is not a saved Ely.by account"
+                )));
+            }
+            sites.find(name)?;
+            sites.file.links.insert(profile.into(), name.into());
+        }
+        None => drop(sites.file.links.remove(profile)),
+    }
+    sites.write(auth_dir)
+}
+
+/// Remove the link of a game profile that is being deleted.
+#[cfg(feature = "profiles")]
+pub(crate) fn unlink_profile_at(
+    auth_dir: Option<&Path>,
+    profile: &str,
+) -> Result<(), ElySkinsError> {
+    let mut sites = Sites::read(auth_dir)?;
+    if sites.file.links.remove(profile).is_some() {
+        sites.write(auth_dir)?;
+    }
+    Ok(())
 }
 
 /// Find a session: the explicit key first, then [`ELY_COOKIE_ENV`], then the saved one.
@@ -117,6 +368,8 @@ pub fn resolve_session(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "profiles")]
+    use crate::extra::profiles::{Profile, ProfileKind, delete_profile_at, save_profile_at};
 
     #[test]
     fn accepts_key_pair_and_header() {
@@ -126,6 +379,116 @@ mod tests {
         for input in ["", "identity=", "a=b; c=d", "line\nbreak", "ключ"] {
             assert!(ElySession::parse(input).is_err(), "{input:?}");
         }
+    }
+
+    fn key(k: &str) -> ElySession {
+        ElySession::parse(k).unwrap()
+    }
+
+    #[test]
+    fn the_old_file_is_taken_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let auth = Some(dir.path());
+        std::fs::write(dir.path().join(FILE_NAME), r#"{"identity":"old"}"#).unwrap();
+        let all = site_accounts_at(auth).unwrap();
+        assert_eq!(
+            (all.names, all.current),
+            (vec![String::new()], Some(String::new()))
+        );
+        add_site_at(auth, "new", &key("second")).unwrap();
+        assert_eq!(site_session_at(auth, "").unwrap(), key("old"));
+        assert_eq!(load_session_at(auth).unwrap(), Some(key("second")));
+        select_site_at(auth, "").unwrap();
+        name_current_site_at(auth, "first").unwrap();
+        let all = site_accounts_at(auth).unwrap();
+        assert_eq!(all.names, ["first", "new"]);
+        assert_eq!(all.current.as_deref(), Some("first"));
+        // The old form stays for older versions
+        let text = std::fs::read_to_string(dir.path().join(FILE_NAME)).unwrap();
+        let text: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(text, serde_json::json!({"identity": "old"}));
+    }
+
+    #[cfg(feature = "profiles")]
+    fn game(auth: Option<&Path>, kind: ProfileKind, name: &str) {
+        let profile = Profile {
+            username: name.into(),
+            uuid: None,
+            access_token: "t".into(),
+            client_token: None,
+            xuid: None,
+            has_license: None,
+            refresh_token: None,
+            expires_at: None,
+        };
+        save_profile_at(auth, kind, &profile).unwrap();
+    }
+
+    #[cfg(feature = "profiles")]
+    #[test]
+    fn only_saved_ely_accounts_are_linked() {
+        let dir = tempfile::tempdir().unwrap();
+        let auth = Some(dir.path());
+        add_site_at(auth, "a", &key("ka")).unwrap();
+        game(auth, ProfileKind::Ms, "official");
+        crate::extra::profiles::add_offline_player_at(auth, "nameonly").unwrap();
+        for other in ["official", "nameonly", "nobody"] {
+            assert!(link_site_at(auth, other, Some("a")).is_err(), "{other}");
+        }
+        assert!(site_accounts_at(auth).unwrap().links.is_empty());
+        // Deleting the game account takes its link along
+        game(auth, ProfileKind::Ely, "player");
+        link_site_at(auth, "player", Some("a")).unwrap();
+        delete_profile_at(auth, ProfileKind::Ely, "player").unwrap();
+        assert!(site_accounts_at(auth).unwrap().links.is_empty());
+        assert_eq!(site_accounts_at(auth).unwrap().names, ["a"]);
+    }
+
+    #[cfg(feature = "profiles")]
+    #[test]
+    fn links_follow_their_account() {
+        let dir = tempfile::tempdir().unwrap();
+        let auth = Some(dir.path());
+        add_site_at(auth, "a", &key("ka")).unwrap();
+        add_site_at(auth, "b", &key("kb")).unwrap();
+        game(auth, ProfileKind::Ely, "player");
+        link_site_at(auth, "player", Some("b")).unwrap();
+        assert!(link_site_at(auth, "player", Some("c")).is_err());
+        assert_eq!(site_accounts_at(auth).unwrap().links["player"], "b");
+        // A new key keeps the account and its link
+        add_site_at(auth, "b", &key("kb2")).unwrap();
+        assert_eq!(site_accounts_at(auth).unwrap().names, ["a", "b"]);
+        assert_eq!(site_accounts_at(auth).unwrap().links["player"], "b");
+        assert!(forget_site_at(auth, "b").unwrap());
+        let all = site_accounts_at(auth).unwrap();
+        assert!(all.links.is_empty());
+        assert_eq!(all.current.as_deref(), Some("a"));
+        assert_eq!(load_session_at(auth).unwrap(), Some(key("ka")));
+        assert!(delete_session_at(auth).unwrap());
+        assert!(!delete_session_at(auth).unwrap());
+        assert_eq!(site_accounts_at(auth).unwrap(), SiteAccounts::default());
+    }
+
+    #[test]
+    fn keys_stay_out_of_errors_and_others_eyes() {
+        let dir = tempfile::tempdir().unwrap();
+        let auth = Some(dir.path());
+        add_site_at(auth, "a", &key("topsecret")).unwrap();
+        #[cfg(unix)]
+        for file in [FILE_NAME, SITES_FILE_NAME] {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(dir.path().join(file))
+                .unwrap()
+                .permissions();
+            assert_eq!(mode.mode() & 0o777, 0o600, "{file}");
+        }
+        std::fs::write(
+            dir.path().join(SITES_FILE_NAME),
+            r#"{"accounts":"topsecret"}"#,
+        )
+        .unwrap();
+        let error = site_accounts_at(auth).unwrap_err();
+        assert!(!format!("{error} {error:?}").contains("topsecret"));
     }
 
     #[test]

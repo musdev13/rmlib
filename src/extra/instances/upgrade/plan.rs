@@ -1,20 +1,27 @@
 //! Working out what an upgrade would do, without touching the instance.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 
-use super::dto::{Download, ModUpgrade, NewMod, Problem, SkippedMod, UpgradeOptions, UpgradePlan};
+use super::dto::{
+    Download, ModUpgrade, NewMod, OtherLoaderDependency, Problem, SkippedMod, UpgradeKind,
+    UpgradeOptions, UpgradePlan,
+};
 use super::error::UpgradeError;
-use crate::extra::instances::{Instance, InstanceError, Instances, Loader};
+use crate::extra::instances::{Instance, InstanceError, Instances};
+use crate::extra::modrinth::dto::VersionDependency;
+use crate::extra::modrinth::loaders::{FABRIC_API, QUILT};
+use crate::extra::modrinth::project::get_project;
 use crate::extra::modrinth::version::{get_project_versions, get_version, versions_from_hashes};
 use crate::extra::modrinth::{
-    ModrinthError, Version, VersionFilters, VersionType, hash, latest_versions_from_hashes,
+    ModrinthError, Version, VersionFilters, VersionType, compatible_loaders, hash,
+    latest_versions_from_hashes, prefer_loader, replaces,
 };
 
-const DISABLED: &str = ".disabled";
+pub(super) const DISABLED: &str = ".disabled";
 const BATCH: usize = 500;
 
-/// A jar in `mods`.
+/// A jar in `mods`, or a zipped pack.
 struct Jar {
     name: String,
     enabled: bool,
@@ -22,10 +29,79 @@ struct Jar {
 }
 
 /// What the game has to fit.
-struct Target {
+#[derive(Clone)]
+pub(crate) struct Target {
+    kind: UpgradeKind,
     game_version: String,
-    loader: &'static str,
+    /// One of these is enough.
+    loaders: Vec<String>,
+    /// The loader of the instance, for mods. Its builds are preferred.
+    loader: Option<&'static str>,
     channels: &'static [VersionType],
+    /// Projects that servers do not support are refused.
+    server_only: bool,
+}
+
+/// What is planned for: the folder, the name the plan carries and what fits there.
+pub(crate) struct Site {
+    name: String,
+    dir: PathBuf,
+    target: Target,
+    /// The directory of the server; `None` for an instance.
+    server: Option<PathBuf>,
+}
+
+#[cfg(feature = "server")]
+impl Site {
+    /// `loaders` in the order of preference.
+    pub(crate) fn server(
+        name: String,
+        server: PathBuf,
+        kind: UpgradeKind,
+        game_version: String,
+        loaders: &'static [&'static str],
+        channel: VersionType,
+    ) -> Result<Self, UpgradeError> {
+        Ok(Self {
+            dir: folder(&server, kind)?,
+            name,
+            server: Some(server),
+            target: Target {
+                kind,
+                game_version,
+                loaders: loaders.iter().map(|l| l.to_string()).collect(),
+                loader: loaders.first().copied(),
+                channels: channels(channel),
+                server_only: true,
+            },
+        })
+    }
+}
+
+fn channels(channel: VersionType) -> &'static [VersionType] {
+    match channel {
+        VersionType::Release => &[VersionType::Release],
+        VersionType::Beta => &[VersionType::Release, VersionType::Beta],
+        VersionType::Alpha => &[VersionType::Release, VersionType::Beta, VersionType::Alpha],
+    }
+}
+
+/// What an unfinished version needs may be unfinished as well.
+pub(crate) fn channel_of(version: &Version) -> VersionType {
+    match version.version_type.as_str() {
+        "alpha" => VersionType::Alpha,
+        "beta" => VersionType::Beta,
+        _ => VersionType::Release,
+    }
+}
+
+/// The title of a project that has nothing for a server.
+async fn client_only(project_id: &str) -> Result<Option<String>, ModrinthError> {
+    match get_project(project_id).await {
+        Ok(project) => Ok((project.server_side == "unsupported").then_some(project.title)),
+        Err(ModrinthError::NotFound(_)) => Ok(None),
+        Err(e) => Err(e),
+    }
 }
 
 impl Target {
@@ -36,33 +112,86 @@ impl Target {
     }
 
     fn compatible(&self, version: &Version) -> bool {
-        version.supports_game_version(&self.game_version) && version.supports_loader(self.loader)
+        version.supports_game_version(&self.game_version)
+            && self.loaders.iter().any(|l| version.supports_loader(l))
+    }
+
+    /// What a newer version of `old` has to fit. Shaders have loaders of their
+    /// own, such as Iris, which the instance does not tell.
+    fn replacing(&self, old: &Version) -> Target {
+        let mut target = self.clone();
+        if self.kind == UpgradeKind::Shaders {
+            target.loaders.clone_from(&old.loaders);
+        }
+        target
     }
 
     /// The newest version of a project that fits.
     async fn newest(&self, project_id: &str) -> Result<Option<Version>, ModrinthError> {
         let filters = VersionFilters {
             game_versions: Some(vec![self.game_version.clone()]),
-            loaders: Some(vec![self.loader.to_string()]),
+            loaders: Some(self.loaders.clone()),
             version_type: None,
         };
-        Ok(get_project_versions(project_id, &filters)
-            .await?
-            .into_iter()
-            .filter(|v| v.project_id == project_id && self.compatible(v) && self.allows(v))
-            .max_by(|a, b| a.date_published.cmp(&b.date_published)))
+        let mut versions = get_project_versions(project_id, &filters).await?;
+        versions.retain(|v| v.project_id == project_id && self.compatible(v) && self.allows(v));
+        let newest = versions
+            .iter()
+            .max_by(|a, b| a.date_published.cmp(&b.date_published));
+        Ok(newest.map(|newest| self.preferred(&versions, newest).clone()))
+    }
+
+    /// The build of the release `chosen` for the loader of the instance, if there is one.
+    fn preferred<'a>(
+        &self,
+        versions: impl IntoIterator<Item = &'a Version>,
+        chosen: &'a Version,
+    ) -> &'a Version {
+        let Some(loader) = self.loader else {
+            return chosen;
+        };
+        if !self.server_only {
+            return prefer_loader(versions, chosen, loader);
+        }
+        let versions: Vec<&Version> = versions.into_iter().collect();
+        self.loaders
+            .iter()
+            .map(|l| (l, prefer_loader(versions.iter().copied(), chosen, l)))
+            .find(|(l, v)| v.supports_loader(l))
+            .map_or(chosen, |(_, v)| v)
+    }
+
+    /// Whether another project may do for this one.
+    fn replaceable(&self, project: &str) -> bool {
+        self.loader == Some(QUILT) && project == FABRIC_API
+    }
+
+    /// Whether an installed project does for a wanted one.
+    fn replaces(&self, installed: &str, wanted: &str) -> bool {
+        replaces(self.loader, installed, wanted)
     }
 }
 
-/// The primary jar of a version, if it can be downloaded and verified.
-fn download_of(version: &Version) -> Option<(String, Download)> {
+fn is_kind(name: &str, kind: UpgradeKind) -> bool {
+    Path::new(name)
+        .extension()
+        .and_then(|e| e.to_str())
+        // Shader loaders ignore case
+        .is_some_and(|e| match kind {
+            UpgradeKind::Shaders => e.eq_ignore_ascii_case(kind.extension()),
+            _ => e == kind.extension(),
+        })
+}
+
+/// The primary file of a version, if it can be downloaded and verified.
+fn download_of(version: &Version, kind: UpgradeKind) -> Option<(String, Download)> {
     let file = version.primary_file()?;
     let sha1 = file.hashes.sha1.as_ref()?.to_ascii_lowercase();
     let sha512 = file.hashes.sha512.clone()?;
     let name = &file.filename;
     (crate::core::safe_name(name)
         && !name.starts_with('.')
-        && name.ends_with(".jar")
+        && is_kind(name, kind)
         && !file.url.is_empty())
     .then(|| {
         (
@@ -71,25 +200,27 @@ fn download_of(version: &Version) -> Option<(String, Download)> {
                 url: file.url.clone(),
                 sha1,
                 sha512,
+                size: file.size,
             },
         )
     })
 }
 
-pub(super) fn mods_dir(instance: &Path) -> Result<PathBuf, UpgradeError> {
-    let dir = instance.join("mods");
+pub(super) fn folder(instance: &Path, kind: UpgradeKind) -> Result<PathBuf, UpgradeError> {
+    let dir = instance.join(kind.directory());
     if dir.is_symlink() {
         return Err(UpgradeError::LinkedModsDir(dir));
     }
     Ok(dir)
 }
 
-/// The jars of `mods`, enabled ones first; links are reported apart.
-fn jars(dir: &Path) -> Result<(Vec<Jar>, Vec<String>), UpgradeError> {
-    let (mut jars, mut links) = (Vec::new(), Vec::new());
+/// The files of a folder, enabled ones first; links and unpacked packs are
+/// reported apart.
+fn jars(dir: &Path, kind: UpgradeKind) -> Result<(Vec<Jar>, Vec<SkippedMod>), UpgradeError> {
+    let (mut jars, mut skipped) = (Vec::new(), Vec::new());
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((jars, links)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((jars, skipped)),
         Err(e) => return Err(UpgradeError::io(dir)(e)),
     };
     for entry in entries {
@@ -98,13 +229,23 @@ fn jars(dir: &Path) -> Result<(Vec<Jar>, Vec<String>), UpgradeError> {
             continue;
         };
         let base = name.strip_suffix(DISABLED);
-        if !base.unwrap_or(&name).ends_with(".jar") {
+        let file_type = entry.file_type().map_err(UpgradeError::io(&entry.path()))?;
+        if file_type.is_dir() && !kind.is_code() && !name.starts_with('.') {
+            skipped.push(SkippedMod {
+                file: name,
+                reason: "an unpacked folder".into(),
+            });
             continue;
         }
-        let kind = entry.file_type().map_err(UpgradeError::io(&entry.path()))?;
-        if kind.is_symlink() {
-            links.push(name);
-        } else if kind.is_file() {
+        if !is_kind(base.unwrap_or(&name), kind) {
+            continue;
+        }
+        if file_type.is_symlink() {
+            skipped.push(SkippedMod {
+                file: name,
+                reason: "a symbolic link".into(),
+            });
+        } else if file_type.is_file() {
             let enabled = base.is_none();
             let sha1 = hash::sha1_file(&entry.path())?;
             jars.push(Jar {
@@ -115,12 +256,16 @@ fn jars(dir: &Path) -> Result<(Vec<Jar>, Vec<String>), UpgradeError> {
         }
     }
     jars.sort_by(|a, b| (!a.enabled, &a.name).cmp(&(!b.enabled, &b.name)));
-    links.sort();
-    Ok((jars, links))
+    skipped.sort_by(|a, b| a.file.cmp(&b.file));
+    Ok((jars, skipped))
 }
 
-/// Which jars were asked for.
-fn selection(files: &[String], jars: &[Jar]) -> Result<HashSet<String>, UpgradeError> {
+/// Which files were asked for.
+fn selection(
+    files: &[String],
+    jars: &[Jar],
+    kind: UpgradeKind,
+) -> Result<HashSet<String>, UpgradeError> {
     if files.is_empty() {
         return Ok(jars.iter().map(|jar| jar.name.clone()).collect());
     }
@@ -135,7 +280,10 @@ fn selection(files: &[String], jars: &[Jar]) -> Result<HashSet<String>, UpgradeE
             jars.iter()
                 .find(|jar| jar.name.strip_suffix(DISABLED) == Some(name))
         });
-        let found = found.ok_or_else(|| UpgradeError::NoSuchMod(wanted.clone()))?;
+        let found = found.ok_or_else(|| match kind {
+            UpgradeKind::Mods | UpgradeKind::Plugins => UpgradeError::NoSuchMod(wanted.clone()),
+            _ => UpgradeError::NoSuchPack(wanted.clone()),
+        })?;
         selected.insert(found.name.clone());
     }
     Ok(selected)
@@ -211,7 +359,7 @@ fn finals(
     jars.iter().filter_map(after).collect()
 }
 
-fn incompatibilities(mods: &[Final]) -> Vec<Problem> {
+fn incompatibilities(target: &Target, mods: &[Final]) -> Vec<Problem> {
     let mut problems = Vec::new();
     let mut seen = HashSet::new();
     for (i, a) in mods.iter().enumerate().filter(|(_, m)| m.enabled) {
@@ -234,6 +382,20 @@ fn incompatibilities(mods: &[Final]) -> Vec<Problem> {
                         other: b.file.clone(),
                     });
                 }
+            }
+        }
+        // It contains the other one
+        for (j, b) in mods.iter().enumerate().filter(|(_, m)| m.enabled) {
+            let (project, other) = (&a.version.project_id, &b.version.project_id);
+            if project != other
+                && target.replaces(project, other)
+                && (a.changed || b.changed)
+                && seen.insert((i.min(j), i.max(j)))
+            {
+                problems.push(Problem::Incompatible {
+                    file: a.file.clone(),
+                    other: b.file.clone(),
+                });
             }
         }
     }
@@ -260,81 +422,153 @@ async fn dependency_version(
     }
 }
 
+/// Why a required project has no version that fits: `file` needs it only on another
+/// loader, or it is missing.
+async fn unmet(
+    target: &Target,
+    file: &str,
+    file_loaders: &[String],
+    project_id: String,
+) -> Result<Result<OtherLoaderDependency, Problem>, ModrinthError> {
+    let (title, loaders) = match get_project(&project_id).await {
+        Ok(project) => (project.title, project.loaders),
+        Err(ModrinthError::NotFound(_)) => Default::default(),
+        Err(e) => return Err(e),
+    };
+    let file = file.to_string();
+    let other = loaders.iter().any(|l| file_loaders.contains(l))
+        && !loaders.iter().any(|l| target.loaders.contains(l));
+    Ok(if other {
+        Ok(OtherLoaderDependency {
+            file,
+            project_id,
+            title,
+            loaders,
+        })
+    } else {
+        Err(Problem::MissingDependency {
+            file,
+            project_id,
+            title,
+        })
+    })
+}
+
 /// Follows the required dependencies of the changed mods, adding what is missing.
 async fn add_dependencies(
     target: &Target,
     mods: &mut Vec<Final>,
     taken: &mut HashSet<String>,
+    other_loaders: &mut Vec<OtherLoaderDependency>,
     problems: &mut Vec<Problem>,
 ) -> Result<Vec<NewMod>, UpgradeError> {
     let mut added = Vec::new();
-    let mut queue: VecDeque<usize> = (0..mods.len())
-        .filter(|&i| mods[i].changed && mods[i].enabled)
-        .collect();
+    let required = |m: &Final| -> Vec<(String, VersionDependency)> {
+        let dependencies = m.version.dependencies.iter().filter(|d| d.is_required());
+        dependencies.map(|d| (m.file.clone(), d.clone())).collect()
+    };
+    let changed = mods.iter().filter(|m| m.changed && m.enabled);
+    let mut queue: VecDeque<_> = changed.flat_map(required).collect();
+    // What another mod may replace, which a later dependency may bring
+    let mut last = VecDeque::new();
     let mut failed = HashSet::new();
-    while let Some(index) = queue.pop_front() {
-        let file = mods[index].file.clone();
-        for dependency in mods[index].version.dependencies.clone() {
-            if !dependency.is_required() {
-                continue;
+    loop {
+        let (item, postponed) = match queue.pop_front() {
+            Some(item) => (item, false),
+            None => match last.pop_front() {
+                Some(item) => (item, true),
+                None => break,
+            },
+        };
+        let (file, mut dependency) = item;
+        let mut project = dependency.project_id.clone();
+        let pinned = dependency.version_id.as_deref();
+        // A dependency may name only a version
+        let mut found = None;
+        if project.is_none() {
+            found = dependency_version(target, None, pinned).await?;
+            project = found.as_ref().map(|v| v.project_id.clone());
+        }
+        let Some(project) = project else {
+            if let Some(version) = pinned {
+                problems.push(Problem::MissingDependency {
+                    file: file.clone(),
+                    project_id: format!("of version {version}"),
+                    title: String::new(),
+                });
             }
-            let mut project = dependency.project_id.clone();
-            let pinned = dependency.version_id.as_deref();
-            // A dependency may name only a version
-            let mut found = None;
-            if project.is_none() {
-                found = dependency_version(target, None, pinned).await?;
-                project = found.as_ref().map(|v| v.project_id.clone());
+            continue;
+        };
+        if !postponed && target.replaceable(&project) {
+            dependency.project_id = Some(project);
+            last.push_back((file, dependency));
+            continue;
+        }
+        let installed = mods
+            .iter()
+            .filter(|m| target.replaces(&m.version.project_id, &project))
+            .max_by_key(|m| m.enabled);
+        if let Some(present) = installed {
+            if !present.enabled {
+                problems.push(Problem::DisabledDependency {
+                    file: file.clone(),
+                    dependency: present.file.clone(),
+                });
             }
-            let Some(project) = project else {
-                if let Some(version) = pinned {
-                    problems.push(Problem::MissingDependency {
-                        file: file.clone(),
-                        project_id: format!("of version {version}"),
-                    });
+            continue;
+        }
+        if target.server_only
+            && !failed.contains(&project)
+            && let Some(title) = client_only(&project).await?
+        {
+            failed.insert(project.clone());
+            problems.push(Problem::ClientOnlyDependency {
+                file,
+                project_id: project,
+                title,
+            });
+            continue;
+        }
+        if target.server_only && failed.contains(&project) {
+            continue;
+        }
+        if found.is_none() {
+            found = dependency_version(target, Some(&project), pinned).await?;
+        }
+        let download = found.as_ref().and_then(|v| download_of(v, target.kind));
+        match (found, download) {
+            (Some(version), Some((name, download))) if taken.insert(key(&name)) => {
+                added.push(NewMod {
+                    file: name.clone(),
+                    project_id: project,
+                    version: version.version_number.clone(),
+                    needed_by: file.clone(),
+                    download,
+                });
+                let new = Final {
+                    file: name,
+                    enabled: true,
+                    changed: true,
+                    version,
+                };
+                queue.extend(required(&new));
+                mods.push(new);
+            }
+            _ => {
+                if failed.contains(&project) {
+                    continue;
                 }
-                continue;
-            };
-            let installed = mods
-                .iter()
-                .filter(|m| m.version.project_id == project)
-                .max_by_key(|m| m.enabled);
-            if let Some(present) = installed {
-                if !present.enabled {
-                    problems.push(Problem::DisabledDependency {
-                        file: file.clone(),
-                        dependency: present.file.clone(),
-                    });
-                }
-                continue;
-            }
-            if found.is_none() {
-                found = dependency_version(target, Some(&project), pinned).await?;
-            }
-            let download = found.as_ref().and_then(download_of);
-            match (found, download) {
-                (Some(version), Some((name, download))) if taken.insert(key(&name)) => {
-                    added.push(NewMod {
-                        file: name.clone(),
-                        project_id: project,
-                        version: version.version_number.clone(),
-                        needed_by: file.clone(),
-                        download,
-                    });
-                    queue.push_back(mods.len());
-                    mods.push(Final {
-                        file: name,
-                        enabled: true,
-                        changed: true,
-                        version,
-                    });
-                }
-                _ => {
-                    if failed.insert(project.clone()) {
-                        problems.push(Problem::MissingDependency {
-                            file: file.clone(),
-                            project_id: project,
-                        });
+                let of = mods.iter().find(|m| m.file == file);
+                let loaders = of.map_or(&[][..], |m| &m.version.loaders);
+                match unmet(target, &file, loaders, project.clone()).await? {
+                    Ok(other) => {
+                        if !other_loaders.iter().any(|o| o.project_id == project) {
+                            other_loaders.push(other);
+                        }
+                    }
+                    Err(problem) => {
+                        failed.insert(project);
+                        problems.push(problem);
                     }
                 }
             }
@@ -344,172 +578,303 @@ async fn add_dependencies(
 }
 
 impl Instances {
-    /// The instance and what its mods have to fit.
-    fn target(&self, name: &str, channel: VersionType) -> Result<(Instance, Target), UpgradeError> {
+    /// The instance and what its files have to fit.
+    fn target(
+        &self,
+        name: &str,
+        kind: UpgradeKind,
+        channel: VersionType,
+    ) -> Result<(Instance, Target), UpgradeError> {
+        if kind == UpgradeKind::Plugins {
+            return Err(UpgradeError::Unsupported(kind));
+        }
+        // The mod lock file would be left behind
+        #[cfg(not(feature = "resman-mods"))]
+        if kind == UpgradeKind::Mods {
+            return Err(UpgradeError::Unsupported(kind));
+        }
         let instance = self.get(name)?;
         if self.snapshots(name)?.pending() {
             return Err(InstanceError::Interrupted(instance.name).into());
         }
-        let loader = match instance.loader() {
-            Some((Loader::Fabric, _)) => "fabric",
-            Some((Loader::NeoForge, _)) => "neoforge",
-            None => return Err(UpgradeError::NoLoader(instance.name.clone())),
+        let loaders = match (kind, instance.loader()) {
+            (UpgradeKind::ResourcePacks, _) => vec!["minecraft".to_string()],
+            // Known once the installed ones are
+            (UpgradeKind::Shaders, _) => Vec::new(),
+            (_, Some((loader, _))) => compatible_loaders(loader.id()),
+            (_, None) => return Err(UpgradeError::NoLoader(instance.name.clone())),
         };
-        let game_version = instance
-            .config
-            .version_id
-            .clone()
-            .ok_or_else(|| UpgradeError::NoLoader(instance.name.clone()))?;
+        let game_version = instance.config.version_id.clone().ok_or_else(|| {
+            let name = instance.name.clone();
+            match kind {
+                UpgradeKind::Mods => UpgradeError::NoLoader(name),
+                _ => UpgradeError::NoVersion(name),
+            }
+        })?;
         let target = Target {
+            kind,
             game_version,
-            loader,
-            channels: match channel {
-                VersionType::Release => &[VersionType::Release],
-                VersionType::Beta => &[VersionType::Release, VersionType::Beta],
-                VersionType::Alpha => {
-                    &[VersionType::Release, VersionType::Beta, VersionType::Alpha]
-                }
-            },
+            loaders,
+            loader: instance
+                .loader()
+                .map(|(loader, _)| loader.id())
+                .filter(|_| kind == UpgradeKind::Mods),
+            channels: channels(channel),
+            server_only: false,
         };
         Ok((instance, target))
     }
 
-    /// Looks up the mods of an instance on Modrinth and works out their upgrades
-    /// for its Minecraft version and loader. Nothing is changed.
+    /// Looks up the mods, resource packs or shaders of an instance on Modrinth and
+    /// works out their upgrades for its Minecraft version. Mods also have to fit
+    /// its loader, shaders a loader of the installed version. Nothing is changed.
     pub async fn plan_upgrade(
         &self,
         name: &str,
         options: &UpgradeOptions,
     ) -> Result<UpgradePlan, UpgradeError> {
-        let (instance, target) = self.target(name, options.channel)?;
-        let dir = mods_dir(&instance.dir)?;
-        let (jars, links) = jars(&dir)?;
-        let selected = selection(&options.files, &jars)?;
+        let site = self.site(name, options.kind, options.channel)?;
+        upgrade_plan(site, &options.files).await
+    }
 
-        let hashes: Vec<&str> = jars
-            .iter()
-            .map(|jar| jar.sha1.as_str())
-            .collect::<HashSet<_>>()
+    /// [`plan_upgrade`](Self::plan_upgrade) for every instance, at most
+    /// `concurrency` at once, in the order of [`names`](Self::names). One that
+    /// cannot be checked, such as one without a loader, gives its error and does
+    /// not stop the others.
+    pub async fn plan_upgrades(
+        &self,
+        options: &UpgradeOptions,
+        concurrency: usize,
+    ) -> Result<Vec<(String, Result<UpgradePlan, UpgradeError>)>, InstanceError> {
+        let mut waiting = self.names()?.into_iter().enumerate();
+        let mut running = tokio::task::JoinSet::new();
+        let mut done = Vec::new();
+        loop {
+            while running.len() < concurrency.max(1)
+                && let Some((index, name)) = waiting.next()
+            {
+                let (instances, options) = (self.clone(), options.clone());
+                running.spawn(async move {
+                    let plan = instances.plan_upgrade(&name, &options).await;
+                    (index, name, plan)
+                });
+            }
+            match running.join_next().await {
+                Some(Ok(finished)) => done.push(finished),
+                // Nothing cancels the tasks
+                Some(Err(e)) => std::panic::resume_unwind(e.into_panic()),
+                None => break,
+            }
+        }
+        done.sort_by_key(|(index, ..)| *index);
+        Ok(done
             .into_iter()
-            .collect();
-        let mut current: HashMap<String, Version> = HashMap::new();
-        let mut latest: HashMap<String, Version> = HashMap::new();
-        for batch in hashes.chunks(BATCH) {
-            current.extend(versions_from_hashes(batch).await?);
-            latest.extend(
-                latest_versions_from_hashes(
+            .map(|(_, name, plan)| (name, plan))
+            .collect())
+    }
+
+    fn site(
+        &self,
+        name: &str,
+        kind: UpgradeKind,
+        channel: VersionType,
+    ) -> Result<Site, UpgradeError> {
+        let (instance, target) = self.target(name, kind, channel)?;
+        Ok(Site {
+            dir: folder(&instance.dir, kind)?,
+            name: instance.name,
+            target,
+            server: None,
+        })
+    }
+}
+
+pub(crate) async fn upgrade_plan(
+    site: Site,
+    files: &[String],
+) -> Result<UpgradePlan, UpgradeError> {
+    let Site {
+        name,
+        dir,
+        mut target,
+        server,
+    } = site;
+    let kind = target.kind;
+    let (jars, mut skipped) = jars(&dir, kind)?;
+    let selected = selection(files, &jars, kind)?;
+
+    let hashes: Vec<&str> = jars
+        .iter()
+        .map(|jar| jar.sha1.as_str())
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+    let mut current: HashMap<String, Version> = HashMap::new();
+    let mut latest: HashMap<String, Version> = HashMap::new();
+    for batch in hashes.chunks(BATCH) {
+        current.extend(versions_from_hashes(batch).await?);
+    }
+    if kind == UpgradeKind::Shaders {
+        let loaders: BTreeSet<&String> = current.values().flat_map(|v| &v.loaders).collect();
+        target.loaders = loaders.into_iter().cloned().collect();
+    }
+    let loaders: Vec<&str> = target.loaders.iter().map(String::as_str).collect();
+    // Without a loader no version is known
+    for batch in hashes.chunks(BATCH).filter(|_| !loaders.is_empty()) {
+        latest.extend(
+            latest_versions_from_hashes(batch, &loaders, &[&target.game_version], target.channels)
+                .await?,
+        );
+    }
+
+    // Of what other loaders run too, the newest may lack a build for this one
+    let mut own: HashMap<String, Version> = HashMap::new();
+    if let Some(loader) = target.loader.filter(|_| loaders.len() > 1) {
+        // A server also takes the next one in its order of preference
+        let preferred = match target.server_only {
+            true => loaders.clone(),
+            false => vec![loader],
+        };
+        for loader in preferred {
+            for batch in hashes.chunks(BATCH) {
+                let found = latest_versions_from_hashes(
                     batch,
-                    &[target.loader],
+                    &[loader],
                     &[&target.game_version],
                     target.channels,
                 )
-                .await?,
-            );
-        }
-
-        let mut upgrades: Vec<(ModUpgrade, Version)> = Vec::new();
-        let mut unknown = Vec::new();
-        let mut up_to_date = Vec::new();
-        let mut skipped: Vec<SkippedMod> = links
-            .into_iter()
-            .map(|file| SkippedMod {
-                file,
-                reason: "a symbolic link".into(),
-            })
-            .collect();
-        let mut projects = HashSet::new();
-        let installed: HashSet<&str> = current.values().map(|v| v.id.as_str()).collect();
-        for jar in &jars {
-            let Some(old) = current.get(&jar.sha1) else {
-                unknown.push(jar.name.clone());
-                continue;
-            };
-            if !selected.contains(&jar.name) {
-                continue;
-            }
-            let mut skip = |reason: String| {
-                skipped.push(SkippedMod {
-                    file: jar.name.clone(),
-                    reason,
-                })
-            };
-            if !projects.insert(old.project_id.clone()) {
-                skip("another file of the same project".into());
-                continue;
-            }
-            let mut candidate = latest
-                .get(&jar.sha1)
-                .filter(|v| v.project_id == old.project_id)
-                .cloned();
-            // The answer is checked, and asked again the long way if it does not fit
-            if candidate
-                .as_ref()
-                .is_some_and(|v| !target.compatible(v) || !target.allows(v))
-            {
-                candidate = target.newest(&old.project_id).await?;
-            }
-            // Never an older version
-            let Some(new) =
-                candidate.filter(|v| v.id != old.id && v.date_published > old.date_published)
-            else {
-                if target.compatible(old) {
-                    up_to_date.push(jar.name.clone());
-                } else {
-                    skip(format!(
-                        "no newer version for Minecraft {} with {}",
-                        target.game_version, target.loader
-                    ));
+                .await?;
+                for (hash, version) in found {
+                    own.entry(hash).or_insert(version);
                 }
-                continue;
-            };
-            if installed.contains(new.id.as_str()) {
-                skip(format!("{} is already installed", new.version_number));
-                continue;
             }
-            let Some((mut new_file, download)) = download_of(&new) else {
-                skip(format!("{} has no usable jar", new.version_number));
-                continue;
-            };
-            if download.sha1 == jar.sha1 {
-                up_to_date.push(jar.name.clone());
-                continue;
-            }
-            if !jar.enabled {
-                new_file.push_str(DISABLED);
-            }
-            upgrades.push((
-                ModUpgrade {
-                    file: jar.name.clone(),
-                    new_file,
-                    enabled: jar.enabled,
-                    project_id: old.project_id.clone(),
-                    from_version: old.version_number.clone(),
-                    to_version: new.version_number.clone(),
-                    old_sha1: jar.sha1.clone(),
-                    download,
-                },
-                new,
-            ));
         }
-
-        let mut taken = drop_collisions(&dir, &mut upgrades, &mut skipped)?;
-        let mut mods = finals(&jars, &current, &upgrades);
-        let mut problems = Vec::new();
-        let added = add_dependencies(&target, &mut mods, &mut taken, &mut problems).await?;
-        problems.extend(incompatibilities(&mods));
-
-        Ok(UpgradePlan {
-            instance: instance.name,
-            game_version: target.game_version,
-            loader: target.loader.to_string(),
-            upgrades: upgrades.into_iter().map(|(u, _)| u).collect(),
-            added,
-            unknown,
-            up_to_date,
-            skipped,
-            problems,
-        })
     }
+
+    let mut upgrades: Vec<(ModUpgrade, Version)> = Vec::new();
+    let mut unknown = Vec::new();
+    let mut up_to_date = Vec::new();
+    let mut projects = HashSet::new();
+    let installed: HashSet<&str> = current.values().map(|v| v.id.as_str()).collect();
+    for jar in &jars {
+        let Some(old) = current.get(&jar.sha1) else {
+            unknown.push(jar.name.clone());
+            continue;
+        };
+        if !selected.contains(&jar.name) {
+            continue;
+        }
+        let mut skip = |reason: String| {
+            skipped.push(SkippedMod {
+                file: jar.name.clone(),
+                reason,
+            })
+        };
+        if !projects.insert(old.project_id.clone()) {
+            skip("another file of the same project".into());
+            continue;
+        }
+        // The upgrade is the main file, which may be another variant of the pack
+        let main = old.primary_file().and_then(|f| f.hashes.sha1.as_ref());
+        if !kind.is_code() && !main.is_some_and(|h| h.eq_ignore_ascii_case(&jar.sha1)) {
+            skip("not the main file of its version".into());
+            continue;
+        }
+        let target = target.replacing(old);
+        let mut candidate = latest
+            .get(&jar.sha1)
+            .filter(|v| v.project_id == old.project_id)
+            .cloned();
+        // The answer is checked, and asked again the long way if it does not fit
+        if candidate
+            .as_ref()
+            .is_some_and(|v| !target.compatible(v) || !target.allows(v))
+        {
+            candidate = target.newest(&old.project_id).await?;
+        }
+        let own = own
+            .get(&jar.sha1)
+            .filter(|v| target.compatible(v) && target.allows(v));
+        candidate = candidate.map(|v| target.preferred(own, &v).clone());
+        // Never an older version
+        let Some(new) =
+            candidate.filter(|v| v.id != old.id && v.date_published > old.date_published)
+        else {
+            if target.compatible(old) {
+                up_to_date.push(jar.name.clone());
+            } else {
+                skip(format!(
+                    "no newer version for Minecraft {} with {}",
+                    target.game_version,
+                    target.loaders.join(", ")
+                ));
+            }
+            continue;
+        };
+        if installed.contains(new.id.as_str()) {
+            skip(format!("{} is already installed", new.version_number));
+            continue;
+        }
+        let Some((mut new_file, download)) = download_of(&new, kind) else {
+            skip(format!(
+                "{} has no usable {}",
+                new.version_number,
+                kind.extension()
+            ));
+            continue;
+        };
+        if download.sha1 == jar.sha1 {
+            up_to_date.push(jar.name.clone());
+            continue;
+        }
+        if !jar.enabled {
+            new_file.push_str(DISABLED);
+        }
+        upgrades.push((
+            ModUpgrade {
+                file: jar.name.clone(),
+                new_file,
+                enabled: jar.enabled,
+                project_id: old.project_id.clone(),
+                from_version: old.version_number.clone(),
+                to_version: new.version_number.clone(),
+                old_sha1: jar.sha1.clone(),
+                download,
+            },
+            new,
+        ));
+    }
+
+    let mut taken = drop_collisions(&dir, &mut upgrades, &mut skipped)?;
+    let (mut added, mut other_loaders, mut problems) = (Vec::new(), Vec::new(), Vec::new());
+    // What a pack requires is mostly a mod, which does not belong in its folder
+    if kind.is_code() {
+        let mut mods = finals(&jars, &current, &upgrades);
+        added = add_dependencies(
+            &target,
+            &mut mods,
+            &mut taken,
+            &mut other_loaders,
+            &mut problems,
+        )
+        .await?;
+        problems.extend(incompatibilities(&target, &mods));
+    }
+
+    Ok(UpgradePlan {
+        server,
+        kind,
+        instance: name,
+        game_version: target.game_version,
+        loader: target.loaders.join(", "),
+        upgrades: upgrades.into_iter().map(|(u, _)| u).collect(),
+        added,
+        unknown,
+        up_to_date,
+        skipped,
+        other_loaders,
+        problems,
+    })
 }
 
 impl Instances {
@@ -554,12 +919,7 @@ impl Instances {
         version_id: &str,
     ) -> Result<UpgradePlan, UpgradeError> {
         let version = get_version(version_id).await?;
-        // What an unfinished version needs may be unfinished as well
-        let channel = match version.version_type.as_str() {
-            "alpha" => VersionType::Alpha,
-            "beta" => VersionType::Beta,
-            _ => VersionType::Release,
-        };
+        let channel = channel_of(&version);
         let wanted = vec![(project_id.to_string(), Some(version))];
         self.plan_install(name, wanted, channel).await
     }
@@ -570,122 +930,165 @@ impl Instances {
         wanted: Vec<(String, Option<Version>)>,
         channel: VersionType,
     ) -> Result<UpgradePlan, UpgradeError> {
-        let (instance, target) = self.target(name, channel)?;
-        let dir = mods_dir(&instance.dir)?;
-        let (jars, _) = jars(&dir)?;
-        let hashes: Vec<&str> = jars
-            .iter()
-            .map(|jar| jar.sha1.as_str())
-            .collect::<HashSet<_>>()
-            .into_iter()
-            .collect();
-        let mut current: HashMap<String, Version> = HashMap::new();
-        for batch in hashes.chunks(BATCH) {
-            current.extend(versions_from_hashes(batch).await?);
-        }
-
-        let mut plan = UpgradePlan {
-            instance: instance.name,
-            game_version: target.game_version.clone(),
-            loader: target.loader.to_string(),
-            upgrades: Vec::new(),
-            added: Vec::new(),
-            unknown: jars
-                .iter()
-                .filter(|jar| !current.contains_key(&jar.sha1))
-                .map(|jar| jar.name.clone())
-                .collect(),
-            up_to_date: Vec::new(),
-            skipped: Vec::new(),
-            problems: Vec::new(),
-        };
-        let several = wanted.len() > 1;
-        let mut upgrades = Vec::new();
-        let mut new = Vec::new();
-        for (project_id, chosen) in wanted {
-            let known = |jar: &Jar| current.get(&jar.sha1);
-            let installed = |jar: &&Jar| known(jar).is_some_and(|v| v.project_id == project_id);
-            let same = |jar: &&Jar| match &chosen {
-                Some(version) => known(jar).is_some_and(|v| v.id == version.id),
-                None => installed(jar),
-            };
-            if let Some(jar) = jars.iter().find(same) {
-                plan.skipped.push(SkippedMod {
-                    file: jar.name.clone(),
-                    reason: "already installed".into(),
-                });
-                continue;
-            }
-            let version = match chosen {
-                Some(version) => {
-                    Some(version).filter(|v| v.project_id == project_id && target.compatible(v))
-                }
-                None => target.newest(&project_id).await?,
-            };
-            let found = version.and_then(|v| download_of(&v).map(|(file, d)| (v, file, d)));
-            let Some((version, file, download)) = found else {
-                let reason = format!(
-                    "no version for Minecraft {} with {}",
-                    target.game_version, target.loader
-                );
-                if !several {
-                    return Err(ModrinthError::NoCompatibleVersion(reason).into());
-                }
-                plan.skipped.push(SkippedMod {
-                    file: project_id,
-                    reason,
-                });
-                continue;
-            };
-            let Some(jar) = jars.iter().find(installed) else {
-                let add = NewMod {
-                    file,
-                    project_id,
-                    version: version.version_number.clone(),
-                    needed_by: String::new(),
-                    download,
-                };
-                new.push((add, version));
-                continue;
-            };
-            let ending = if jar.enabled { "" } else { DISABLED };
-            upgrades.push((
-                ModUpgrade {
-                    file: jar.name.clone(),
-                    new_file: format!("{file}{ending}"),
-                    enabled: jar.enabled,
-                    from_version: current[&jar.sha1].version_number.clone(),
-                    project_id,
-                    to_version: version.version_number.clone(),
-                    old_sha1: jar.sha1.clone(),
-                    download,
-                },
-                version,
-            ));
-        }
-        let mut taken = drop_collisions(&dir, &mut upgrades, &mut plan.skipped)?;
-        let mut mods = finals(&jars, &current, &upgrades);
-        plan.upgrades = upgrades.into_iter().map(|(u, _)| u).collect();
-        for (add, version) in new {
-            if !taken.insert(key(&add.file)) {
-                plan.skipped.push(SkippedMod {
-                    file: add.file,
-                    reason: "a file of this name already exists".into(),
-                });
-                continue;
-            }
-            mods.push(Final {
-                file: add.file.clone(),
-                enabled: true,
-                changed: true,
-                version,
-            });
-            plan.added.push(add);
-        }
-        let dependencies =
-            add_dependencies(&target, &mut mods, &mut taken, &mut plan.problems).await?;
-        plan.added.extend(dependencies);
-        plan.problems.extend(incompatibilities(&mods));
-        Ok(plan)
+        let site = self.site(name, UpgradeKind::Mods, channel)?;
+        install_plan(site, wanted).await
     }
+}
+
+/// `wanted` are project IDs, each with the version if one is chosen.
+pub(crate) async fn install_plan(
+    site: Site,
+    wanted: Vec<(String, Option<Version>)>,
+) -> Result<UpgradePlan, UpgradeError> {
+    let Site {
+        name,
+        dir,
+        target,
+        server,
+    } = site;
+    let kind = target.kind;
+    let (jars, _) = jars(&dir, kind)?;
+    let hashes: Vec<&str> = jars
+        .iter()
+        .map(|jar| jar.sha1.as_str())
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+    let mut current: HashMap<String, Version> = HashMap::new();
+    for batch in hashes.chunks(BATCH) {
+        current.extend(versions_from_hashes(batch).await?);
+    }
+
+    let mut plan = UpgradePlan {
+        server,
+        kind,
+        instance: name,
+        game_version: target.game_version.clone(),
+        loader: target.loaders.join(", "),
+        upgrades: Vec::new(),
+        added: Vec::new(),
+        unknown: jars
+            .iter()
+            .filter(|jar| !current.contains_key(&jar.sha1))
+            .map(|jar| jar.name.clone())
+            .collect(),
+        up_to_date: Vec::new(),
+        skipped: Vec::new(),
+        other_loaders: Vec::new(),
+        problems: Vec::new(),
+    };
+    let several = wanted.len() > 1;
+    let mut upgrades = Vec::new();
+    let mut new = Vec::new();
+    for (project_id, chosen) in wanted {
+        if target.server_only
+            && let Some(title) = client_only(&project_id).await?
+        {
+            return Err(UpgradeError::ClientOnly { project_id, title });
+        }
+        let known = |jar: &Jar| current.get(&jar.sha1);
+        let instead = jars.iter().find(|jar| {
+            jar.enabled
+                && known(jar).is_some_and(|v| {
+                    v.project_id != project_id && target.replaces(&v.project_id, &project_id)
+                })
+        });
+        if let Some(jar) = instead {
+            plan.skipped.push(SkippedMod {
+                file: jar.name.clone(),
+                reason: "already installed, and contains the requested mod".into(),
+            });
+            continue;
+        }
+        let installed = |jar: &&Jar| known(jar).is_some_and(|v| v.project_id == project_id);
+        let same = |jar: &&Jar| match &chosen {
+            Some(version) => known(jar).is_some_and(|v| v.id == version.id),
+            None => installed(jar),
+        };
+        if let Some(jar) = jars.iter().find(same) {
+            plan.skipped.push(SkippedMod {
+                file: jar.name.clone(),
+                reason: "already installed".into(),
+            });
+            continue;
+        }
+        let version = match chosen {
+            Some(version) => {
+                Some(version).filter(|v| v.project_id == project_id && target.compatible(v))
+            }
+            None => target.newest(&project_id).await?,
+        };
+        let found =
+            version.and_then(|v| download_of(&v, target.kind).map(|(file, d)| (v, file, d)));
+        let Some((version, file, download)) = found else {
+            let reason = format!(
+                "no version for Minecraft {} with {}",
+                target.game_version,
+                target.loaders.join(", ")
+            );
+            if !several {
+                return Err(ModrinthError::NoCompatibleVersion(reason).into());
+            }
+            plan.skipped.push(SkippedMod {
+                file: project_id,
+                reason,
+            });
+            continue;
+        };
+        let Some(jar) = jars.iter().find(installed) else {
+            let add = NewMod {
+                file,
+                project_id,
+                version: version.version_number.clone(),
+                needed_by: String::new(),
+                download,
+            };
+            new.push((add, version));
+            continue;
+        };
+        let ending = if jar.enabled { "" } else { DISABLED };
+        upgrades.push((
+            ModUpgrade {
+                file: jar.name.clone(),
+                new_file: format!("{file}{ending}"),
+                enabled: jar.enabled,
+                from_version: current[&jar.sha1].version_number.clone(),
+                project_id,
+                to_version: version.version_number.clone(),
+                old_sha1: jar.sha1.clone(),
+                download,
+            },
+            version,
+        ));
+    }
+    let mut taken = drop_collisions(&dir, &mut upgrades, &mut plan.skipped)?;
+    let mut mods = finals(&jars, &current, &upgrades);
+    plan.upgrades = upgrades.into_iter().map(|(u, _)| u).collect();
+    for (add, version) in new {
+        if !taken.insert(key(&add.file)) {
+            plan.skipped.push(SkippedMod {
+                file: add.file,
+                reason: "a file of this name already exists".into(),
+            });
+            continue;
+        }
+        mods.push(Final {
+            file: add.file.clone(),
+            enabled: true,
+            changed: true,
+            version,
+        });
+        plan.added.push(add);
+    }
+    let dependencies = add_dependencies(
+        &target,
+        &mut mods,
+        &mut taken,
+        &mut plan.other_loaders,
+        &mut plan.problems,
+    )
+    .await?;
+    plan.added.extend(dependencies);
+    plan.problems.extend(incompatibilities(&target, &mods));
+    Ok(plan)
 }

@@ -8,8 +8,11 @@ Resource manager for locally installed Minecraft content.
 |---|---|---|
 | `resman::mods` | `resman-mods` | Scan, inspect and toggle mods. |
 | `resman::resourcepacks` | `resman-resourcepacks` | Scan and inspect resource packs. |
+| `resman::plugins` | `resman-plugins` | Scan, inspect and toggle the plugins of a server. |
 | `resman::shaders` | `resman-shaders` | Scan, inspect and toggle ZIP or folder shader packs; Modrinth lookup is optional. |
 | `resman::worlds` | `resman-worlds` | List, back up and restore the worlds of a game directory. |
+| `resman::screenshots` | `resman-screenshots` | List and delete the screenshots of a game directory. |
+| `resman::servers` | `resman-servers` | Read and change the multiplayer server list. |
 
 All submodule features imply `resman`, which implies `core`. The `resman` module exists only when at least one of them is enabled.
 
@@ -43,13 +46,14 @@ src/extra/resman/
 │   ├── icon.rs            # icon extraction to the temp dir
 │   ├── info.rs            # info_from_file, info_by_id
 │   ├── info_priority.rs   # info_priority (async, priority + fallback)
-│   ├── parse.rs           # JAR parsing (NeoForge → Fabric)
+│   ├── parse.rs           # JAR parsing (NeoForge → Fabric → Quilt)
 │   ├── scan.rs            # scan, scan_dir
 │   ├── scan_priority.rs   # scan_priority (async)
 │   ├── source.rs          # Source, Priority, FallbackPolicy, Field
 │   └── toggle.rs          # enable / disable / toggle / is_enabled
 ├── resourcepacks/         # feature = "resman-resourcepacks"
 │   └── ...
+├── plugins/               # feature = "resman-plugins"
 └── shaders/               # feature = "resman-shaders"
     ├── dto.rs             # ShaderInfo
     ├── info.rs            # info_from_path
@@ -68,7 +72,7 @@ All submodules:
 
 - Discover content from a game directory (`<game>/mods/`, `<game>/resourcepacks/`, `<game>/shaderpacks/`) or from an explicit directory.
 - Treat `.disabled` suffixes as disabled content.
-- Extract icons into the OS temp directory: `std::env::temp_dir()/rmlib_icons/<key>.png`.
+- Extract icons into the OS cache directory under `rml/icons/<type>/<key>.png`.
 - Support a `Priority` list of information sources (`local`, `modrinth`) and a `FallbackPolicy` used when no source resolves a file.
 - Mods and resource packs offer field selection and three output formats (`json`, `table`, `plain`). Shader data can be rendered as JSON, table or plain text.
 
@@ -76,6 +80,7 @@ See the submodule pages for the full API:
 
 - [resman::mods](resman-mods.md)
 - [resman::resourcepacks](resman-resourcepacks.md)
+- [resman::plugins](resman-plugins.md)
 - [resman::shaders](resman-shaders.md)
 - [resman::worlds](resman-worlds.md)
 

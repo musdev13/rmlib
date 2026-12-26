@@ -425,3 +425,81 @@ fn oversized_entries_do_not_hide_the_mod() {
     assert_eq!(list[1].filename, "b-meta.jar");
     assert!(list[1].name.is_none());
 }
+
+const QUILT_MOD: &str = r#"{"schema_version": 1, "quilt_loader": {
+    "group": "org.example", "id": "example", "version": "1.2.0",
+    "metadata": {
+        "name": "Example", "description": "A mod",
+        "contributors": {"Ann": "Owner", "Bob": ["Author", "Tester"]},
+        "license": {"name": "Mozilla", "id": "MPL-2.0"}, "icon": "icon.png"
+    },
+    "depends": [
+        {"id": "quilt_loader", "versions": ">=0.19"},
+        {"id": "minecraft", "versions": {"any": ["1.20", "1.20.1"]}},
+        {"id": "org.quiltmc.qsl:quilted_fabric_api", "versions": "*"},
+        "plain",
+        {"id": "extra", "versions": ["1", "2"], "optional": true}
+    ]}}"#;
+
+#[test]
+fn quilt_info_parsed() {
+    let tmp = TempDir::new("rm_quilt");
+    let _home = HomeGuard::new(tmp.path());
+    let jar = tmp.join("q.jar");
+    write_zip(
+        &jar,
+        &[
+            ("quilt.mod.json", QUILT_MOD.as_bytes()),
+            ("icon.png", b"png"),
+        ],
+    );
+    let info = info_from_file(&jar).unwrap();
+    assert_eq!(info.loader, Some(ModLoader::Quilt));
+    assert_eq!(info.loader.unwrap().as_str(), "quilt");
+    assert_eq!(info.id.as_deref(), Some("example"));
+    assert_eq!(info.name.as_deref(), Some("Example"));
+    assert_eq!(info.version.as_deref(), Some("1.2.0"));
+    assert_eq!(info.description.as_deref(), Some("A mod"));
+    assert_eq!(info.license.as_deref(), Some("MPL-2.0"));
+    assert_eq!(info.authors.unwrap(), ["Ann", "Bob"]);
+    assert_eq!(info.minecraft.unwrap(), ["1.20", "1.20.1"]);
+    assert_eq!(fs::read(info.icon.unwrap()).unwrap(), b"png");
+    let dependencies: Vec<_> = info
+        .dependencies
+        .iter()
+        .map(|d| (&*d.id, &*d.kind, d.version_range.as_deref(), d.fabric_api))
+        .collect();
+    assert_eq!(
+        dependencies,
+        [
+            ("quilted_fabric_api", "required", Some("*"), true),
+            ("plain", "required", None, false),
+            ("extra", "optional", Some("1, 2"), false),
+        ]
+    );
+}
+
+#[test]
+fn a_jar_for_fabric_and_quilt_stays_a_fabric_mod() {
+    let tmp = TempDir::new("rm_quilt_both");
+    let _home = HomeGuard::new(tmp.path());
+    let fabric = r#"{"schemaVersion":1,"id":"fab","version":"1.0"}"#;
+    let quilt = ("quilt.mod.json", QUILT_MOD.as_bytes());
+    let both = tmp.join("both.jar");
+    write_zip(&both, &[("fabric.mod.json", fabric.as_bytes()), quilt]);
+    let info = info_from_file(&both).unwrap();
+    assert_eq!(info.loader, Some(ModLoader::Fabric));
+    assert_eq!(info.id.as_deref(), Some("fab"));
+
+    let decoy = fabric.replace("fab", "fab-wrongloader");
+    let only = tmp.join("only.jar");
+    write_zip(&only, &[("fabric.mod.json", decoy.as_bytes()), quilt]);
+    assert_eq!(
+        info_from_file(&only).unwrap().loader,
+        Some(ModLoader::Quilt)
+    );
+
+    let empty = tmp.join("empty.jar");
+    write_zip(&empty, &[("quilt.mod.json", b"{}")]);
+    assert!(info_from_file(&empty).is_err());
+}

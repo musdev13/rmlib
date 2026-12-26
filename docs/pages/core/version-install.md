@@ -15,6 +15,18 @@ The full install process for a vanilla version:
 
 `install` orchestrates all of the above; `install_with` does the same and reports progress.
 
+## Downloaded bytes
+
+`DownloadBytes` counts the bytes of game and Java downloads; clones share the counts, so a user interface can read them while the install runs. `InstallEvent` is unchanged.
+
+```rust
+let bytes = DownloadBytes::default();
+bytes.track(install_with(&options, |_| {})).await?;
+println!("{} of {}", bytes.downloaded(), bytes.total());
+```
+
+`total()` grows as each stage is planned. A failed try is taken off both again. Files that are present already are not downloaded and not counted.
+
 ## Enable
 
 ```toml
@@ -56,6 +68,7 @@ Installs a vanilla Minecraft version. Same as [`install_with`](#install_with) wi
 
 - `Ok(())` — every requested component was installed.
 - `Err(ErrorType::Incomplete { libraries, assets })` — the install completed, but some downloads failed. The fields hold the number of failed libraries and assets. An asset index that cannot be read counts as one asset.
+- `Err(ErrorType::Io(_))` of the kind `StorageFull` — there is no space for the files, see [Disk space](#disk-space).
 - `Err(ErrorType::Java(_))` — the game files are installed, but Java is not, see [`install_java`](java.md#install_java). If downloads failed too, `Incomplete` is returned instead.
 - `Err(ErrorType)` — a fatal error, see [Error type](version.md#error-type).
 
@@ -415,11 +428,12 @@ Steps:
 3. If the index file does not exist, downloads it from `assetIndex.url` (SHA-1-verified via the `assetIndex.sha1` field).
 4. Parses the index, iterates `objects`, and downloads each object from `resources.download.minecraft.net/<first-2-chars-of-hash>/<hash>` into `objects/<first-2>/<hash>`.
 5. For 1.6–1.7.2 (`assets == "legacy"`), copies each object into `assets/virtual/legacy/<resource_name>`. Assets of versions before 1.6 (`assets == "pre-1.6"`) are copied into the game directory by [`spawn_client`](run/command.md#spawn_client).
+6. For 1.7–1.16.5, downloads the [log configuration](run/command.md#prepare_log_config) that protects the game from Log4Shell into `log_configs`.
 
 Returns:
 
 - `Ok(())` — everything downloaded (and legacy copies succeeded). Copies with the right SHA-1 are not written again.
-- `Err(Vec<HttpError>)` — one entry per failed object download (and, if the index cannot be downloaded, one entry for the index).
+- `Err(Vec<HttpError>)` — one entry per failed download of an object or of the log configuration (and, if the index cannot be downloaded, one entry for the index).
 
 ```rust
 use std::path::Path;
@@ -468,9 +482,24 @@ let _ = process_assets(&version_json, &assets, 350, true).await;
 | `extract_native_libraries` | Silent on I/O errors (best effort). |
 | `process_assets` | Returns `Err(Vec<HttpError>)`. |
 
+## Disk space
+
+Before a download or a copy starts, its size is compared with the free space of the disk, for each disk separately. If there is less, nothing of that step is written, and the error is an I/O error of the kind `std::io::ErrorKind::StorageFull` in the `Io` variant of the error type:
+
+```text
+not enough space on C:\: 1.5 GiB needed, 800.0 MiB free
+```
+
+- An install checks the client JAR, the libraries, the assets and Java one after another, each time only for what still has to be written. A file that replaces another one counts with what it is larger by.
+- A size that is not known is left out: that of some mod loader libraries, of what the NeoForge installer downloads, and of Java from Temurin once unpacked.
+- Cloning and importing are not checked on Linux and macOS if the copy stays on the same disk: some file systems there copy without taking space.
+- Another program can fill the disk after the check. Writing then fails with the same kind of error.
+
+Mods and modpacks, upgrades, snapshots, cloning, importing and exporting instances, world backups and the files of servers are checked in the same way. For a server the error is the text of `ServerError::Download`.
+
 ## Verify and repair an installed version
 
-`verify_installation(version_id, versions, libs, assets, repair)` checks the client JAR and library hashes from the installed version JSON, plus asset object hashes from the local asset index. For 1.6-1.7.2 it also checks the copies in `assets/virtual/legacy`: these versions read them and not the objects. It reports missing and corrupt paths. When `repair` is `true`, it runs only the affected client, library or asset install stages, then checks again; any remaining problem stays in the returned report.
+`verify_installation(version_id, versions, libs, assets, repair)` checks the client JAR and library hashes from the installed version JSON, plus asset object hashes from the local asset index. For 1.6-1.7.2 it also checks the copies in `assets/virtual/legacy`: these versions read them and not the objects. For 1.7-1.16.5 it also checks the [log configuration](run/command.md#prepare_log_config) in `assets/log_configs`. It reports missing and corrupt paths. When `repair` is `true`, it runs only the affected client, library or asset install stages, then checks again; any remaining problem stays in the returned report.
 
 The CLI exposes the same operation as `rml verify <VERSION_ID> [--repair]`; the FFI export is `rmlib_version_verify_installation`.
 

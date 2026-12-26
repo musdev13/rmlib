@@ -8,6 +8,7 @@ use super::java_requirement::JavaRequirement;
 use super::runtime_dir::{
     entry_path, forget_version, is_installed, link_stays_inside, write_version,
 };
+use crate::core::disk::check_space;
 use crate::core::version::install::{InstallEvent, InstallStage};
 use crate::core::version::{ErrorType, with_path};
 
@@ -50,6 +51,9 @@ pub(crate) async fn install(
     };
     let (link, checksum) = (field("link")?, field("checksum")?);
 
+    if let Some(size) = package.and_then(|p| p["size"].as_u64()) {
+        check_space(dir, size)?;
+    }
     let bytes = download_archive(link, dir).await?;
     on_event(InstallEvent::Progress {
         stage: InstallStage::Java,

@@ -2,30 +2,34 @@
 
 use std::path::{Path, PathBuf};
 
-use super::dto::{Download, UpgradeEvent, UpgradePlan, UpgradeReport};
+use super::dto::{Download, UpgradeEvent, UpgradeKind, UpgradePlan, UpgradeReport};
 use super::error::UpgradeError;
-use super::plan::mods_dir;
+use super::plan::folder;
+use super::references::References;
+#[cfg(feature = "resman-mods")]
+use super::{compat, lock};
+use crate::core::disk::check_space;
 use crate::extra::instances::Instances;
-use crate::extra::instances::snapshot::{Locked, TransactionError};
+use crate::extra::instances::playtime::running;
+use crate::extra::instances::snapshot::{
+    Locked, STAGING_PREFIX, TransactionError, remove_leftovers,
+};
 use crate::extra::modrinth::{download_to_sha512, hash};
-use crate::extra::resman::mods::{ModLock, ModLockEntry, load_lock, parse::analyze_jar, save_lock};
-
-const LOCK_FILE: &str = "rml-mods.lock.json";
-const STAGING_PREFIX: &str = "upgrade-";
 
 // Shared between threads, so that the future of an upgrade is `Send`
 type Events<'a> = &'a (dyn Fn(UpgradeEvent) + Send + Sync);
 
 /// A verified download and where it goes.
-struct Staged {
+pub(crate) struct Staged {
     /// The file it replaces.
-    old: Option<String>,
-    name: String,
-    staged: PathBuf,
-    sha1: String,
+    pub old: Option<String>,
+    pub name: String,
+    pub(crate) staged: PathBuf,
+    #[cfg(feature = "resman-mods")]
+    pub sha1: String,
 }
 
-fn check_unchanged(dir: &Path, plan: &UpgradePlan) -> Result<(), UpgradeError> {
+pub(crate) fn check_unchanged(dir: &Path, plan: &UpgradePlan) -> Result<(), UpgradeError> {
     for upgrade in &plan.upgrades {
         let path = dir.join(&upgrade.file);
         if path.is_symlink() || !hash::sha1_file(&path).is_ok_and(|h| h == upgrade.old_sha1) {
@@ -46,35 +50,7 @@ fn check_unchanged(dir: &Path, plan: &UpgradePlan) -> Result<(), UpgradeError> {
     Ok(())
 }
 
-fn update_lock(lock: &mut ModLock, dir: &Path, files: &[Staged]) {
-    for file in files {
-        if let Some(old) = &file.old {
-            // A file that was not locked stays unlisted
-            let before = lock.entries.len();
-            lock.entries.retain(|entry| entry.filename != *old);
-            if lock.entries.len() == before {
-                continue;
-            }
-        }
-        let info = analyze_jar(&dir.join(&file.name)).ok();
-        lock.entries.retain(|entry| entry.filename != file.name);
-        lock.entries.push(ModLockEntry {
-            filename: file.name.clone(),
-            sha1: file.sha1.clone(),
-            enabled: !file.name.ends_with(".disabled"),
-            id: info.as_ref().and_then(|i| i.id.clone()),
-            version: info.as_ref().and_then(|i| i.version.clone()),
-        });
-    }
-    lock.entries.sort_by(|a, b| a.filename.cmp(&b.filename));
-}
-
-fn swap(
-    dir: &Path,
-    files: &[Staged],
-    lock: Option<ModLock>,
-    on_event: Events<'_>,
-) -> Result<(), UpgradeError> {
+fn swap(dir: &Path, files: &[Staged], on_event: Events<'_>) -> Result<(), UpgradeError> {
     std::fs::create_dir_all(dir).map_err(UpgradeError::io(dir))?;
     for old in files.iter().filter_map(|f| f.old.as_ref()) {
         let path = dir.join(old);
@@ -85,27 +61,10 @@ fn swap(
         let path = dir.join(&file.name);
         std::fs::rename(&file.staged, &path).map_err(UpgradeError::io(&path))?;
     }
-    if let Some(mut lock) = lock {
-        update_lock(&mut lock, dir, files);
-        save_lock(&dir.join(LOCK_FILE), &lock)?;
-    }
     Ok(())
 }
 
-/// Downloads of an upgrade that was killed; nothing else runs while locked.
-fn remove_leftovers(store: &Path) {
-    for entry in std::fs::read_dir(store).into_iter().flatten().flatten() {
-        let ours = entry
-            .file_name()
-            .to_string_lossy()
-            .starts_with(STAGING_PREFIX);
-        if ours && entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-            let _ = std::fs::remove_dir_all(entry.path());
-        }
-    }
-}
-
-async fn stage(
+pub(crate) async fn stage(
     plan: &UpgradePlan,
     staging: &Path,
     on_event: Events<'_>,
@@ -116,6 +75,8 @@ async fn stage(
         .map(|u| (Some(&u.file), &u.new_file, &u.download))
         .chain(plan.added.iter().map(|a| (None, &a.file, &a.download)))
         .collect();
+    let size = wanted.iter().map(|(_, _, download)| download.size).sum();
+    check_space(staging, size).map_err(UpgradeError::io(staging))?;
     let total = wanted.len();
     let mut files = Vec::with_capacity(total);
     for (done, (old, name, download)) in wanted.into_iter().enumerate() {
@@ -132,6 +93,7 @@ async fn stage(
             old: old.cloned(),
             name: name.clone(),
             staged,
+            #[cfg(feature = "resman-mods")]
             sha1: download.sha1.clone(),
         });
     }
@@ -140,15 +102,22 @@ async fn stage(
 
 impl Instances {
     /// Applies a plan: downloads and verifies every file, takes an automatic
-    /// snapshot and only then changes `mods`. A failure restores the snapshot;
-    /// after a crash the next recovery does. A plan with problems is refused
-    /// unless `ignore_problems` is set.
+    /// snapshot and only then changes the instance. A failure restores the
+    /// snapshot; after a crash the next recovery does. A plan with problems is
+    /// refused unless `ignore_problems` is set, and so are mods that by their files
+    /// do not accept the versions of each other.
+    ///
+    /// Settings that name a renamed resource pack or shader follow it. The game
+    /// writes them too, so packs are not upgraded while it runs.
     pub async fn apply_upgrade(
         &self,
         plan: &UpgradePlan,
         ignore_problems: bool,
         on_event: impl Fn(UpgradeEvent) + Send + Sync,
     ) -> Result<UpgradeReport, UpgradeError> {
+        if plan.server.is_some() {
+            return Err(UpgradeError::ServerPlan);
+        }
         if !plan.problems.is_empty() && !ignore_problems {
             return Err(UpgradeError::Blocked(plan.problems.clone()));
         }
@@ -160,7 +129,14 @@ impl Instances {
             });
         }
         let instance = self.get(&plan.instance)?;
-        let dir = mods_dir(&instance.dir)?;
+        let dir = folder(&instance.dir, plan.kind)?;
+        let check_running = || {
+            if plan.kind != UpgradeKind::Mods && running(&instance.dir) {
+                return Err(UpgradeError::Running(plan.instance.clone()));
+            }
+            Ok(())
+        };
+        check_running()?;
         let snapshots = self.snapshots(&plan.instance)?;
         let locked: Locked<'_> = snapshots.lock()?;
         let forward = |event| on_event(UpgradeEvent::Snapshot(event));
@@ -174,20 +150,45 @@ impl Instances {
             .map_err(UpgradeError::io(&store))?;
         let files = stage(plan, staging.path(), &on_event).await?;
 
+        #[cfg(feature = "resman-mods")]
+        if plan.kind == UpgradeKind::Mods && !ignore_problems {
+            let new = files
+                .iter()
+                .map(|f| (f.old.as_deref(), f.name.as_str(), &*f.staged));
+            let problems = compat::problems(&instance, &dir, plan, new)?;
+            if !problems.is_empty() {
+                return Err(UpgradeError::Blocked(problems));
+            }
+        }
+
         // Fails before anything changes: a stale plan or an unreadable lock
+        check_running()?;
         check_unchanged(&dir, plan)?;
-        let lock_file = dir.join(LOCK_FILE);
-        let lock = lock_file
-            .is_file()
-            .then(|| load_lock(&lock_file))
-            .transpose()?;
+        let renames = plan
+            .upgrades
+            .iter()
+            .map(|u| (u.file.as_str(), u.new_file.as_str()));
+        let references = References::find(&instance.dir, &dir, plan.kind, renames)?;
+        #[cfg(feature = "resman-mods")]
+        let lock = lock::read(&dir, plan.kind)?;
 
         let label = if plan.upgrades.is_empty() {
-            "before mod install"
+            "before mod install".to_string()
         } else {
-            "before mods upgrade"
+            format!("before {} upgrade", plan.kind)
         };
-        let result = locked.transaction(label, &forward, || swap(&dir, &files, lock, &on_event));
+        let result = locked.transaction(&label, &[], &forward, || {
+            references.update()?;
+            swap(&dir, &files, &on_event)?;
+            #[cfg(feature = "resman-mods")]
+            if let Some(lock) = lock {
+                let files = files
+                    .iter()
+                    .map(|f| (f.old.as_deref(), Some((f.name.as_str(), f.sha1.as_str()))));
+                lock::update(lock, &dir, files)?;
+            }
+            Ok(())
+        });
         match result {
             Ok(((), snapshot)) => Ok(UpgradeReport {
                 upgraded: plan.upgrades.len(),

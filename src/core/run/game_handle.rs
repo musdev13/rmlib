@@ -9,10 +9,11 @@ use tokio::sync::{Mutex, Notify, mpsc, watch};
 
 use crate::core::run::build_command::build_argv_with;
 use crate::core::run::legacy_assets::prepare_resources;
+use crate::core::run::log_config::prepare_log_config;
 use crate::core::run::{LaunchExtras, LaunchOptions};
 
 #[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+pub(crate) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -81,6 +82,7 @@ pub async fn spawn_client_with(
     extras: &LaunchExtras,
     capture_output: bool,
 ) -> Result<GameHandle, String> {
+    prepare_log_config(opts).await?;
     // Prints nothing: the messages of the command builder are for `run_client`
     let argv = build_argv_with(opts, extras, true)?;
     let spawn_dir = musutils::fs::expand(opts.spawn_dir());

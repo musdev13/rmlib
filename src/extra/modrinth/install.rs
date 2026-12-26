@@ -4,14 +4,45 @@ use std::path::{Path, PathBuf};
 use super::download::{self, Hashes, Policy};
 use super::dto::{
     InstallParams, InstallResult, InstallSource, InstalledFile, Project, ProjectType, SkipReason,
-    SkippedDependency, Version, VersionFile, VersionFilters,
+    SkippedDependency, Version, VersionDependency, VersionFile, VersionFilters,
 };
 use super::error::ModrinthError;
 use super::hash;
+use super::loaders::{FABRIC_API, QUILT, QUILTED_FABRIC_API, prefer_loader};
 use super::project;
 use super::version;
+use crate::core::disk::{Needed, check_space};
 
 const DATAPACK_LOADER: &str = "datapack";
+
+fn accepted_loaders(params: &InstallParams) -> Option<Vec<String>> {
+    let loader = params.loader.iter();
+    params
+        .loader
+        .is_some()
+        .then(|| loader.chain(&params.fallback_loaders).cloned().collect())
+}
+
+/// The newest version that fits; its build for the loader itself if there is one.
+fn select_version<'a>(versions: &'a [Version], params: &InstallParams) -> Option<&'a Version> {
+    let fits = |v: &Version, loader: Option<&str>| {
+        version::select_compatible_version(
+            std::slice::from_ref(v),
+            params.minecraft_version.as_deref(),
+            loader,
+            params.version_type,
+        )
+        .is_some()
+    };
+    let Some(loader) = params.loader.as_deref() else {
+        return versions.iter().find(|v| fits(v, None));
+    };
+    let newest = versions.iter().find(|v| {
+        fits(v, Some(loader)) || params.fallback_loaders.iter().any(|l| fits(v, Some(l)))
+    })?;
+    let builds = versions.iter().filter(|v| fits(v, Some(loader)));
+    Some(prefer_loader(builds, newest, loader))
+}
 
 pub async fn install_project(
     id_or_slug: &str,
@@ -20,17 +51,11 @@ pub async fn install_project(
     let proj = project::get_project(id_or_slug).await?;
     let filters = VersionFilters {
         game_versions: params.minecraft_version.clone().map(|v| vec![v]),
-        loaders: params.loader.clone().map(|l| vec![l]),
+        loaders: accepted_loaders(params),
         version_type: params.version_type,
     };
     let versions = version::get_project_versions(&proj.id, &filters).await?;
-    let selected = version::select_compatible_version(
-        &versions,
-        params.minecraft_version.as_deref(),
-        params.loader.as_deref(),
-        params.version_type,
-    )
-    .ok_or_else(|| {
+    let selected = select_version(&versions, params).ok_or_else(|| {
         ModrinthError::NoCompatibleVersion(format!(
             "project {} for mc={:?} loader={:?}",
             proj.slug, params.minecraft_version, params.loader
@@ -48,7 +73,7 @@ pub async fn install_project(
     if params.install_required_dependencies {
         let mut visited: HashSet<String> = HashSet::new();
         visited.insert(proj.id.clone());
-        collect_dependencies(
+        install_dependencies(
             &selected,
             project_type,
             params,
@@ -79,7 +104,7 @@ pub async fn install_version(
     let mut skipped = Vec::new();
     if params.install_required_dependencies {
         let mut visited = HashSet::from([proj.id.clone()]);
-        collect_dependencies(
+        install_dependencies(
             &ver,
             project_type,
             params,
@@ -128,6 +153,16 @@ pub async fn install_datapack(
             world_dir.display()
         )));
     }
+    install_datapack_into(id_or_slug, &world_dir, params).await
+}
+
+/// Like [`install_datapack`] for a world anywhere, such as that of a server. The
+/// folder of the world does not have to exist yet.
+pub async fn install_datapack_into(
+    id_or_slug: &str,
+    world_dir: &Path,
+    params: &InstallParams,
+) -> Result<InstallResult, ModrinthError> {
     let target = world_dir.join("datapacks");
 
     let proj = project::get_project(id_or_slug).await?;
@@ -149,7 +184,10 @@ pub async fn install_datapack(
         params.version_type,
     )
     .ok_or_else(|| {
-        ModrinthError::NoCompatibleVersion(format!("datapack {} for world {world_name}", proj.slug))
+        ModrinthError::NoCompatibleVersion(format!(
+            "datapack {} for mc={:?}",
+            proj.slug, params.minecraft_version
+        ))
     })?
     .clone();
     let installed = install_version_files(&selected, &target, params).await?;
@@ -297,6 +335,7 @@ async fn download_file(
     let (final_path, actual_filename) =
         resolve_conflict(&candidate, params.overwrite, file.hashes.sha1.as_deref())?;
 
+    check_space(target_dir, file.size)?;
     let hashes = Hashes {
         sha1: file.hashes.sha1.clone(),
         sha256: None,
@@ -385,7 +424,37 @@ fn resolve_conflict(
     )))
 }
 
-async fn collect_dependencies(
+/// Whether mods for Fabric are taken for Quilt.
+fn fabric_on_quilt(params: &InstallParams) -> bool {
+    params.loader.as_deref() == Some(QUILT) && !params.fallback_loaders.is_empty()
+}
+
+/// Whether the directory for mods has a file of the project.
+async fn has_project(project_id: &str, params: &InstallParams) -> Result<bool, ModrinthError> {
+    let dir = resolve_install_dir(ProjectType::Mod, params)?;
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e.into()),
+    };
+    let mut hashes = Vec::new();
+    for entry in entries {
+        let path = entry?.path();
+        if path.extension().is_some_and(|e| e == "jar") && path.is_file() {
+            hashes.push(hash::sha1_file(&path)?);
+        }
+    }
+    if hashes.is_empty() {
+        return Ok(false);
+    }
+    let hashes: Vec<&str> = hashes.iter().map(String::as_str).collect();
+    let known = version::versions_from_hashes(&hashes).await?;
+    Ok(known.values().any(|v| v.project_id == project_id))
+}
+
+/// [`collect_dependencies`], with Fabric API on Quilt at the end: Quilted Fabric API,
+/// installed before or by another dependency, takes its place.
+async fn install_dependencies(
     ver: &Version,
     parent_type: ProjectType,
     params: &InstallParams,
@@ -393,6 +462,37 @@ async fn collect_dependencies(
     installed: &mut Vec<InstalledFile>,
     skipped: &mut Vec<SkippedDependency>,
 ) -> Result<(), ModrinthError> {
+    let postponed = fabric_on_quilt(params) && visited.insert(FABRIC_API.to_string());
+    let met = collect_dependencies(ver, parent_type, params, visited, installed, skipped).await?;
+    if !(postponed && met.contains(FABRIC_API)) {
+        return Ok(());
+    }
+    if visited.contains(QUILTED_FABRIC_API) || has_project(QUILTED_FABRIC_API, params).await? {
+        return Ok(());
+    }
+    visited.remove(FABRIC_API);
+    let only = Version {
+        dependencies: vec![VersionDependency {
+            project_id: Some(FABRIC_API.to_string()),
+            dependency_type: "required".to_string(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    collect_dependencies(&only, parent_type, params, visited, installed, skipped).await?;
+    Ok(())
+}
+
+/// Returns the required projects that were in `visited` already.
+async fn collect_dependencies(
+    ver: &Version,
+    parent_type: ProjectType,
+    params: &InstallParams,
+    visited: &mut HashSet<String>,
+    installed: &mut Vec<InstalledFile>,
+    skipped: &mut Vec<SkippedDependency>,
+) -> Result<HashSet<String>, ModrinthError> {
+    let mut met = HashSet::new();
     for dep in &ver.dependencies {
         if !dep.is_required() {
             continue;
@@ -401,6 +501,7 @@ async fn collect_dependencies(
             continue;
         };
         if !visited.insert(pid.clone()) {
+            met.insert(pid.clone());
             continue;
         }
         let dep_project = match project::get_project(pid).await {
@@ -423,7 +524,7 @@ async fn collect_dependencies(
         }
         let filters = VersionFilters {
             game_versions: params.minecraft_version.clone().map(|v| vec![v]),
-            loaders: params.loader.clone().map(|l| vec![l]),
+            loaders: accepted_loaders(params),
             version_type: params.version_type,
         };
         let versions = match version::get_project_versions(pid, &filters).await {
@@ -436,12 +537,7 @@ async fn collect_dependencies(
                 continue;
             }
         };
-        let Some(selected) = version::select_compatible_version(
-            &versions,
-            params.minecraft_version.as_deref(),
-            params.loader.as_deref(),
-            params.version_type,
-        ) else {
+        let Some(selected) = select_version(&versions, params) else {
             skipped.push(SkippedDependency {
                 project_id: pid.clone(),
                 reason: SkipReason::NoCompatibleVersion,
@@ -462,12 +558,12 @@ async fn collect_dependencies(
         };
         let files = install_version_files(&selected, &target_dir, params).await?;
         installed.extend(files);
-        Box::pin(collect_dependencies(
+        let deeper = Box::pin(collect_dependencies(
             &selected, dep_type, params, visited, installed, skipped,
-        ))
-        .await?;
+        ));
+        met.extend(deeper.await?);
     }
-    Ok(())
+    Ok(met)
 }
 
 fn is_compatible_install(t: ProjectType) -> bool {
@@ -479,13 +575,25 @@ fn is_compatible_install(t: ProjectType) -> bool {
 
 const MRPACK_CONCURRENCY: usize = 8;
 
-struct PackJob {
+pub(crate) struct PackJob {
     target: PathBuf,
     urls: Vec<String>,
     hashes: Hashes,
 }
 
 impl PackJob {
+    pub fn new(file: MrpackFile, target: PathBuf) -> Self {
+        Self {
+            target,
+            urls: file.downloads,
+            hashes: Hashes {
+                sha1: Some(file.sha1),
+                sha256: file.sha256,
+                sha512: file.sha512,
+            },
+        }
+    }
+
     async fn run(self, policy: Policy) -> Result<(), ModrinthError> {
         let parent = self.target.parent().unwrap_or_else(|| Path::new("."));
         std::fs::create_dir_all(parent)?;
@@ -496,7 +604,7 @@ impl PackJob {
 }
 
 /// Runs at most [`MRPACK_CONCURRENCY`] downloads; the first failure stops the rest.
-async fn download_pack(
+pub(crate) async fn download_pack(
     jobs: Vec<PackJob>,
     on_progress: &(dyn Fn(usize, usize) + Send + Sync),
 ) -> Result<(), ModrinthError> {
@@ -535,17 +643,286 @@ pub struct MrpackInfo {
     pub dependencies: std::collections::BTreeMap<String, String>,
 }
 
-/// Reads the manifest of an `.mrpack` without downloading or writing anything.
-pub fn read_mrpack_info(archive: &Path) -> Result<MrpackInfo, ModrinthError> {
+/// A file that an `.mrpack` downloads for the client.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[non_exhaustive]
+pub struct MrpackFile {
+    /// Inside the game directory, with `/` between the names.
+    pub path: String,
+    /// Tried in order.
+    pub downloads: Vec<String>,
+    pub size: Option<u64>,
+    pub sha1: String,
+    pub sha256: Option<String>,
+    pub sha512: Option<String>,
+    pub optional: bool,
+}
+
+// A small archive can unpack into gigabytes
+const MAX_MANIFEST_SIZE: u64 = 8 * 1024 * 1024;
+
+type PackArchive = zip::ZipArchive<std::fs::File>;
+
+fn zip_error(error: zip::result::ZipError) -> ModrinthError {
+    ModrinthError::InvalidArgument(error.to_string())
+}
+
+fn open_pack<T: serde::de::DeserializeOwned>(
+    archive: &Path,
+) -> Result<(PackArchive, T), ModrinthError> {
     use std::io::Read;
 
-    let invalid = |e: zip::result::ZipError| ModrinthError::InvalidArgument(e.to_string());
-    let mut zip = zip::ZipArchive::new(std::fs::File::open(archive)?).map_err(invalid)?;
-    let mut text = String::new();
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(archive)?).map_err(zip_error)?;
+    let mut manifest = Vec::new();
     zip.by_name("modrinth.index.json")
         .map_err(|e| ModrinthError::InvalidArgument(format!("missing modrinth.index.json: {e}")))?
-        .read_to_string(&mut text)?;
-    Ok(serde_json::from_str(&text)?)
+        .take(MAX_MANIFEST_SIZE + 1)
+        .read_to_end(&mut manifest)?;
+    if manifest.len() as u64 > MAX_MANIFEST_SIZE {
+        return Err(ModrinthError::InvalidArgument(
+            "modrinth.index.json is over 8 MiB".to_string(),
+        ));
+    }
+    let manifest = serde_json::from_slice(&manifest)?;
+    Ok((zip, manifest))
+}
+
+/// Reads the manifest of an `.mrpack` without downloading or writing anything.
+pub fn read_mrpack_info(archive: &Path) -> Result<MrpackInfo, ModrinthError> {
+    Ok(open_pack(archive)?.1)
+}
+
+/// The files an `.mrpack` downloads for the client, without those inside the archive.
+/// Downloads and writes nothing.
+pub fn read_mrpack_files(archive: &Path) -> Result<Vec<MrpackFile>, ModrinthError> {
+    side_files(
+        open_pack::<PackManifest>(archive)?.1.files,
+        PackSide::Client,
+        &[],
+    )
+}
+
+/// Paths of the manifest that are left out on the client.
+#[cfg(feature = "instances")]
+pub(crate) fn server_only_files(archive: &Path) -> Result<Vec<String>, ModrinthError> {
+    let files = open_pack::<PackManifest>(archive)?.1.files;
+    Ok(files
+        .into_iter()
+        .filter(|file| {
+            let client = file.env.as_ref().and_then(|env| env.client.as_deref());
+            client == Some("unsupported")
+        })
+        .map(|file| file.path)
+        .collect())
+}
+
+/// Who a pack is installed for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PackSide {
+    Client,
+    #[cfg(feature = "server")]
+    Server,
+}
+
+pub(crate) struct PackOverride {
+    pub index: usize,
+    pub path: PathBuf,
+    pub dir: bool,
+    pub size: u64,
+}
+
+#[cfg_attr(not(feature = "instances"), allow(dead_code))]
+pub(crate) struct Pack {
+    archive: PackArchive,
+    pub info: MrpackInfo,
+    pub files: Vec<MrpackFile>,
+    /// A later one replaces an earlier one with the same path.
+    pub overrides: Vec<PackOverride>,
+}
+
+impl Pack {
+    pub fn open(archive: &Path, side: PackSide, reserved: &[&str]) -> Result<Self, ModrinthError> {
+        let (mut archive, manifest) = open_pack::<PackManifest>(archive)?;
+        let files = side_files(manifest.files, side, reserved)?;
+        let common = safe_path(manifest.overrides.as_deref().unwrap_or("overrides"))?;
+        let own = PathBuf::from(match side {
+            PackSide::Client => "client-overrides",
+            #[cfg(feature = "server")]
+            PackSide::Server => "server-overrides",
+        });
+        // Order matters: an override of the side replaces a common one
+        let mut prefixes = vec![&common];
+        if common != own {
+            prefixes.push(&own);
+        }
+        let mut overrides = Vec::new();
+        for prefix in prefixes {
+            for index in 0..archive.len() {
+                let entry = archive.by_index(index).map_err(zip_error)?;
+                let Some(enclosed) = entry.enclosed_name() else {
+                    continue;
+                };
+                let Some(relative) = enclosed.strip_prefix(prefix).ok() else {
+                    continue;
+                };
+                if relative.as_os_str().is_empty() {
+                    continue;
+                }
+                let path = safe_path(&relative.to_string_lossy())?;
+                check_reserved(&path, reserved)?;
+                overrides.push(PackOverride {
+                    index,
+                    path,
+                    dir: entry.is_dir(),
+                    size: entry.size(),
+                });
+            }
+        }
+        Ok(Self {
+            archive,
+            info: manifest.info,
+            files,
+            overrides,
+        })
+    }
+
+    #[cfg(feature = "instances")]
+    pub fn sha1(&mut self, index: usize) -> Result<String, ModrinthError> {
+        let entry = self.archive.by_index(index).map_err(zip_error)?;
+        hash::sha1_reader(entry)
+    }
+
+    pub fn extract(
+        &mut self,
+        index: usize,
+        dir: &Path,
+    ) -> Result<tempfile::TempPath, ModrinthError> {
+        let mut entry = self.archive.by_index(index).map_err(zip_error)?;
+        let mut temp = download::temp_file(dir, false)?;
+        std::io::copy(&mut entry, temp.as_file_mut())?;
+        temp.as_file().sync_all()?;
+        Ok(temp.into_temp_path())
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct PackManifest {
+    #[serde(flatten)]
+    info: MrpackInfo,
+    files: Vec<PackFile>,
+    overrides: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PackFile {
+    path: String,
+    downloads: Vec<String>,
+    hashes: std::collections::HashMap<String, String>,
+    file_size: Option<u64>,
+    env: Option<PackEnv>,
+}
+
+#[derive(serde::Deserialize)]
+struct PackEnv {
+    client: Option<String>,
+    #[cfg(feature = "server")]
+    server: Option<String>,
+}
+
+fn safe_path(raw: &str) -> Result<PathBuf, ModrinthError> {
+    let p = Path::new(raw);
+    if p.as_os_str().is_empty()
+        || p.components()
+            .any(|c| !matches!(c, std::path::Component::Normal(_)))
+    {
+        return Err(ModrinthError::InvalidArgument(format!(
+            "unsafe mrpack path: {raw}"
+        )));
+    }
+    Ok(p.to_path_buf())
+}
+
+pub(crate) fn with_slashes(path: &Path) -> String {
+    let parts: Vec<_> = path
+        .components()
+        .map(|part| part.as_os_str().to_string_lossy())
+        .collect();
+    parts.join("/")
+}
+
+fn side_files(
+    entries: Vec<PackFile>,
+    side: PackSide,
+    reserved: &[&str],
+) -> Result<Vec<MrpackFile>, ModrinthError> {
+    let mut files = Vec::new();
+    let mut seen = HashSet::new();
+    for mut entry in entries {
+        let support = entry.env.and_then(|env| match side {
+            PackSide::Client => env.client,
+            #[cfg(feature = "server")]
+            PackSide::Server => env.server,
+        });
+        if support.as_deref() == Some("unsupported") {
+            continue;
+        }
+        let relative = safe_path(&entry.path)?;
+        check_reserved(&relative, reserved)?;
+        let path = with_slashes(&relative);
+        // Windows and macOS ignore case; components also drop `//` and `/./`
+        if !seen.insert(path.to_ascii_lowercase()) {
+            return Err(ModrinthError::InvalidArgument(format!(
+                "duplicate mrpack path: {}",
+                entry.path
+            )));
+        }
+        if entry.downloads.is_empty() {
+            return Err(ModrinthError::InvalidResponse(format!(
+                "no download URL for {}",
+                entry.path
+            )));
+        }
+        let Some(sha1) = entry.hashes.remove("sha1") else {
+            return Err(ModrinthError::InvalidResponse(format!(
+                "missing SHA-1 for mrpack file {}",
+                entry.path
+            )));
+        };
+        files.push(MrpackFile {
+            path,
+            downloads: entry.downloads,
+            size: entry.file_size,
+            sha1,
+            sha256: entry.hashes.remove("sha256"),
+            sha512: entry.hashes.remove("sha512"),
+            optional: support.as_deref() == Some("optional"),
+        });
+    }
+    Ok(files)
+}
+
+pub(crate) fn skip_files(
+    files: &mut Vec<MrpackFile>,
+    skip: &[String],
+) -> Result<(), ModrinthError> {
+    for path in skip {
+        match files.iter().find(|f| f.path == *path) {
+            Some(file) if file.optional => {}
+            Some(_) => {
+                return Err(ModrinthError::InvalidArgument(format!(
+                    "mrpack file is not optional: {path}"
+                )));
+            }
+            None => {
+                return Err(ModrinthError::InvalidArgument(format!(
+                    "no such file in the mrpack: {path}"
+                )));
+            }
+        }
+    }
+    files.retain(|f| !skip.contains(&f.path));
+    Ok(())
 }
 
 /// Install a Modrinth `.mrpack` archive into a Minecraft game directory.
@@ -568,144 +945,123 @@ pub async fn install_mrpack_with(
     game_dir: &Path,
     on_progress: impl Fn(usize, usize) + Send + Sync,
 ) -> Result<Vec<PathBuf>, ModrinthError> {
-    use serde::Deserialize;
-    use std::io::Read;
+    install_mrpack_without(archive, game_dir, &[], on_progress).await
+}
 
-    #[derive(Deserialize)]
-    struct Manifest {
-        files: Vec<PackFile>,
-        overrides: Option<String>,
-    }
-    #[derive(Deserialize)]
-    struct PackFile {
-        path: String,
-        downloads: Vec<String>,
-        hashes: std::collections::HashMap<String, String>,
-        env: Option<Env>,
-    }
-    #[derive(Deserialize)]
-    struct Env {
-        client: Option<String>,
-    }
-    fn safe_path(raw: &str) -> Result<PathBuf, ModrinthError> {
-        let p = Path::new(raw);
-        if p.as_os_str().is_empty()
-            || p.components()
-                .any(|c| !matches!(c, std::path::Component::Normal(_)))
-        {
-            return Err(ModrinthError::InvalidArgument(format!(
-                "unsafe mrpack path: {raw}"
-            )));
-        }
-        Ok(p.to_path_buf())
-    }
-    fn zip_error(error: zip::result::ZipError) -> ModrinthError {
-        ModrinthError::InvalidArgument(error.to_string())
-    }
+/// Like [`install_mrpack_with`], without the optional files in `skip`. A path that the
+/// pack does not have, or that is not optional, is an error before anything is downloaded.
+pub async fn install_mrpack_without(
+    archive: &Path,
+    game_dir: &Path,
+    skip: &[String],
+    on_progress: impl Fn(usize, usize) + Send + Sync,
+) -> Result<Vec<PathBuf>, ModrinthError> {
+    let mut pack = Pack::open(archive, PackSide::Client, &[])?;
+    skip_files(&mut pack.files, skip)?;
+    install_pack(pack, game_dir, &on_progress).await
+}
 
-    let file = std::fs::File::open(archive)?;
-    let mut zip = zip::ZipArchive::new(file).map_err(zip_error)?;
-    let mut manifest_text = String::new();
-    zip.by_name("modrinth.index.json")
-        .map_err(|e| ModrinthError::InvalidArgument(format!("missing modrinth.index.json: {e}")))?
-        .read_to_string(&mut manifest_text)?;
-    let manifest: Manifest = serde_json::from_str(&manifest_text)?;
+/// [`install_mrpack_with`] for one side. A pack with a path that begins with a
+/// name in `reserved` is refused before anything is downloaded.
+#[cfg(feature = "server")]
+pub(crate) async fn install_side(
+    archive: &Path,
+    game_dir: &Path,
+    side: PackSide,
+    reserved: &[&str],
+    on_progress: &(dyn Fn(usize, usize) + Send + Sync),
+) -> Result<Vec<PathBuf>, ModrinthError> {
+    install_pack(Pack::open(archive, side, reserved)?, game_dir, on_progress).await
+}
 
+async fn install_pack(
+    mut pack: Pack,
+    game_dir: &Path,
+    on_progress: &(dyn Fn(usize, usize) + Send + Sync),
+) -> Result<Vec<PathBuf>, ModrinthError> {
+    let mut needed = Needed::default();
     let mut installed = Vec::new();
+    let mut known = HashSet::new();
     let mut jobs: Vec<PackJob> = Vec::new();
-    let mut seen = HashSet::new();
-    for entry in manifest.files {
-        if entry.env.as_ref().and_then(|e| e.client.as_deref()) == Some("unsupported") {
-            continue;
-        }
-        let relative = safe_path(&entry.path)?;
-        // Windows and macOS ignore case; components also drop `//` and `/./`
-        let key = relative
-            .components()
-            .collect::<PathBuf>()
-            .to_string_lossy()
-            .to_ascii_lowercase();
-        if !seen.insert(key) {
-            return Err(ModrinthError::InvalidArgument(format!(
-                "duplicate mrpack path: {}",
-                entry.path
-            )));
-        }
-        let target = game_dir.join(relative);
-        if entry.downloads.is_empty() {
-            return Err(ModrinthError::InvalidResponse(format!(
-                "no download URL for {}",
-                entry.path
-            )));
-        }
-        if !entry.hashes.contains_key("sha1") {
-            return Err(ModrinthError::InvalidResponse(format!(
-                "missing SHA-1 for mrpack file {}",
-                entry.path
-            )));
-        }
-        jobs.push(PackJob {
-            target: target.clone(),
-            urls: entry.downloads,
-            hashes: Hashes {
-                sha1: entry.hashes.get("sha1").cloned(),
-                sha256: entry.hashes.get("sha256").cloned(),
-                sha512: entry.hashes.get("sha512").cloned(),
-            },
-        });
+    for file in std::mem::take(&mut pack.files) {
+        let target = game_dir.join(&file.path);
+        needed.replace(&target, file.size.unwrap_or(0));
+        jobs.push(PackJob::new(file, target.clone()));
+        known.insert(target.clone());
         installed.push(target);
     }
-
-    let prefix = safe_path(manifest.overrides.as_deref().unwrap_or("overrides"))?;
-    let client_prefix = PathBuf::from("client-overrides");
-    // Order matters: a client override replaces a common one
-    let mut prefixes = vec![&prefix];
-    if prefix != client_prefix {
-        prefixes.push(&client_prefix);
+    let overrides = std::mem::take(&mut pack.overrides);
+    for entry in &overrides {
+        needed.replace(&game_dir.join(&entry.path), entry.size);
     }
-    let mut overrides = Vec::new();
-    for prefix in prefixes {
-        for i in 0..zip.len() {
-            let entry = zip.by_index(i).map_err(zip_error)?;
-            let Some(enclosed) = entry.enclosed_name() else {
-                continue;
-            };
-            let Some(relative) = enclosed.strip_prefix(prefix).ok() else {
-                continue;
-            };
-            if relative.as_os_str().is_empty() {
-                continue;
-            }
-            let target = game_dir.join(safe_path(&relative.to_string_lossy())?);
-            overrides.push((i, target));
-        }
-    }
+    needed.check()?;
 
-    download_pack(jobs, &on_progress).await?;
+    download_pack(jobs, on_progress).await?;
 
-    for (i, target) in overrides {
-        let mut entry = zip.by_index(i).map_err(zip_error)?;
-        if entry.is_dir() {
+    for entry in overrides {
+        let target = game_dir.join(&entry.path);
+        if entry.dir {
             std::fs::create_dir_all(&target)?;
         } else {
             let parent = target.parent().unwrap_or_else(|| Path::new("."));
             std::fs::create_dir_all(parent)?;
-            let mut temp = download::temp_file(parent, false)?;
-            std::io::copy(&mut entry, temp.as_file_mut())?;
-            temp.as_file().sync_all()?;
+            let temp = pack.extract(entry.index, parent)?;
             temp.persist(&target).map_err(|e| e.error)?;
         }
-        if !installed.contains(&target) {
+        if known.insert(target.clone()) {
             installed.push(target);
         }
     }
     Ok(installed)
 }
 
+fn check_reserved(path: &Path, reserved: &[&str]) -> Result<(), ModrinthError> {
+    let first = path.components().next().map(|c| c.as_os_str());
+    let first = first.unwrap_or_default().to_string_lossy();
+    // Windows drops dots and spaces at the end, and ignores case
+    let first = first.trim_end_matches(['.', ' ']);
+    if reserved.iter().any(|name| first.eq_ignore_ascii_case(name)) {
+        return Err(ModrinthError::InvalidArgument(format!(
+            "the pack must not bring {first}"
+        )));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod mrpack_tests {
     use super::install_mrpack;
     use std::io::Write;
+
+    // The `zip` crate does this; the check of free space relies on it
+    #[test]
+    fn extract_stops_at_the_declared_size() {
+        let manifest = r#"{"name":"x","versionId":"1","dependencies":{},"files":[]}"#;
+        let file = pack(manifest, "overrides/bomb", &[0; 100_000]);
+        let mut bytes = std::fs::read(file.path()).unwrap();
+        // Make both headers of the entry declare 10 bytes: the size is at 22 of the
+        // local header, whose name is at 30, and at 24 of the central one, name at 46
+        let name = b"overrides/bomb";
+        let headers: Vec<usize> = (0..bytes.len() - 46 - name.len())
+            .filter_map(|at| match &bytes[at..at + 4] {
+                b"PK\x03\x04" if bytes[at + 30..].starts_with(name) => Some(at + 22),
+                b"PK\x01\x02" if bytes[at + 46..].starts_with(name) => Some(at + 24),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(headers.len(), 2);
+        for at in headers {
+            assert_eq!(bytes[at..at + 4], 100_000u32.to_le_bytes());
+            bytes[at..at + 4].copy_from_slice(&10u32.to_le_bytes());
+        }
+        std::fs::write(file.path(), bytes).unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let mut pack = super::Pack::open(file.path(), super::PackSide::Client, &[]).unwrap();
+        let index = pack.overrides[0].index;
+        let error = pack.extract(index, out.path()).unwrap_err().to_string();
+        assert!(error.contains("larger than its declared"), "{error}");
+        assert_eq!(std::fs::read_dir(out.path()).unwrap().count(), 0);
+    }
 
     fn pack(manifest: &str, extra_path: &str, extra: &[u8]) -> tempfile::NamedTempFile {
         let file = tempfile::NamedTempFile::new().unwrap();

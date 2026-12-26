@@ -167,7 +167,7 @@ pub(super) fn profile(profile: &Profile) -> bool {
     let id = profile.json["id"].as_str().unwrap_or_default();
     // The name the loader itself gives the profile
     let named = match profile.loader {
-        "fabric" => id == format!("fabric-loader-{release}-{minecraft}"),
+        loader @ ("fabric" | "quilt") => id == format!("{loader}-loader-{release}-{minecraft}"),
         _ => {
             id == format!("neoforge-{release}")
                 || release

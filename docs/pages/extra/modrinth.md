@@ -2,7 +2,7 @@
 
 Client for the [Modrinth API v2](https://docs.modrinth.com/api/): project search, project/version metadata, user and team info, tag directories, and content installation.
 
-This is an optional area behind the `modrinth` feature (implies `core`). It does not depend on `ely`/`fabric`/`neoforge`.
+This is an optional area behind the `modrinth` feature (implies `core`). It does not depend on `ely`/`fabric`/`quilt`/`neoforge`.
 
 !!! note "Not supported"
     - **Server plugins** are out of scope for this module.
@@ -51,7 +51,7 @@ pub async fn search(options: &SearchOptions) -> Result<SearchResponse, ModrinthE
 | `query` | Free-text search string. |
 | `project_type` | `ProjectType::{Mod, Modpack, Resourcepack, Shader, Datapack, World}`. |
 | `game_versions` | Minecraft versions to filter by. |
-| `loaders` | Mod loaders (`fabric`, `forge`, `neoforge`, …). |
+| `loaders` | Mod loaders (`fabric`, `quilt`, `forge`, `neoforge`, …). |
 | `categories` | Category names. |
 | `client_side` / `server_side` | `SideSupport::{Required, Optional, Unsupported, Unknown}`. |
 | `index` | `SearchIndex::{Relevance, Downloads, Follows, Newest, Updated}`. |
@@ -146,6 +146,10 @@ if let Some(v) = version::select_compatible_version(&versions, Some("1.21.1"), S
 
 The environment variable `RML_MODRINTH_API` sends API requests to another server instead of `API_BASE`, for tests and proxies. Do not set it to a server you do not trust: it decides which files get installed.
 
+### Quilt
+
+Quilt runs most Fabric mods. `compatible_loaders("quilt")` gives `["quilt", "fabric"]`, and only the loader itself for the others; `fallback_loaders` leaves out the loader itself. `prefer_loader(&versions, chosen, "quilt")` returns the Quilt build of the chosen release if there is one, else `chosen`. `replaces(Some("quilt"), installed, wanted)` tells whether a project does for another: Quilted Fabric API contains Fabric API.
+
 ## Users, teams, tags
 
 ```rust
@@ -179,6 +183,7 @@ pub async fn install_project(id_or_slug: &str, params: &InstallParams) -> Result
 pub async fn install_version(version_id: &str, params: &InstallParams) -> Result<InstallResult, ModrinthError>
 pub async fn install_from_hash(hash: &str, params: &InstallParams) -> Result<InstallResult, ModrinthError>
 pub async fn install_datapack(id_or_slug: &str, world_name: &str, game_path: &Path, params: &InstallParams) -> Result<InstallResult, ModrinthError>
+pub async fn install_datapack_into(id_or_slug: &str, world_dir: &Path, params: &InstallParams) -> Result<InstallResult, ModrinthError>
 ```
 
 `InstallParams`:
@@ -189,6 +194,7 @@ pub async fn install_datapack(id_or_slug: &str, world_name: &str, game_path: &Pa
 | `install_dir` | Explicit target directory; wins over `game_path`. |
 | `minecraft_version` | Filter versions by this Minecraft version. |
 | `loader` | Filter versions by this loader. |
+| `fallback_loaders` | Loaders whose versions are taken too, see [Quilt](#quilt). Empty by default. |
 | `version_type` | `Release` / `Beta` / `Alpha`. |
 | `install_required_dependencies` | Also install required dependencies (cycle-safe). |
 | `overwrite` | Overwrite an existing file with the same name. |
@@ -290,6 +296,8 @@ pub enum SkipReason {
 - `NoCompatibleVersion` — no version matches `minecraft_version` / `loader` / `version_type`.
 - `UnsupportedContentType` — the content type cannot be installed automatically (e.g. modpack/world) or differs from the parent.
 
+With `loader` `quilt`, Fabric API is not installed where Quilted Fabric API is installed or among the dependencies.
+
 Only **required** dependencies are installed; optional, incompatible and embedded ones are ignored.
 
 ### `InstallResult`
@@ -337,10 +345,25 @@ HTTP 4xx/5xx are converted from Modrinth's JSON error body into `Api { code, des
 ## See also
 
 - [Config](../core/config.md)
-- [Fabric](fabric.md) / [NeoForge](neoforge.md)
+- [Fabric](fabric.md) / [Quilt](quilt.md) / [NeoForge](neoforge.md)
 - [FFI — Modrinth](../ffi/modrinth.md)
 ## Modrinth modpacks
 
 `install_mrpack(archive, game_dir)` reads a `.mrpack` manifest, downloads supported client files, verifies the declared SHA-1, SHA-256 and SHA-512 hashes, copies the configured overrides directory and then `client-overrides` on top of it. All paths are validated against traversal before anything is downloaded, and a pack listing the same path twice (ignoring ASCII case) is rejected. Up to 8 files are downloaded at a time and streamed to disk; the returned paths follow the manifest order, then the overrides. A failure stops the remaining downloads; files already completed stay. The matching CLI command is `rml modrinth install-mrpack`.
 
-`install_mrpack_with(archive, game_dir, on_progress)` also reports `(done, total)` downloads. `read_mrpack_info(archive)` returns the pack `name`, `version_id` and `dependencies` without downloading anything.
+`install_mrpack_with(archive, game_dir, on_progress)` also reports `(done, total)` downloads. `read_mrpack_info(archive)` returns the pack `name`, `version_id` and `dependencies` without downloading anything. A `modrinth.index.json` over 8 MiB is rejected.
+
+`read_mrpack_files(archive)` lists what the pack downloads for the client, in the manifest order, also without downloading anything. Each `MrpackFile` has the `path` inside the game directory, the `downloads` URLs, `size`, `sha1`, `sha256`, `sha512` and `optional`. Files inside the archive (the overrides) are not listed. A pack whose file list cannot be installed gives the same error here.
+
+`install_mrpack_without(archive, game_dir, &skip, on_progress)` leaves out the optional files whose `path` is in `skip`: they are not downloaded. A path that is not in the pack, or not optional, is an error before anything is downloaded. Dependencies between mods are not checked: another mod of the pack may need the one left out.
+
+```rust
+use rmlib::extra::modrinth::{install_mrpack_without, read_mrpack_files};
+
+let skip: Vec<String> = read_mrpack_files(&archive)?
+    .into_iter()
+    .filter(|file| file.optional && !chosen.contains(&file.path))
+    .map(|file| file.path)
+    .collect();
+install_mrpack_without(&archive, &game_dir, &skip, |_, _| {}).await?;
+```

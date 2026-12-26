@@ -3,18 +3,67 @@ use std::fmt;
 use crate::extra::instances::SnapshotEvent;
 use crate::extra::modrinth::VersionType;
 
+/// What an upgrade is about: one folder of the instance.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum UpgradeKind {
+    #[default]
+    Mods,
+    ResourcePacks,
+    Shaders,
+    /// The plugins of a server; instances have none.
+    Plugins,
+}
+
+impl UpgradeKind {
+    /// The folder inside the instance.
+    pub fn directory(self) -> &'static str {
+        match self {
+            UpgradeKind::Mods => "mods",
+            UpgradeKind::ResourcePacks => "resourcepacks",
+            UpgradeKind::Shaders => "shaderpacks",
+            UpgradeKind::Plugins => "plugins",
+        }
+    }
+
+    /// Jars, which have dependencies.
+    pub(super) fn is_code(self) -> bool {
+        matches!(self, UpgradeKind::Mods | UpgradeKind::Plugins)
+    }
+
+    pub(super) fn extension(self) -> &'static str {
+        match self {
+            UpgradeKind::Mods | UpgradeKind::Plugins => "jar",
+            UpgradeKind::ResourcePacks | UpgradeKind::Shaders => "zip",
+        }
+    }
+}
+
+impl fmt::Display for UpgradeKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            UpgradeKind::Mods => "mods",
+            UpgradeKind::ResourcePacks => "resource packs",
+            UpgradeKind::Shaders => "shaders",
+            UpgradeKind::Plugins => "plugins",
+        })
+    }
+}
+
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct UpgradeOptions {
+    pub kind: UpgradeKind,
     /// The least stable releases to consider: `Beta` also takes releases.
     pub channel: VersionType,
-    /// File names in `mods`, with or without `.disabled`; empty means all.
+    /// File names in the folder of `kind`, with or without `.disabled`; empty means all.
     pub files: Vec<String>,
 }
 
 impl Default for UpgradeOptions {
     fn default() -> Self {
         Self {
+            kind: UpgradeKind::Mods,
             channel: VersionType::Release,
             files: Vec::new(),
         }
@@ -23,10 +72,11 @@ impl Default for UpgradeOptions {
 
 /// A file as the plan saw it or as it has to be downloaded.
 #[derive(Debug, Clone)]
-pub(super) struct Download {
+pub(crate) struct Download {
     pub url: String,
     pub sha1: String,
     pub sha512: String,
+    pub size: u64,
 }
 
 #[derive(Debug, Clone)]
@@ -39,8 +89,8 @@ pub struct ModUpgrade {
     pub project_id: String,
     pub from_version: String,
     pub to_version: String,
-    pub(super) old_sha1: String,
-    pub(super) download: Download,
+    pub(crate) old_sha1: String,
+    pub(crate) download: Download,
 }
 
 /// A required dependency that is not installed yet.
@@ -51,7 +101,7 @@ pub struct NewMod {
     pub project_id: String,
     pub version: String,
     pub needed_by: String,
-    pub(super) download: Download,
+    pub(crate) download: Download,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,6 +111,28 @@ pub struct SkippedMod {
     pub reason: String,
 }
 
+/// A required dependency that is left out: Modrinth does not tell for which loader
+/// of a file it is, and this one has versions only for the other loaders.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct OtherLoaderDependency {
+    pub file: String,
+    pub project_id: String,
+    pub title: String,
+    pub loaders: Vec<String>,
+}
+
+impl fmt::Display for OtherLoaderDependency {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let name = match self.title.as_str() {
+            "" => &self.project_id,
+            title => title,
+        };
+        let loaders = self.loaders.join(", ");
+        write!(f, "{name}: {} needs it only on {loaders}", self.file)
+    }
+}
+
 /// Why a plan is not applied unless asked to ignore it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -68,7 +140,27 @@ pub enum Problem {
     /// `file` declares that it does not work with `other`.
     Incompatible { file: String, other: String },
     /// No version of the required project fits, or it cannot be installed.
-    MissingDependency { file: String, project_id: String },
+    MissingDependency {
+        file: String,
+        project_id: String,
+        /// The name of the project, empty if it is not known.
+        title: String,
+    },
+    /// The required project does not run on servers.
+    ClientOnlyDependency {
+        file: String,
+        project_id: String,
+        title: String,
+    },
+    /// `file` declares that it requires another version of the mod or loader `dependency`.
+    /// Only known once the files are downloaded, see `apply_upgrade`.
+    WrongVersion {
+        file: String,
+        dependency: String,
+        /// As in the file: `>=1.0.0`, `[1.0,2.0)`.
+        wanted: String,
+        version: String,
+    },
     /// A required dependency is installed but disabled.
     DisabledDependency { file: String, dependency: String },
 }
@@ -79,10 +171,32 @@ impl fmt::Display for Problem {
             Problem::Incompatible { file, other } => {
                 write!(f, "{file} is incompatible with {other}")
             }
-            Problem::MissingDependency { file, project_id } => write!(
-                f,
-                "{file} requires project {project_id}, which cannot be installed"
-            ),
+            Problem::MissingDependency {
+                file,
+                project_id,
+                title,
+            } => {
+                write!(f, "{file} requires ")?;
+                match title.as_str() {
+                    "" => write!(f, "project {project_id}")?,
+                    title => write!(f, "{title} ({project_id})")?,
+                }
+                f.write_str(", which cannot be installed")
+            }
+            Problem::ClientOnlyDependency {
+                file,
+                project_id,
+                title,
+            } => {
+                let name = if title.is_empty() { project_id } else { title };
+                write!(f, "{file} requires {name}, which does not run on servers")
+            }
+            Problem::WrongVersion {
+                file,
+                dependency,
+                wanted,
+                version,
+            } => write!(f, "{file} requires {dependency} {wanted}, not {version}"),
             Problem::DisabledDependency { file, dependency } => {
                 write!(f, "{file} requires {dependency}, which is disabled")
             }
@@ -94,20 +208,33 @@ impl fmt::Display for Problem {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct UpgradePlan {
+    pub kind: UpgradeKind,
+    /// The name of the instance, or of the server.
     pub instance: String,
     pub game_version: String,
+    /// `minecraft` for resource packs; for shaders the loaders of the installed
+    /// ones, separated by commas, or empty if there are none.
     pub loader: String,
     pub upgrades: Vec<ModUpgrade>,
     pub added: Vec<NewMod>,
-    /// Jars Modrinth does not know; they are left alone.
+    /// Files Modrinth does not know; they are left alone.
     pub unknown: Vec<String>,
     pub up_to_date: Vec<String>,
-    /// Known jars left as they are, and why.
+    /// Other files left as they are, and why.
     pub skipped: Vec<SkippedMod>,
+    pub other_loaders: Vec<OtherLoaderDependency>,
     pub problems: Vec<Problem>,
+    /// The directory of the server it was made for; `None` for an instance.
+    pub(crate) server: Option<std::path::PathBuf>,
 }
 
 impl UpgradePlan {
+    /// What the files have to fit, for people: `Minecraft 1.21.1, fabric`.
+    pub fn target(&self) -> String {
+        let separator = if self.loader.is_empty() { "" } else { ", " };
+        format!("Minecraft {}{separator}{}", self.game_version, self.loader)
+    }
+
     /// Whether applying would change nothing.
     pub fn is_empty(&self) -> bool {
         self.upgrades.is_empty() && self.added.is_empty()
@@ -122,7 +249,7 @@ pub enum UpgradeEvent {
         done: usize,
         total: usize,
     },
-    /// A downloaded file is about to be put into `mods`.
+    /// A downloaded file is about to be put into its folder.
     Installing(String),
     Snapshot(SnapshotEvent),
 }

@@ -160,7 +160,7 @@ Builds the classpath for a launch.
 | `version_json` | The vanilla version JSON. |
 | `modloader_json` | If a mod loader is in use, its profile JSON. Its libraries are resolved against `loader_libs_path`. |
 | `paths` | Used for `paths.libs` (vanilla libraries) and `paths.client_jar`. |
-| `loader_libs_path` | The directory where the mod loader's libraries are stored (`libs/modloaders/fabric` or `libs/modloaders/neoforge`). Only used when `modloader_json` is `Some`. |
+| `loader_libs_path` | The directory where the mod loader's libraries are stored (`libs/modloaders/fabric`, `libs/modloaders/quilt` or `libs/modloaders/neoforge`). Only used when `modloader_json` is `Some`. |
 | `environment` | Provides `my_os` / `my_arch` for both `verify_libraries` calls. |
 
 ### Behaviour
