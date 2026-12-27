@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 
 use super::core::net::{RemoteFile, Sources, Stage, Sums, sha1};
 use super::core::{self, CoreBuild, CoreChoice, Launch, ServerCore};
+use super::custom::check_jar;
 use super::error::ServerError;
 use super::state::{STATE_DIR, read_json, write_json};
 use super::store::{Server, Servers};
@@ -47,6 +48,12 @@ pub enum ServerEvent {
     DownloadingLibraries {
         count: usize,
     },
+    /// [`super::Servers::create_from_instance`] asks which mods run on a server.
+    CheckingMods {
+        count: usize,
+    },
+    /// [`super::Servers::create_from_instance`] copies the world.
+    CopyingWorld,
     /// Takes up to some minutes, and downloads by itself.
     RunningInstaller {
         core: ServerCore,
@@ -131,6 +138,15 @@ impl Installed {
         self.version == version
             && self.core == choice.core
             && (choice.build.is_none() || choice.build == self.build)
+            && self.own_jar() == choice.jar.as_deref()
+    }
+
+    /// The jar of a custom server.
+    fn own_jar(&self) -> Option<&str> {
+        match &self.launch {
+            Launch::Own(jar) => Some(jar),
+            _ => None,
+        }
     }
 
     /// `server.jar` and the other files, with their hashes.
@@ -148,6 +164,12 @@ impl Installed {
     /// Whether all files are there and as they were downloaded.
     async fn is_whole(&self, server: &Server) -> bool {
         if self.log_config && !server.state_file(LOG_CONFIG).is_file() {
+            return false;
+        }
+        // Whatever is in it: the user may replace it
+        if let Some(jar) = self.own_jar()
+            && !server.dir.join(jar).is_file()
+        {
             return false;
         }
         for (file, sha1) in self.all_files() {
@@ -202,7 +224,7 @@ fn own_java(server: &Server, runtime: &Path) -> Result<Option<PathBuf>, ServerEr
 }
 
 /// The description of a version: the installed one, else that of Mojang.
-async fn description(versions: &Path, id: &str) -> Result<Value, ServerError> {
+pub(super) async fn description(versions: &Path, id: &str) -> Result<Value, ServerError> {
     let installed = versions.join(id).join(format!("{id}.json"));
     if let Some(json) = read_json::<Value>(&installed)
         && json["id"] == id
@@ -323,7 +345,12 @@ fn remove_unused(server: &Server, before: &Installed, now: &Installed) {
     let used = now.all_files();
     for (file, hash) in before.all_files() {
         let path = server.dir.join(&file);
-        if !used.iter().any(|(other, _)| *other == file) && sha1(&path) == Some(hash) {
+        // It may be the one of rmlib that the user has made their own
+        let own = now.own_jar();
+        if !own.is_some_and(|jar| jar.eq_ignore_ascii_case(&file))
+            && !used.iter().any(|(other, _)| *other == file)
+            && sha1(&path) == Some(hash)
+        {
             let _ = std::fs::remove_file(&path);
         }
     }
@@ -335,6 +362,25 @@ pub(super) struct Wanted<'a> {
     pub core: ServerCore,
     /// `None` for the default one.
     pub build: Option<&'a str>,
+    /// That of a custom server.
+    pub jar: Option<&'a str>,
+}
+
+/// Refuses to install over a `server.jar` of a custom server, which is the user's.
+pub(super) fn keep_own_jar(server: &Server, core: ServerCore) -> Result<(), ServerError> {
+    let custom = server
+        .core()
+        .is_ok_and(|choice| choice.core == ServerCore::Custom)
+        || Installed::read(server).is_some_and(|known| known.core == ServerCore::Custom);
+    let path = server.dir.join(JAR);
+    if core != ServerCore::Custom && custom && path.symlink_metadata().is_ok() {
+        return Err(ServerError::InvalidSettings(format!(
+            "{} is yours and {} would replace it: rename it or move it away first",
+            path.display(),
+            core.title()
+        )));
+    }
+    Ok(())
 }
 
 /// Downloads all that `wanted` needs, and installs its Java.
@@ -347,22 +393,38 @@ pub(super) async fn prepare(
     let Wanted { version, core, .. } = *wanted;
     let shared = &context.shared;
     // Before anything is downloaded
+    keep_own_jar(server, core)?;
+    let own_jar = match core {
+        ServerCore::Custom => {
+            let jar = CoreChoice::custom(wanted.jar.unwrap_or_default());
+            jar.check()?;
+            let jar = jar.jar.unwrap_or_default();
+            check_jar(&server.dir, &jar)?;
+            Some(jar)
+        }
+        _ => None,
+    };
     let own = own_java(server, &shared.runtime)?;
     let json = description(&shared.versions, version).await?;
-    let file = &json["downloads"]["server"];
-    let (Some(url), Some(hash)) = (file["url"].as_str(), file["sha1"].as_str()) else {
-        return Err(ServerError::NoServerFile(version.to_string()));
-    };
-    let game = RemoteFile {
-        url: url.to_string(),
-        sums: Sums {
-            sha1: Some(hash.to_string()),
-            ..Sums::default()
-        },
-        size: file["size"].as_u64(),
+    let game = match core {
+        ServerCore::Custom => None,
+        _ => {
+            let file = &json["downloads"]["server"];
+            let (Some(url), Some(hash)) = (file["url"].as_str(), file["sha1"].as_str()) else {
+                return Err(ServerError::NoServerFile(version.to_string()));
+            };
+            Some(RemoteFile {
+                url: url.to_string(),
+                sums: Sums {
+                    sha1: Some(hash.to_string()),
+                    ..Sums::default()
+                },
+                size: file["size"].as_u64(),
+            })
+        }
     };
     let resolved = match core {
-        ServerCore::Vanilla => None,
+        ServerCore::Vanilla | ServerCore::Custom => None,
         _ => Some(core::resolve(&context.sources, core, version, wanted.build).await?),
     };
     if let Some(resolved) = &resolved {
@@ -393,8 +455,10 @@ pub(super) async fn prepare(
     }
 
     let mut stage = Stage::new(&server.dir).map_err(ServerError::io(&server.dir))?;
-    match &resolved {
-        None => {
+    match (game, &resolved) {
+        // Nothing to get: the jar is there
+        (None, _) => installed.launch = Launch::Own(own_jar.unwrap_or_default()),
+        (Some(game), None) => {
             events(ServerEvent::DownloadingServer {
                 version: version.to_string(),
                 bytes: game.size,
@@ -402,7 +466,7 @@ pub(super) async fn prepare(
             let fetched = stage.fetch(&game, JAR).await;
             fetched.map_err(ServerError::Download)?;
         }
-        Some(resolved) => {
+        (Some(game), Some(resolved)) => {
             let java = own.clone();
             let java = java.unwrap_or_else(|| shared.installed_java(&installed.java()));
             let order = core::Order {
@@ -476,7 +540,7 @@ async fn install_java(
 }
 
 /// When `version` came out; empty if nothing tells.
-async fn release_time(
+pub(super) async fn release_time(
     context: &Context,
     server: &Server,
     version: &str,
@@ -522,7 +586,7 @@ pub struct InstalledCore {
     pub core: ServerCore,
     /// The Minecraft version.
     pub version: String,
-    /// `None` for vanilla.
+    /// `None` for vanilla and custom.
     pub build: Option<CoreBuild>,
 }
 
@@ -563,6 +627,7 @@ impl Servers {
             version,
             core: choice.core,
             build: choice.build.as_deref().or(known.as_deref()),
+            jar: choice.jar.as_deref(),
         };
         let staged = prepare(context, &server, &wanted, events).await?;
         staged.commit(&server, || Ok(()))
@@ -642,7 +707,10 @@ impl Server {
             // Without it the server would start unprotected
             needed.push(file);
         }
-        if installed.core.is_bukkit() || installed.core == ServerCore::NeoForge {
+        // A jar of the user's own may be any of these; vanilla does not know the flags
+        if installed.core.is_bukkit()
+            || matches!(installed.core, ServerCore::NeoForge | ServerCore::Custom)
+        {
             // Their console is for a terminal: here it would add its prompt and colors
             args.extend(["-Dterminal.jline=false", "-Dterminal.ansi=false"].map(str::to_string));
         }
@@ -658,6 +726,10 @@ impl Server {
             Launch::Jar => {
                 needed.push(JAR.to_string());
                 last.extend(["-jar", JAR].map(str::to_string));
+            }
+            Launch::Own(jar) => {
+                last.extend(["-jar".to_string(), jar.clone()]);
+                needed.push(jar);
             }
             Launch::Classpath {
                 main,

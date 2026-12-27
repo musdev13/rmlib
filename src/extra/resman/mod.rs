@@ -11,6 +11,7 @@ mod add;
     feature = "resman-plugins"
 ))]
 mod archive;
+mod detect;
 #[cfg(feature = "resman-mods")]
 pub mod mods;
 #[cfg(feature = "resman-plugins")]
@@ -31,3 +32,7 @@ pub mod shaders;
 mod toggle;
 #[cfg(feature = "resman-worlds")]
 pub mod worlds;
+
+#[cfg(feature = "resman-worlds")]
+pub(crate) use detect::world_root;
+pub use detect::{FileKind, detect};

@@ -63,3 +63,7 @@ let backup = worlds.backup_with_cancel("New World", &BackupOptions::default(), &
 After `cancel()` the result is `WorldError::Cancelled` and nothing is changed: the partial files are removed. A restore cannot be cancelled any more once it has begun to replace the world.
 
 Errors are the `WorldError` enum.
+
+## Import
+
+`Worlds::import(source, name)` copies the world in a folder or a zip file, a backup too, into `saves`. No world is replaced: a `name` that is taken gives `Exists`, and without a name the next free one is used, as `name (2)`. What is no world gives `NotAWorld`; links and unsafe paths in a zip are refused, and links in a folder are left out and listed in `skipped`.

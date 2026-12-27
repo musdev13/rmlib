@@ -1,6 +1,6 @@
 # extra::server
 
-Feature `server` (on by default; implies `instances` and `resman-worlds`). Runs Minecraft servers of one's own, each in a directory `<servers_path>/<name>`. A server is vanilla, or has a core: a loader for mods (Fabric, Quilt, NeoForge) or a server for plugins (Paper, Folia, Purpur). The multiplayer list of the game is [resman::servers](resman-servers.md).
+Feature `server` (on by default; implies `instances` and `resman-worlds`). Runs Minecraft servers of one's own, each in a directory `<servers_path>/<name>`. A server is vanilla, or has a core: a loader for mods (Fabric, Quilt, NeoForge) or a server for plugins (Paper, Folia, Purpur), or runs a [jar of your own](#a-jar-of-your-own). The multiplayer list of the game is [resman::servers](resman-servers.md).
 
 ```rust
 use rmlib::extra::server::{Properties, ServerConfig, Servers, host};
@@ -40,7 +40,7 @@ Nothing is printed. Everything but `install` and `host` blocks for a moment.
 
 | File | Content |
 |---|---|
-| `rml-server.json` | `ServerConfig`: `version_id`, `ram`, `java`, `jvm_args`, `auto_restart`, and the core: `core`, `core_version`. Unknown keys are kept |
+| `rml-server.json` | `ServerConfig`: `version_id`, `ram`, `java`, `jvm_args`, `auto_restart`, and the core: `core`, `core_version`, `jar`, `loads`. Unknown keys are kept |
 | `server.properties`, `eula.txt`, the world | Those of Minecraft |
 | `server.jar` | The jar that starts the server: Mojang's for vanilla, Fabric and Quilt (which use it as the game jar), the core's for Paper, Folia and Purpur. Replaced by `install` or `change` if it is not the chosen one |
 | `mods/`, `plugins/` | The content of the core. Never touched by `change` |
@@ -49,13 +49,13 @@ Nothing is printed. Everything but `install` and `host` blocks for a moment.
 
 ## Cores
 
-`ServerCore` is `Vanilla` (the default), `Fabric`, `Quilt`, `NeoForge` for mods, and `Paper`, `Folia`, `Purpur` for plugins. `as_str()` and `parse()` (any case) give the stored name, `title()` the name to show, `content_dir()` the directory it loads from (`mods`, `plugins`, `None` for vanilla).
+`ServerCore` is `Vanilla` (the default), `Fabric`, `Quilt`, `NeoForge` for mods, `Paper`, `Folia`, `Purpur` for plugins, and `Custom` for [a jar of your own](#a-jar-of-your-own). `as_str()` and `parse()` (any case) give the stored name, `title()` the name to show, `content_dir()` the directory it loads from (`mods`, `plugins`, `None` for vanilla and custom).
 
 Files come from: Mojang for `server.jar` of vanilla and of Fabric and Quilt; PaperMC's Fill API for Paper and Folia; the Purpur API for Purpur; the Fabric and Quilt meta APIs and their Maven repositories; the Maven repository of NeoForge. Every download is hash-checked: SHA-1 and size for Mojang's files, SHA-256 or SHA-1 where the source gives one. Purpur gives only an MD5 for its jar, so that is all that is checked.
 
 | Item | Notes |
 |---|---|
-| `core_builds(core, version)` | `CoreBuild { id, stable }` of a core for a Minecraft version, newest first. Vanilla has none |
+| `core_builds(core, version)` | `CoreBuild { id, stable }` of a core for a Minecraft version, newest first. Vanilla and custom have none |
 | `default_build(&builds)` | The newest stable build, else the newest of all |
 | `CoreChoice { core, build }`, `CoreChoice::new(core, build)` | `build: None` is the newest stable build at install time. A chosen build is kept until another is asked for |
 | `create_with_core(name, &config, &properties, &choice)` | As `create`, with a core. Whether the core has the build is only found by `install`; ask `core_builds` before |
@@ -66,6 +66,39 @@ Settings: `core` is stored only for a core that is not vanilla; `core_version` o
 
 `install` never moves to a newer build by itself: an installed build stays while the settings name no build or the same one. If the core has no stable build for the version, the newest unstable one is used and `stable` is false. `ServerEvent::ChosenBuild { core, build, stable }` tells which build is going to be installed; `DownloadingLibraries`, `RunningInstaller` and `DownloadingServer` tell what else is going on.
 
+## A jar of your own
+
+`ServerCore::Custom` runs a server jar that the user brings: for versions before 1.2.5, of which Mojang offers no server file, and for cores that rmlib does not know. The jar stays in the directory of the server under its own name. rmlib never downloads, replaces, renames or deletes it, and the user may replace it at any time. It has to be one that `java -jar` starts.
+
+| Item | Notes |
+|---|---|
+| `Servers::create_custom(name, &config, &properties, jar)` | A new server with a copy of the jar at this path |
+| `Servers::found()` | `FoundServer { name, dir, jars, version }`: directories in `servers_path` that hold a jar but no `rml-server.json` |
+| `Servers::adopt(name, &config, jar)` | Makes a server of such a directory. Adds `rml-server.json`, and `server.properties` if there is none; changes nothing else |
+| `guess_version(jar)` | The Minecraft version from the `version.json` in the jar or from its name, `None` if neither tells. `found` also looks at the name of the directory: `beta 1.7.3` is `b1.7.3` |
+| `CoreChoice::custom(jar)` | The choice, with `jar` the file name |
+| `ServerChange::jar` | Another jar in the directory, also to turn a server into a custom one |
+
+`version_id` is still needed: it decides on Java and on the protection against [Log4Shell](#log4shell). `install` checks that the jar is there and is a zip, and installs Java. Changing to another core is refused while there is a `server.jar`, as it would be replaced.
+
+### What it loads
+
+`Server::content()` is what a server loads, as a `ServerContent`: that of its core, or for a custom one, in this order:
+
+1. what was chosen with `Servers::set_content(name, Some(content))`, stored as `loads`; `None` goes back to finding it out, `Server::chosen_content()` reads it;
+2. what the jar is: the server launchers of Fabric and Quilt, Paper, Folia, Purpur, Spigot and CraftBukkit are recognised;
+3. the directory `mods/` or `plugins/`, if only one of them is there, or only one has jars.
+
+It is `None` for vanilla, and if nothing tells.
+
+| `ServerContent` | `dir()` | `loaders()` |
+|---|---|---|
+| `Of(core)` | That of the core | Those of the core |
+| `Plugins` | `plugins` | `spigot`, `bukkit` |
+| `Mods` | `mods` | None: the files are managed, but nothing is installed or upgraded from Modrinth until the loader is chosen |
+
+`as_str()` and `parse()` give and read `mods`, `plugins` or the name of the core; `ALL` lists them.
+
 ## Servers
 
 | Item | Notes |
@@ -74,7 +107,9 @@ Settings: `core` is stored only for a core that is not vanilla; `core_version` o
 | `create(name, &config, &properties)` | Vanilla. Names follow the rules of instances. Installs nothing |
 | `save(&server)` | Checks and stores the settings. A running server uses them from its next start |
 | `delete(name)` | With its worlds. A running server is refused |
-| `install(name, on_event)` | Gets the files of the version and core, and Java as for instances. Each file is checked. Without `java` in the settings it is the one Mojang names for the version, installed if absent. Needs no network when all is there. `NoServerFile` for versions before 1.2.5 |
+| `rename(name, new_name)` | Of a stopped server |
+| `clone_server(name, new_name)` | Copies a stopped server with a free port of its own, without logs and backups. Refused if its world is a link: both would write into the same one |
+| `install(name, on_event)` | Gets the files of the version and core, and Java as for instances. Each file is checked. Without `java` in the settings it is the one Mojang names for the version, installed if absent. Needs no network when all is there. `NoServerFile` for versions before 1.2.5, unless the core is `Custom` |
 | `check_start(name)` | Whether it could start now: not running, EULA accepted, world not open elsewhere, port free |
 | `status(name)` | `ServerStatus`, also of a stopped server. Its `core` and `build` (installed build, `None` for vanilla or before install) |
 | `connect(name)` | A `ServerClient`, or `NotRunning` / `Orphaned` |
@@ -98,9 +133,17 @@ Settings: `core` is stored only for a core that is not vanilla; `core_version` o
 | `backups(name)`, `restore(name, id)` | `restore` needs a stopped server and backs up what it replaces |
 | `backup_before_start(name)` | Before a start, if `backup_before_start` is set and the world changed |
 
-The backups are those of [`resman-worlds`](resman-worlds.md), from `Worlds::server(dir)`. Of a running server the background process does the whole of it (`save-off`, `save-all flush`, plain `save-all` before 1.7.2, the copy, `save-on`), so that a client that goes away leaves nothing half done. While a stopped server is backed up, restored or changed it cannot be started, and others get `ServerError::Busy`.
+With `backup_every_hours` (1 to 720) in the settings the background process backs up the world of the running server that often and keeps the last `backup_every_keep` of these backups, 5 without it. They have the reason `Scheduled`, and only they count and are removed. The time counts across restarts; the first is made soon after the setting is made, which needs no restart. A failure is written to the console and tried again an interval later. Folia is skipped with a note.
+
+The backups are those of [`resman-worlds`](resman-worlds.md), from `Worlds::server(dir)`. Of a running server the background process does the whole of it (`save-off`, `save-all flush`, plain `save-all` before 1.7.2, the copy, `save-on`), so that a client that goes away leaves nothing half done. Versions before 1.7.2 go on writing for some seconds after they say that the world is saved, so the copy begins only when the files have not changed for 2 seconds; this counts towards `wait`. While a stopped server is backed up, restored or changed it cannot be started, and others get `ServerError::Busy`.
 
 Paper, Folia and Purpur keep the Nether and End beside the world, in `<world>_nether` and `<world>_the_end`, up to Minecraft 1.21.11. Backups and restores include them. Other worlds (made by plugins, or in the `world-container` of `bukkit.yml`) are not backed up.
+
+## Worlds from elsewhere
+
+`import_world(name, source, allow_newer)` gives a stopped server the world in a folder or zip file, a backup too. The world it had is backed up first (`BackupReason::Import`). The Nether and End are put where the core looks for them. A world last played in a newer Minecraft version is refused (`NewerWorld`) unless `allow_newer`; `version_checked` of the result is false if nothing told.
+
+`create_from_instance(&instance, world, name, on_event)` makes a server to play a world of an instance on with others: its Minecraft version and loader, a copy of the world, the enabled mods, `config/` and a free port. Mods for clients only are left out, by their own metadata and by what Modrinth says of their hashes; `unchecked` lists those it could not be asked about. The EULA is not accepted and nothing is installed yet.
 
 ## Data packs
 
@@ -116,6 +159,7 @@ Paper, Folia and Purpur keep the Nether and End beside the world, in `<world>_ne
 | `core` | The core; `None` keeps the current one |
 | `build` | The build; `None` is the newest stable one, also if the server has an older build |
 | `allow_downgrade` | Without it an older Minecraft version is `ServerError::Downgrade`. Going by the release times of Mojang (`is_downgrade`) |
+| `jar` | The jar of a custom server, see [a jar of your own](#a-jar-of-your-own) |
 | `java` | Another Java to make the change with, stored if it succeeds; `Some(None)` is the one the version needs |
 
 An empty `ServerChange` updates the server: with nothing to change but a newer build, this is how to update a core.
@@ -191,7 +235,7 @@ The answer has `"ok": true` and the fields of the result, or `"ok": false` and a
 
 ## Mods and plugins
 
-With the feature `modrinth`. Files go to `ServerCore::content_dir()`: `mods` or `plugins`. A vanilla server is refused with `NoContent`.
+With the feature `modrinth`. Files go to the directory of [`Server::content()`](#what-it-loads): `mods` or `plugins`. A server for which it is `None` is refused with `NoContent`, mods of an unknown loader with `Refused`.
 
 | `Servers` | |
 |---|---|
@@ -236,7 +280,7 @@ A copy is recorded by its SHA-1 in `rml-server.json` (`icon_sha1`), so only a fi
 
 Log4j in old servers has a hole that players can use through the chat (Log4Shell). Every start gets `-Dlog4j2.formatMsgNoLookups=true`, which closes it for 1.17 and 1.18.
 
-Servers of 1.7 to 1.16.5 get the [log configuration of Mojang](https://www.minecraft.net/en-us/article/important-message--security-vulnerability-java-edition), which `install` downloads and checks and `host` starts them with. Paper, Folia and Purpur builds from 2021-12-15 on (for 1.8 or newer) have a fixed Log4j; those use their own configuration instead of Mojang's. Paper's only build for 1.7.10 is not fixed, so it gets Mojang's.
+Servers of 1.7 to 1.16.5, custom ones too, get the [log configuration of Mojang](https://www.minecraft.net/en-us/article/important-message--security-vulnerability-java-edition), which `install` downloads and checks and `host` starts them with. Paper, Folia and Purpur builds from 2021-12-15 on (for 1.8 or newer) have a fixed Log4j; those use their own configuration instead of Mojang's. Paper's only build for 1.7.10 is not fixed, so it gets Mojang's.
 
 ## Why a server crashed
 
@@ -249,14 +293,16 @@ Reads `logs/rml-console.log`, `logs/latest.log`, the newest crash report and `hs
 ## Addresses for friends
 
 ```rust
+pub fn network_addresses() -> Vec<NetworkAddress>  // { adapter, address, vpn }
+impl Server { pub fn network_addresses(&self) -> Result<Vec<(NetworkAddress, SocketAddr)>, ServerError> }
 pub fn lan_addresses() -> Vec<Ipv4Addr>
 impl Server { pub fn lan_addresses(&self) -> Result<Vec<SocketAddr>, ServerError> }
 pub fn public_ip() -> Result<IpAddr, ServerError>
 ```
 
-`lan_addresses` gives the private IPv4 addresses of this computer without any network traffic: on Linux and macOS of every network that is up, without those of Docker and virtual machines; on Windows only the one of the default route. `Server::lan_addresses` adds the port and follows `server-ip`: nothing for a server that only this computer can join or that listens on a host name.
+`network_addresses` gives the IPv4 addresses of this computer in every network that is up, without any network traffic and without those of Docker and virtual machines: first the one of the default route, those of VPNs last. `adapter` is the name the system gives it, and `vpn` the program, such as `ZeroTier`, told by that name. `lan_addresses` has only the private ones, in the same order. Those of `Server` add the port and follows `server-ip`: nothing for a server that only this computer can join or that listens on a host name.
 
-`public_ip` asks `https://api.ipify.org`, which thereby learns the address: call it only when the user asks. It sends a plain request with the client name `http-client`, waits at most 5 seconds, accepts nothing but an IP address (`ServerError::PublicIp` otherwise) and blocks, so keep it off async threads. Neither function tests whether others can connect: a router usually needs a forwarded port.
+`public_ip` asks `https://api.ipify.org`, which thereby learns the address: call it only when the user asks. It sends a plain request with the client name `http-client`, waits at most 5 seconds, accepts nothing but an IP address (`ServerError::PublicIp` otherwise) and blocks, so keep it off async threads. None of these functions tests whether others can connect: a router usually needs a forwarded port.
 
 ## What waits for a restart
 

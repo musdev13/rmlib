@@ -5,6 +5,8 @@ use std::io::Read;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::Duration;
 
+use serde::Serialize;
+
 use super::error::ServerError;
 use super::properties::Address;
 use super::store::Server;
@@ -15,19 +17,104 @@ const PUBLIC_IP_TIME: Duration = Duration::from_secs(5);
 /// It says nothing about the computer or the program.
 const CLIENT_NAME: &str = "http-client";
 
-/// The private IPv4 addresses of this computer, without any network traffic. On
-/// Linux and macOS those of every network that is up, without the ones of Docker
-/// and virtual machines; elsewhere only the one the computer reaches others from.
-pub fn lan_addresses() -> Vec<Ipv4Addr> {
-    let mut found = interfaces();
-    found.retain(Ipv4Addr::is_private);
-    found.sort();
-    found.dedup();
+/// An IPv4 address of this computer and the network adapter that has it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
+pub struct NetworkAddress {
+    /// The name the system gives the adapter: `wlan0`, `ztabcdef12`, `Ethernet`.
+    pub adapter: String,
+    pub address: Ipv4Addr,
+    /// The program whose virtual network it is, such as `ZeroTier`, told by the
+    /// name of the adapter; `VPN` if it is one of no known program.
+    pub vpn: Option<&'static str>,
+}
+
+/// The IPv4 addresses of this computer in every network that is up, without any
+/// network traffic: first the one it reaches others from, those of VPNs last.
+/// Without the ones of Docker and virtual machines, which nobody else is in.
+pub fn network_addresses() -> Vec<NetworkAddress> {
+    ordered(adapters(), route())
+}
+
+fn ordered(found: Vec<(String, Ipv4Addr)>, route: Option<Ipv4Addr>) -> Vec<NetworkAddress> {
+    let mut found: Vec<NetworkAddress> = found
+        .into_iter()
+        .filter(|(adapter, address)| {
+            !is_virtual(adapter)
+                && !address.is_loopback()
+                && !address.is_link_local()
+                && !address.is_unspecified()
+        })
+        .map(|(adapter, address)| NetworkAddress {
+            vpn: vpn(&adapter),
+            adapter,
+            address,
+        })
+        .collect();
+    found.sort_by_key(|a| (a.vpn.is_some(), Some(a.address) != route, a.address));
+    found.dedup_by_key(|a| a.address);
     found
 }
 
+/// The private ones of [`network_addresses`], in the same order.
+pub fn lan_addresses() -> Vec<Ipv4Addr> {
+    let found = network_addresses().into_iter().map(|a| a.address);
+    found.filter(Ipv4Addr::is_private).collect()
+}
+
+/// The address that the computer reaches others from. Connecting a UDP socket sends
+/// nothing: the system only chooses where from.
+fn route() -> Option<Ipv4Addr> {
+    let socket = std::net::UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
+    // An address for documentation, reached by the default route
+    socket.connect((Ipv4Addr::new(192, 0, 2, 1), 9)).ok()?;
+    match socket.local_addr().ok()?.ip() {
+        IpAddr::V4(address) => Some(address),
+        IpAddr::V6(_) => None,
+    }
+}
+
+/// Networks that only this computer and its containers are in.
+fn is_virtual(adapter: &str) -> bool {
+    let adapter = adapter.to_lowercase();
+    [
+        "docker",
+        "br-",
+        "veth",
+        "virbr",
+        "vboxnet",
+        "vmnet",
+        "podman",
+        // Windows; `vEthernet` is `veth` too
+        "virtualbox",
+        "vmware",
+    ]
+    .iter()
+    .any(|start| adapter.starts_with(start))
+}
+
+fn vpn(adapter: &str) -> Option<&'static str> {
+    let adapter = adapter.to_lowercase();
+    [
+        ("zerotier", "ZeroTier"),
+        ("zt", "ZeroTier"),
+        ("tailscale", "Tailscale"),
+        ("hamachi", "Hamachi"),
+        ("ham", "Hamachi"),
+        ("radmin", "Radmin VPN"),
+        ("wireguard", "WireGuard"),
+        ("wg", "WireGuard"),
+        ("tun", "VPN"),
+        ("tap", "VPN"),
+        ("ppp", "VPN"),
+    ]
+    .iter()
+    .find(|(start, _)| adapter.starts_with(start))
+    .map(|(_, name)| *name)
+}
+
 #[cfg(unix)]
-fn interfaces() -> Vec<Ipv4Addr> {
+fn adapters() -> Vec<(String, Ipv4Addr)> {
     let mut list: *mut libc::ifaddrs = std::ptr::null_mut();
     // SAFETY: the list is only read and freed once
     if unsafe { libc::getifaddrs(&mut list) } != 0 {
@@ -40,48 +127,112 @@ fn interfaces() -> Vec<Ipv4Addr> {
     while let Some(interface) = unsafe { next.as_ref() } {
         next = interface.ifa_next;
         let wanted = (libc::IFF_UP | libc::IFF_RUNNING) as libc::c_uint;
-        if interface.ifa_flags & wanted != wanted || interface.ifa_addr.is_null() {
-            continue;
-        }
-        let name = unsafe { std::ffi::CStr::from_ptr(interface.ifa_name) }.to_string_lossy();
-        if is_virtual(&name)
+        if interface.ifa_flags & wanted != wanted
+            || interface.ifa_addr.is_null()
             || i32::from(unsafe { (*interface.ifa_addr).sa_family }) != libc::AF_INET
         {
             continue;
         }
+        let name = unsafe { std::ffi::CStr::from_ptr(interface.ifa_name) }.to_string_lossy();
         let address = unsafe { *interface.ifa_addr.cast::<libc::sockaddr_in>() };
-        found.push(Ipv4Addr::from(address.sin_addr.s_addr.to_ne_bytes()));
+        let address = Ipv4Addr::from(address.sin_addr.s_addr.to_ne_bytes());
+        found.push((name.into_owned(), address));
     }
     unsafe { libc::freeifaddrs(list) };
     found
 }
 
-/// Networks that only this computer and its containers are in.
-#[cfg(unix)]
-fn is_virtual(name: &str) -> bool {
-    [
-        "docker", "br-", "veth", "virbr", "vboxnet", "vmnet", "podman",
-    ]
-    .iter()
-    .any(|start| name.starts_with(start))
+#[cfg(windows)]
+fn adapters() -> Vec<(String, Ipv4Addr)> {
+    use windows_sys::Win32::NetworkManagement::IpHelper::{
+        GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER, GAA_FLAG_SKIP_MULTICAST,
+        GetAdaptersAddresses, IP_ADAPTER_ADDRESSES_LH,
+    };
+    use windows_sys::Win32::NetworkManagement::Ndis::IfOperStatusUp;
+    use windows_sys::Win32::Networking::WinSock::{AF_INET, SOCKADDR_IN};
+
+    const FLAGS: u32 = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
+    // Of `u64` for the alignment of the entries; 16 KiB is what Microsoft advises
+    let mut buffer = vec![0u64; 2048];
+    let mut filled = false;
+    // An adapter can appear between the answer that tells the size and the next call
+    for _ in 0..4 {
+        let mut size = (buffer.len() * 8) as u32;
+        let list = buffer.as_mut_ptr().cast::<IP_ADAPTER_ADDRESSES_LH>();
+        // SAFETY: `size` is the size of the buffer in bytes
+        let result = unsafe {
+            GetAdaptersAddresses(AF_INET.into(), FLAGS, std::ptr::null(), list, &mut size)
+        };
+        match result {
+            0 => {
+                filled = true;
+                break;
+            }
+            // ERROR_BUFFER_OVERFLOW: `size` is what it needs
+            111 => buffer = vec![0; size as usize / 8 + 1],
+            _ => break,
+        }
+    }
+    let mut found = Vec::new();
+    if !filled {
+        return found;
+    }
+    let mut next = buffer.as_ptr().cast::<IP_ADAPTER_ADDRESSES_LH>();
+    // SAFETY: the system linked the entries inside the buffer, which outlives them;
+    // names end with a zero, and only addresses of the family `AF_INET` were asked for
+    while let Some(adapter) = unsafe { next.as_ref() } {
+        next = adapter.Next;
+        if adapter.OperStatus != IfOperStatusUp || adapter.FriendlyName.is_null() {
+            continue;
+        }
+        let name = unsafe {
+            let length = (0..)
+                .take_while(|&i| *adapter.FriendlyName.add(i) != 0)
+                .count();
+            String::from_utf16_lossy(std::slice::from_raw_parts(adapter.FriendlyName, length))
+        };
+        let mut unicast = adapter.FirstUnicastAddress;
+        while let Some(entry) = unsafe { unicast.as_ref() } {
+            unicast = entry.Next;
+            let socket = entry.Address.lpSockaddr;
+            if socket.is_null() || unsafe { (*socket).sa_family } != AF_INET {
+                continue;
+            }
+            let address = unsafe { (*socket.cast::<SOCKADDR_IN>()).sin_addr.S_un.S_addr };
+            found.push((name.clone(), Ipv4Addr::from(address.to_ne_bytes())));
+        }
+    }
+    found
 }
 
-/// Connecting a UDP socket sends nothing: the system only chooses where from.
-#[cfg(not(unix))]
-fn interfaces() -> Vec<Ipv4Addr> {
-    let route = || {
-        let socket = std::net::UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;
-        // An address for documentation, reached by the default route
-        socket.connect((Ipv4Addr::new(192, 0, 2, 1), 9))?;
-        socket.local_addr()
-    };
-    match route().map(|address: SocketAddr| address.ip()) {
-        Ok(IpAddr::V4(address)) => vec![address],
-        _ => Vec::new(),
-    }
+#[cfg(not(any(unix, windows)))]
+fn adapters() -> Vec<(String, Ipv4Addr)> {
+    route().map(|a| (String::new(), a)).into_iter().collect()
 }
 
 impl Server {
+    /// [`network_addresses`] that this server listens on, each with its port: all of
+    /// them, or the one of `server-ip`. Empty if only this computer can join.
+    pub fn network_addresses(&self) -> Result<Vec<(NetworkAddress, SocketAddr)>, ServerError> {
+        let properties = self.properties()?;
+        let port = properties.port()?;
+        let only = match properties.address() {
+            Address::Localhost => return Ok(Vec::new()),
+            Address::All => None,
+            Address::Custom(address) => Some(address),
+        };
+        let mut found = network_addresses();
+        found.retain(|a| {
+            only.as_ref()
+                .is_none_or(|only| *only == a.address.to_string())
+        });
+        let with_port = |a: NetworkAddress| {
+            let address = SocketAddr::new(a.address.into(), port);
+            (a, address)
+        };
+        Ok(found.into_iter().map(with_port).collect())
+    }
+
     /// What players in the same network type to join, from `server-ip` and
     /// `server-port`. Empty if the server listens only on this computer, on a host
     /// name, or if the computer is in no network. Nothing is sent, and nothing tells
@@ -184,7 +335,41 @@ mod tests {
     #[test]
     fn public_ip_is_not_needed_for_lan_addresses() {
         assert!(lan_addresses().iter().all(Ipv4Addr::is_private));
-        #[cfg(unix)]
         assert!(is_virtual("docker0") && !is_virtual("enp3s0"));
+        assert!(is_virtual("vEthernet (WSL)") && !is_virtual("Ethernet"));
+    }
+
+    #[test]
+    fn addresses_are_named_by_their_adapter_and_vpns_come_last() {
+        let ip = |text: &str| text.parse::<Ipv4Addr>().unwrap();
+        let found = [
+            ("lo", "127.0.0.1"),
+            ("ztabcdef12", "10.147.17.5"),
+            ("docker0", "172.17.0.1"),
+            ("enp3s0", "192.168.0.9"),
+            ("wlan0", "192.168.0.105"),
+            ("tailscale0", "100.101.102.103"),
+            ("eth9", "169.254.3.4"),
+        ];
+        let found = found.map(|(name, address)| (name.to_string(), ip(address)));
+        let found = ordered(found.to_vec(), Some(ip("192.168.0.105")));
+        let shown: Vec<_> = found
+            .iter()
+            .map(|a| (a.adapter.as_str(), a.vpn, a.address.to_string()))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("wlan0", None, "192.168.0.105".to_string()),
+                ("enp3s0", None, "192.168.0.9".to_string()),
+                ("ztabcdef12", Some("ZeroTier"), "10.147.17.5".to_string()),
+                (
+                    "tailscale0",
+                    Some("Tailscale"),
+                    "100.101.102.103".to_string()
+                ),
+            ]
+        );
+        assert_eq!(vpn("ZeroTier One [8056c2e21c000001]"), Some("ZeroTier"));
     }
 }

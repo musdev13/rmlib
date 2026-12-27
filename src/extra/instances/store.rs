@@ -259,18 +259,22 @@ fn lexical(path: &Path) -> PathBuf {
 
 /// Copies `from/rel` into `to/rel`. Links are copied as links; one that would not
 /// lead to the matching place from `target` is rewritten. `alias` is another path of `from`.
-fn copy_tree(
+pub(crate) fn copy_tree(
     from: &Path,
     alias: &Path,
     to: &Path,
     target: &Path,
     rel: &Path,
+    skip: &dyn Fn(&Path) -> bool,
 ) -> Result<(), InstanceError> {
     let source = from.join(rel);
     for entry in std::fs::read_dir(&source).map_err(InstanceError::io(&source))? {
         let entry = entry.map_err(InstanceError::io(&source))?;
         let path = entry.path();
         let inner = rel.join(entry.file_name());
+        if skip(&inner) {
+            continue;
+        }
         let copy = to.join(&inner);
         let kind = entry.file_type().map_err(InstanceError::io(&path))?;
         if kind.is_symlink() {
@@ -288,7 +292,7 @@ fn copy_tree(
             make_link(&link, &path, &copy).map_err(InstanceError::io(&copy))?;
         } else if kind.is_dir() {
             std::fs::create_dir(&copy).map_err(InstanceError::io(&copy))?;
-            copy_tree(from, alias, to, target, &inner)?;
+            copy_tree(from, alias, to, target, &inner, skip)?;
         } else if kind.is_file() {
             std::fs::copy(&path, &copy).map_err(InstanceError::io(&path))?;
         }
@@ -471,6 +475,7 @@ impl Instances {
             staging.path(),
             &root.join(name),
             Path::new(""),
+            &|_| false,
         )?;
 
         let mut config = source.config.clone();

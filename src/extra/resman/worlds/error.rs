@@ -7,6 +7,8 @@ pub enum WorldError {
     /// Not a name of one folder in `saves`.
     InvalidName(String),
     NotFound(String),
+    /// Neither a world folder nor a zip file of one: there is no `level.dat`.
+    NotAWorld(PathBuf),
     /// Restoring would replace this world and that was not allowed.
     Exists(String),
     /// A running game holds `session.lock`.
@@ -51,6 +53,13 @@ impl fmt::Display for WorldError {
         match self {
             WorldError::InvalidName(name) => write!(f, "invalid world name {name:?}"),
             WorldError::NotFound(name) => write!(f, "world '{name}' not found"),
+            WorldError::NotAWorld(path) => {
+                write!(
+                    f,
+                    "{} is not a world: there is no level.dat",
+                    path.display()
+                )
+            }
             WorldError::Exists(name) => write!(f, "world '{name}' already exists"),
             WorldError::InUse(name) => write!(f, "world '{name}' is open in a running game"),
             WorldError::Changed(name) => {

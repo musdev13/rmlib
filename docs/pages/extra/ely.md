@@ -210,7 +210,7 @@ Reading the catalogue is anonymous. Account operations need an `ElySession`: the
 
 | Function | Meaning |
 |---|---|
-| `ElySession::parse(text)` | Accepts `KEY`, `identity=KEY`, or a whole `Cookie` header. |
+| `ElySession::parse(text)` | Accepts `KEY`, `identity=KEY`, a whole `Cookie` header, or a request to the site copied from the developer tools of a browser (as cURL or for PowerShell). |
 | `resolve_session(explicit, auth_dir)` | The explicit key, then the `ELY_COOKIE` environment variable, then the saved session. |
 | `save_session_at` / `load_session_at` / `delete_session_at` | `<auth_path>/ely-site.json`, mode `0600` on Unix. `None` uses `auth_path` from the config. |
 | `browser::import_session(browser, profile)` | Reads the cookie from an installed browser. Neither verifies nor saves it. |

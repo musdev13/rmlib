@@ -16,6 +16,8 @@ Resource manager for locally installed Minecraft content.
 
 All submodule features imply `resman`, which implies `core`. The `resman` module exists only when at least one of them is enabled.
 
+`resman::detect(path)` tells by its content what a file or folder is: `Mod`, `Plugin`, `ServerJar`, `Modpack`, `Resourcepack`, `Shader`, `Datapack` or `World`; several if it is several, none if it is unknown.
+
 ## Enable
 
 ```toml

@@ -15,17 +15,17 @@ use super::backup::BackupReason;
 use super::error::WorldError;
 use super::progress::Work;
 
-const MANIFEST: &str = "rml-backup.json";
+pub(super) const MANIFEST: &str = "rml-backup.json";
 const PREFIX: &str = "world/";
 /// Servers made from Bukkit keep the Nether and the End of `world` in folders beside
 /// it: what is added to its name, and where they are in the archive.
 pub(super) const SIBLINGS: [(&str, &str); 2] = [("_nether", "nether/"), ("_the_end", "the_end/")];
-const SESSION_LOCK: &str = "session.lock";
+pub(super) const SESSION_LOCK: &str = "session.lock";
 const FORMAT: u32 = 1;
 const MANIFEST_LIMIT: u64 = 64 * 1024;
-const MAX_ENTRIES: usize = 1_000_000;
-const MAX_BYTES: u64 = 256 << 30;
-const MAX_DEPTH: usize = 64;
+pub(super) const MAX_ENTRIES: usize = 1_000_000;
+pub(super) const MAX_BYTES: u64 = 256 << 30;
+pub(super) const MAX_DEPTH: usize = 64;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(super) struct Manifest {
@@ -152,6 +152,28 @@ impl Tree {
             } else {
                 self.skipped.push(path);
             }
+        }
+        Ok(())
+    }
+
+    /// Writes the files into `into`, each folder of the archive in one of its own.
+    pub(super) fn copy_into(&self, into: &Path) -> Result<(), WorldError> {
+        if self.entries.len() > MAX_ENTRIES || self.bytes() > MAX_BYTES {
+            return Err(WorldError::Io {
+                path: into.to_path_buf(),
+                source: std::io::Error::other("the world is too large"),
+            });
+        }
+        for entry in &self.entries {
+            let target = into.join(&entry.name);
+            if entry.dir {
+                std::fs::create_dir_all(&target).map_err(WorldError::io(&target))?;
+                continue;
+            }
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent).map_err(WorldError::io(parent))?;
+            }
+            std::fs::copy(&entry.path, &target).map_err(WorldError::io(&entry.path))?;
         }
         Ok(())
     }

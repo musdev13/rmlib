@@ -15,35 +15,44 @@ mod content;
 mod content_plan;
 mod control;
 mod core;
+mod custom;
 mod datapacks;
 mod diagnose;
 mod error;
+mod from_instance;
 mod host;
 mod icon;
 mod install;
+mod loads;
 mod log_line;
 #[cfg(feature = "modrinth")]
 mod mrpack;
 mod players;
 mod process;
 mod properties;
+mod relocate;
 mod restart;
+mod schedule;
 mod state;
 mod store;
+mod world;
 
-pub use addresses::{lan_addresses, public_ip};
+pub use addresses::{NetworkAddress, lan_addresses, network_addresses, public_ip};
 pub use backup::{SAVE_TIMEOUT, ServerBackup};
 pub use change::{ChangeWarning, ServerChange, VersionChange};
 pub use client::{ConsoleLines, ServerClient};
 #[cfg(feature = "modrinth")]
 pub use content_plan::ContentReport;
 pub use core::{CoreBuild, CoreChoice, ServerCore, core_builds, default_build};
+pub use custom::{FoundServer, guess_version};
 pub use datapacks::Datapack;
 pub use error::ServerError;
+pub use from_instance::FromInstance;
 pub use host::host;
 pub use icon::ServerIcon;
 pub(crate) use install::java_in_use;
 pub use install::{InstalledCore, ServerEvent};
+pub use loads::ServerContent;
 #[cfg(feature = "modrinth")]
 pub use mrpack::ServerPackImport;
 pub use players::{PlayerAction, PlayerDone, PlayerEntry, PlayerList};
@@ -51,6 +60,7 @@ pub use properties::{Address, Properties, is_secret_property};
 pub use restart::PendingRestart;
 pub use state::{ServerState, ServerStatus};
 pub use store::{Server, ServerConfig, Servers};
+pub use world::WorldImport;
 
 /// What has to be accepted before a server is started.
 pub const EULA_URL: &str = "https://aka.ms/MinecraftEULA";

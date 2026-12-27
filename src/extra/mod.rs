@@ -12,6 +12,10 @@ mod fabric_meta;
 pub mod instances;
 #[cfg(feature = "modrinth")]
 pub mod modrinth;
+#[cfg(any(feature = "resman-servers", feature = "server"))]
+// A server only reads with it
+#[cfg_attr(not(feature = "resman-servers"), allow(dead_code))]
+mod nbt;
 #[cfg(feature = "neoforge")]
 pub mod neoforge;
 #[cfg(any(feature = "neoforge", feature = "server"))]

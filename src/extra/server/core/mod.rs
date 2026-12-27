@@ -1,6 +1,7 @@
 //! What runs a server: `server.jar` of Mojang as it is, or a core that loads mods or
-//! plugins. The choice is stored as `core` and `core_version` in `rml-server.json`;
-//! without them the server is vanilla and gets the newest build.
+//! plugins, or a jar of the user's own. The choice is stored as `core`, `core_version`
+//! and `jar` in `rml-server.json`; without them the server is vanilla and gets the
+//! newest build.
 
 mod bukkit;
 mod loader;
@@ -13,6 +14,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use super::custom::is_jar_name;
 use super::error::ServerError;
 use super::store::{CONFIG_FILE, Servers, read_object};
 use net::Sources;
@@ -22,6 +24,7 @@ pub(super) use neoforge::arguments_file;
 
 const KEY: &str = "core";
 const BUILD_KEY: &str = "core_version";
+const JAR_KEY: &str = "jar";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -36,10 +39,12 @@ pub enum ServerCore {
     Paper,
     Folia,
     Purpur,
+    /// A server jar of the user's own, see [`Servers::adopt`].
+    Custom,
 }
 
 impl ServerCore {
-    pub const ALL: [ServerCore; 7] = [
+    pub const ALL: [ServerCore; 8] = [
         ServerCore::Vanilla,
         ServerCore::Fabric,
         ServerCore::Quilt,
@@ -47,6 +52,7 @@ impl ServerCore {
         ServerCore::Paper,
         ServerCore::Folia,
         ServerCore::Purpur,
+        ServerCore::Custom,
     ];
 
     /// As it is stored, and as [`ServerCore::parse`] reads it.
@@ -59,6 +65,7 @@ impl ServerCore {
             ServerCore::Paper => "paper",
             ServerCore::Folia => "folia",
             ServerCore::Purpur => "purpur",
+            ServerCore::Custom => "custom",
         }
     }
 
@@ -79,13 +86,14 @@ impl ServerCore {
             ServerCore::Paper => "Paper",
             ServerCore::Folia => "Folia",
             ServerCore::Purpur => "Purpur",
+            ServerCore::Custom => "Custom",
         }
     }
 
     /// The directory in that of the server from which it loads mods or plugins.
     pub fn content_dir(&self) -> Option<&'static str> {
         match self {
-            ServerCore::Vanilla => None,
+            ServerCore::Vanilla | ServerCore::Custom => None,
             ServerCore::Fabric | ServerCore::Quilt | ServerCore::NeoForge => Some("mods"),
             ServerCore::Paper | ServerCore::Folia | ServerCore::Purpur => Some("plugins"),
         }
@@ -94,7 +102,7 @@ impl ServerCore {
     /// The loaders, as Modrinth names them, whose files it takes; its own is first.
     pub fn loaders(&self) -> &'static [&'static str] {
         match self {
-            ServerCore::Vanilla => &[],
+            ServerCore::Vanilla | ServerCore::Custom => &[],
             ServerCore::Fabric => &["fabric"],
             ServerCore::Quilt => &["quilt", "fabric"],
             ServerCore::NeoForge => &["neoforge"],
@@ -127,7 +135,7 @@ pub struct CoreBuild {
 }
 
 /// The builds of `core` for a Minecraft version, newest first. None for a version that
-/// it does not support, and none for vanilla, which has no builds.
+/// it does not support, and none for vanilla and custom, which have no builds.
 pub async fn core_builds(core: ServerCore, version: &str) -> Result<Vec<CoreBuild>, ServerError> {
     builds(&Sources::default(), core, version).await
 }
@@ -144,7 +152,7 @@ async fn builds(
     version: &str,
 ) -> Result<Vec<CoreBuild>, ServerError> {
     let listed = match core {
-        ServerCore::Vanilla => Ok(Vec::new()),
+        ServerCore::Vanilla | ServerCore::Custom => Ok(Vec::new()),
         ServerCore::Paper | ServerCore::Folia => bukkit::paper_builds(sources, core, version)
             .await
             .map(|list| list.into_iter().map(|(build, _)| build).collect()),
@@ -176,6 +184,8 @@ pub(super) enum Launch {
     /// `-jar server.jar`
     #[default]
     Jar,
+    /// `-jar` with the user's own jar, which is none of the files of rmlib.
+    Own(String),
     /// A loader, which finds the `server.jar` of Mojang by itself.
     Classpath {
         main: String,
@@ -272,6 +282,9 @@ pub struct CoreChoice {
     pub core: ServerCore,
     /// `None` for the newest one at the time it is installed.
     pub build: Option<String>,
+    /// The file name of the jar in the directory of the server; only for
+    /// [`ServerCore::Custom`], which needs it.
+    pub jar: Option<String>,
 }
 
 impl CoreChoice {
@@ -279,18 +292,44 @@ impl CoreChoice {
         Self {
             core,
             build: build.map(str::to_string),
+            jar: None,
+        }
+    }
+
+    /// [`ServerCore::Custom`] with the jar of this name.
+    pub fn custom(jar: impl Into<String>) -> Self {
+        Self {
+            core: ServerCore::Custom,
+            build: None,
+            jar: Some(jar.into()),
         }
     }
 
     pub(super) fn check(&self) -> Result<(), ServerError> {
+        let invalid = |text| Err(ServerError::InvalidSettings(text));
+        let core = self.core;
         match &self.build {
-            Some(build) if self.core == ServerCore::Vanilla => Err(ServerError::InvalidSettings(
-                format!("vanilla has no builds to choose from, but {build:?} was asked for"),
+            Some(build) if matches!(core, ServerCore::Vanilla | ServerCore::Custom) => {
+                return invalid(format!(
+                    "{core} has no builds to choose from, but {build:?} was asked for"
+                ));
+            }
+            Some(build) if !is_build(build) => {
+                return invalid(format!("invalid build of {}: {build:?}", core.title()));
+            }
+            _ => {}
+        }
+        match &self.jar {
+            None if core == ServerCore::Custom => {
+                invalid("a custom server needs the name of its jar".into())
+            }
+            Some(jar) if core != ServerCore::Custom => invalid(format!(
+                "only a custom server has a jar of its own, but {jar:?} was given for {core}"
             )),
-            Some(build) if !is_build(build) => Err(ServerError::InvalidSettings(format!(
-                "invalid build of {}: {build:?}",
-                self.core.title()
-            ))),
+            Some(jar) if !is_jar_name(jar) => invalid(format!(
+                "invalid server jar {jar:?}: expected the name of a .jar file in the server \
+                 directory that does not start with '.', '-' or '@'"
+            )),
             _ => Ok(()),
         }
     }
@@ -310,7 +349,8 @@ impl CoreChoice {
                 ServerError::InvalidSettings(format!("unknown core {name:?} in {CONFIG_FILE}"))
             })?,
         };
-        let choice = Self::new(core, text(BUILD_KEY)?);
+        let mut choice = Self::new(core, text(BUILD_KEY)?);
+        choice.jar = text(JAR_KEY)?.map(str::to_string);
         choice.check()?;
         Ok(choice)
     }
@@ -318,11 +358,15 @@ impl CoreChoice {
     pub(super) fn store(&self, object: &mut Map<String, Value>) {
         object.remove(KEY);
         object.remove(BUILD_KEY);
+        object.remove(JAR_KEY);
         if self.core != ServerCore::Vanilla {
             object.insert(KEY.into(), self.core.as_str().into());
         }
         if let Some(build) = &self.build {
             object.insert(BUILD_KEY.into(), build.as_str().into());
+        }
+        if let Some(jar) = &self.jar {
+            object.insert(JAR_KEY.into(), jar.as_str().into());
         }
     }
 }

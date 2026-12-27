@@ -1,7 +1,7 @@
 //! Installing and changing cores, with a server that stands in for all of theirs.
 
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use serde_json::json;
@@ -657,6 +657,10 @@ fn unknown_or_wrong_cores_are_refused() {
         r#""core":7"#,
         r#""core":"paper","core_version":"../1""#,
         r#""core_version":"1""#,
+        r#""core":"custom""#,
+        r#""core":"custom","jar":"../a.jar""#,
+        r#""core":"custom","jar":"a.jar","core_version":"1""#,
+        r#""jar":"a.jar""#,
     ] {
         std::fs::write(&file, format!(r#"{{"version_id":"1.21.1",{keys}}}"#)).unwrap();
         assert!(
@@ -664,4 +668,202 @@ fn unknown_or_wrong_cores_are_refused() {
             "{keys}"
         );
     }
+}
+
+/// An empty jar but for the entry `name`.
+fn own_jar(name: &str, content: &str) -> Vec<u8> {
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default();
+    zip.start_file(name, options).unwrap();
+    zip.write_all(content.as_bytes()).unwrap();
+    zip.finish().unwrap().into_inner()
+}
+
+impl Home {
+    /// A directory as the user makes it by hand.
+    fn by_hand(&self, name: &str, files: &[(&str, &[u8])]) -> PathBuf {
+        let dir = self.servers.root().join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        for (file, content) in files {
+            std::fs::write(dir.join(file), content).unwrap();
+        }
+        dir
+    }
+
+    fn adopt(&self, jar: &str) -> Server {
+        let mut config = ServerConfig::new("1.21.1");
+        config.java = Some(self.java());
+        self.servers.adopt("my", &config, jar).unwrap()
+    }
+}
+
+#[test]
+fn directories_with_a_jar_are_found_and_adopted() {
+    let home = Home::new();
+    assert!(home.servers.found().unwrap().is_empty());
+    home.create(ServerCore::Vanilla, None);
+    let jar = own_jar("a", "b");
+    let inside = own_jar("version.json", r#"{"id":"1.21.4"}"#);
+    let dir = home.by_hand("beta 1.7.3", &[("z.jar", &jar), ("a.txt", b"x")]);
+    home.by_hand("own", &[("b.jar", &jar), ("a.jar", &inside)]);
+    home.by_hand("empty", &[("a.txt", b"x")]);
+    home.by_hand(".rml-tmp-1", &[("a.jar", &jar)]);
+
+    let found = home.servers.found().unwrap();
+    let short: Vec<_> = found
+        .iter()
+        .map(|f| (f.name.as_str(), f.jars.join(" "), f.version.as_deref()))
+        .collect();
+    assert_eq!(
+        short,
+        [
+            ("beta 1.7.3", "z.jar".to_string(), Some("b1.7.3")),
+            ("own", "a.jar b.jar".to_string(), Some("1.21.4")),
+        ]
+    );
+    assert_eq!(home.servers.names().unwrap(), ["my"]);
+
+    let config = ServerConfig::new("b1.7.3");
+    for bad in ["../z.jar", "missing.jar", "a.txt"] {
+        let error = home.servers.adopt("beta 1.7.3", &config, bad).unwrap_err();
+        assert!(matches!(error, ServerError::InvalidSettings(_)), "{error}");
+    }
+    assert!(!dir.join("rml-server.json").exists() && !dir.join("server.properties").exists());
+    let server = home.servers.adopt("beta 1.7.3", &config, "z.jar").unwrap();
+    assert_eq!(server.core().unwrap(), CoreChoice::custom("z.jar"));
+    assert!(server.properties_file().is_file());
+    assert_eq!(std::fs::read(dir.join("z.jar")).unwrap(), jar);
+    assert!(matches!(
+        home.servers.adopt("beta 1.7.3", &config, "z.jar"),
+        Err(ServerError::AlreadyExists(_))
+    ));
+    assert_eq!(home.servers.found().unwrap().len(), 1);
+
+    let dir = home.by_hand("own", &[("server.properties", b"motd=mine\n")]);
+    home.servers.adopt("own", &config, "b.jar").unwrap();
+    assert_eq!(
+        std::fs::read(dir.join("server.properties")).unwrap(),
+        b"motd=mine\n"
+    );
+}
+
+#[test]
+fn a_server_is_created_with_a_copy_of_a_jar() {
+    let home = Home::new();
+    let config = ServerConfig::new("b1.7.3");
+    let properties = Properties::new_server();
+    let create = |jar: &Path| home.servers.create_custom("my", &config, &properties, jar);
+    assert!(create(&home.tmp.path().join("missing.jar")).is_err());
+    assert!(create(&home.tmp.path().join("java")).is_err());
+    assert_eq!(std::fs::read_dir(home.servers.root()).unwrap().count(), 0);
+    let source = home.tmp.path().join("craftbukkit-1060.jar");
+    std::fs::write(&source, "jar").unwrap();
+    let server = create(&source).unwrap();
+    assert_eq!(
+        server.core().unwrap(),
+        CoreChoice::custom("craftbukkit-1060.jar")
+    );
+    assert_eq!(
+        std::fs::read(server.dir.join("craftbukkit-1060.jar")).unwrap(),
+        b"jar"
+    );
+    assert!(source.is_file());
+}
+
+#[tokio::test]
+async fn a_jar_of_the_users_own_is_run_as_it_is() {
+    let home = Home::new();
+    let dir = home.by_hand("my", &[("mine.jar", b"not a zip")]);
+    home.adopt("mine.jar");
+    let error = home.install().await.unwrap_err();
+    assert!(matches!(error, ServerError::InvalidSettings(_)), "{error}");
+    std::fs::write(dir.join("mine.jar"), own_jar("a", "b")).unwrap();
+    assert!(home.install().await.unwrap().is_empty());
+    assert_eq!(
+        home.command(),
+        [
+            "-Xmx4G",
+            "-Dlog4j2.formatMsgNoLookups=true",
+            "-Dterminal.jline=false",
+            "-Dterminal.ansi=false",
+            "-jar",
+            "mine.jar",
+            "nogui"
+        ]
+    );
+    // Replaced by hand, and installed again without any network
+    std::fs::write(dir.join("mine.jar"), "another").unwrap();
+    home.broken.lock().unwrap().push("/");
+    home.install().await.unwrap();
+    home.command();
+    assert_eq!(home.web.hits(), 0);
+    assert_eq!(std::fs::read(dir.join("mine.jar")).unwrap(), b"another");
+
+    std::fs::remove_file(dir.join("mine.jar")).unwrap();
+    let error = home.install().await.unwrap_err().to_string();
+    assert!(error.contains("mine.jar"), "{error}");
+}
+
+#[tokio::test]
+async fn the_users_server_jar_is_never_replaced() {
+    let jar = own_jar("a", "b");
+    for core in ServerCore::ALL {
+        if core == ServerCore::Custom {
+            continue;
+        }
+        let home = Home::new();
+        home.by_hand("my", &[("server.jar", &jar)]);
+        home.adopt("server.jar");
+        home.install().await.unwrap();
+        let before = home.files();
+        let error = home.change(change(core)).await.unwrap_err();
+        assert!(matches!(error, ServerError::InvalidSettings(_)), "{error}");
+        assert_eq!(home.files(), before);
+        assert_eq!(home.web.hits(), 0);
+    }
+    // Nor after the file of settings was edited by hand
+    let home = Home::new();
+    let dir = home.by_hand("my", &[("server.jar", &jar)]);
+    home.adopt("server.jar");
+    home.install().await.unwrap();
+    std::fs::write(dir.join("rml-server.json"), r#"{"version_id":"1.21.1"}"#).unwrap();
+    assert!(home.install().await.is_err());
+    assert_eq!(std::fs::read(dir.join("server.jar")).unwrap(), jar);
+    assert_eq!(home.web.hits(), 0);
+}
+
+#[tokio::test]
+async fn a_server_becomes_custom_and_back() {
+    let home = Home::new();
+    let server = home.create(ServerCore::Vanilla, None);
+    home.install().await.unwrap();
+    let jar = own_jar("a", "b");
+    std::fs::write(server.dir.join("mine.jar"), &jar).unwrap();
+    let to_custom = |jar: &str| ServerChange {
+        core: Some(ServerCore::Custom),
+        jar: Some(jar.into()),
+        ..ServerChange::default()
+    };
+    assert!(home.change(change(ServerCore::Custom)).await.is_err());
+
+    // The file of Mojang, as far as the record tells, becomes the user's: it stays
+    std::fs::write(server.dir.join("server.jar"), &jar).unwrap();
+    let record = server.dir.join("rml-host/installed.json");
+    let known = std::fs::read_to_string(&record).unwrap();
+    std::fs::write(&record, known.replace(&sha1(GAME), &sha1(&jar))).unwrap();
+    home.change(to_custom("server.jar")).await.unwrap();
+    assert_eq!(std::fs::read(server.dir.join("server.jar")).unwrap(), jar);
+    home.change(to_custom("mine.jar")).await.unwrap();
+    assert_eq!(home.command()[home.command().len() - 2], "mine.jar");
+    home.change(to_version("1.21.4")).await.unwrap();
+    assert_eq!(server.core().unwrap(), CoreChoice::custom("mine.jar"));
+
+    std::fs::remove_file(server.dir.join("server.jar")).unwrap();
+    home.change(change(ServerCore::Paper)).await.unwrap();
+    assert_eq!(std::fs::read(server.dir.join("mine.jar")).unwrap(), jar);
+    let stored = std::fs::read_to_string(server.dir.join("rml-server.json")).unwrap();
+    assert!(!stored.contains("\"jar\""), "{stored}");
+    // What rmlib put there goes
+    home.change(to_custom("mine.jar")).await.unwrap();
+    assert!(!server.dir.join("server.jar").exists());
 }

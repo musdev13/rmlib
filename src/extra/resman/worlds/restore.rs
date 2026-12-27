@@ -41,9 +41,9 @@ pub struct Restored {
     pub untouched: Vec<PathBuf>,
 }
 
-type Rename<'a> = &'a dyn Fn(&Path, &Path) -> io::Result<()>;
+pub(super) type Rename<'a> = &'a dyn Fn(&Path, &Path) -> io::Result<()>;
 
-fn rename(from: &Path, to: &Path) -> io::Result<()> {
+pub(super) fn rename(from: &Path, to: &Path) -> io::Result<()> {
     std::fs::rename(from, to)
 }
 
@@ -200,7 +200,7 @@ impl Worlds {
 }
 
 /// Whether there is a folder at `path`. Anything else there is not replaced.
-fn replaceable(path: &Path) -> Result<bool, WorldError> {
+pub(super) fn replaceable(path: &Path) -> Result<bool, WorldError> {
     match path.symlink_metadata() {
         Ok(m) if m.is_dir() => Ok(true),
         Ok(m) if m.is_symlink() => Err(WorldError::Symlink(path.to_path_buf())),
@@ -218,7 +218,7 @@ fn replaceable(path: &Path) -> Result<bool, WorldError> {
 /// Moves all old folders away and all new ones to their places, or nothing. The world
 /// goes first and comes last: while it is not there, the swap is not done, and
 /// `recover` undoes it if this process is killed.
-fn swap(
+pub(super) fn swap(
     saves: &Path,
     staging: &Path,
     journal: &Journal,

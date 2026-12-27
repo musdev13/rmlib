@@ -16,13 +16,15 @@ const EULA_FILE: &str = "eula.txt";
 const STAGING_PREFIX: &str = ".rml-tmp-";
 const TRASH_PREFIX: &str = ".rml-del-";
 /// Every key of [`ServerConfig`]: other keys of `rml-server.json` are kept on save.
-const CONFIG_KEYS: [&str; 6] = [
+const CONFIG_KEYS: [&str; 8] = [
     "version_id",
     "ram",
     "java",
     "jvm_args",
     "auto_restart",
     "backup_before_start",
+    "backup_every_hours",
+    "backup_every_keep",
 ];
 
 /// What `rml` knows about a server, `rml-server.json`. The rest is in `server.properties`.
@@ -45,6 +47,13 @@ pub struct ServerConfig {
     /// Off if absent. See [`Servers::backup_before_start`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backup_before_start: Option<u32>,
+    /// Back up the world of the running server this often, 1 to 720 hours. Off if
+    /// absent. Takes effect without a restart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backup_every_hours: Option<u32>,
+    /// How many of those backups are kept, 5 if absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backup_every_keep: Option<u32>,
 }
 
 impl ServerConfig {
@@ -84,6 +93,19 @@ impl ServerConfig {
             return Err(ServerError::InvalidSettings(format!(
                 "invalid version identifier: {id:?}"
             )));
+        }
+        if self
+            .backup_every_hours
+            .is_some_and(|hours| !(1..=720).contains(&hours))
+        {
+            return Err(ServerError::InvalidSettings(
+                "backups can be made every 1 to 720 hours".into(),
+            ));
+        }
+        if self.backup_every_keep == Some(0) {
+            return Err(ServerError::InvalidSettings(
+                "at least one scheduled backup has to be kept".into(),
+            ));
         }
         self.memory()?;
         self.arguments().map(drop)
@@ -196,6 +218,21 @@ pub(super) fn write_choice(
     choice: &CoreChoice,
 ) -> Result<(), ServerError> {
     let mut object = read_object(dir)?;
+    set_config(&mut object, config).map_err(|source| ServerError::Json {
+        path: dir.join(CONFIG_FILE),
+        source,
+    })?;
+    choice.store(&mut object);
+    write_object(dir, &object)
+}
+
+/// Writes the first `rml-server.json` of a directory, all at once.
+pub(super) fn write_new(
+    dir: &Path,
+    config: &ServerConfig,
+    choice: &CoreChoice,
+) -> Result<(), ServerError> {
+    let mut object = Map::new();
     set_config(&mut object, config).map_err(|source| ServerError::Json {
         path: dir.join(CONFIG_FILE),
         source,

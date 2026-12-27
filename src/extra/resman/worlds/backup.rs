@@ -32,6 +32,11 @@ pub enum BackupReason {
     Restore,
     /// Before a server changed its version.
     Update,
+    /// Before another world took the place of that of a server.
+    Import,
+    /// Made by a running server on its own, see
+    /// `ServerConfig::backup_every_hours`.
+    Scheduled,
 }
 
 impl BackupReason {
@@ -41,6 +46,8 @@ impl BackupReason {
             BackupReason::Launch => "launch",
             BackupReason::Restore => "restore",
             BackupReason::Update => "update",
+            BackupReason::Import => "import",
+            BackupReason::Scheduled => "scheduled",
         }
     }
 }
@@ -280,6 +287,12 @@ impl Worlds {
 
     pub(super) fn tree(&self, world: &Path) -> Result<Tree, WorldError> {
         Tree::read(world, self.siblings)
+    }
+
+    /// Changes with any change of the files of the world.
+    #[cfg(feature = "server")]
+    pub(crate) fn fingerprint(&self, world: &str) -> Result<String, WorldError> {
+        Ok(self.tree(&self.existing(world)?)?.fingerprint())
     }
 
     fn existing(&self, world: &str) -> Result<PathBuf, WorldError> {

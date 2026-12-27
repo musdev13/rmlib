@@ -2,6 +2,7 @@
 
 use super::core::ServerCore;
 use super::error::ServerError;
+use super::loads::ServerContent;
 use super::store::Servers;
 use crate::extra::instances::crash::{CrashContext, CrashReport, inspect_server};
 
@@ -11,10 +12,10 @@ impl Servers {
     /// line that shows it. Without a finding the cause is unknown. Changes nothing.
     pub fn crash_report(&self, name: &str) -> Result<CrashReport, ServerError> {
         let server = self.get(name)?;
-        let loader = match self.core(name)?.core {
-            ServerCore::Fabric => Some("fabric".into()),
-            ServerCore::Quilt => Some("quilt".into()),
-            ServerCore::NeoForge => Some("neoforge".into()),
+        let loader = match server.content()? {
+            Some(ServerContent::Of(ServerCore::Fabric)) => Some("fabric".into()),
+            Some(ServerContent::Of(ServerCore::Quilt)) => Some("quilt".into()),
+            Some(ServerContent::Of(ServerCore::NeoForge)) => Some("neoforge".into()),
             _ => None,
         };
         let context = CrashContext {

@@ -99,7 +99,10 @@ pub(super) fn event(line: &str) -> Option<Event> {
     if text.starts_with("Done (") {
         return Some(Event::Ready);
     }
-    if matches!(text, "Stopping server" | "Stopping the server") {
+    // The last is Beta's answer to `stop`
+    if matches!(text, "Stopping server" | "Stopping the server")
+        || answer == "Stopping the server.."
+    {
         return Some(Event::Stopping);
     }
     if [
@@ -290,6 +293,35 @@ mod tests {
             ),
         ] {
             assert_eq!(event(line), expected, "{line}");
+        }
+    }
+
+    #[test]
+    fn lines_of_beta() {
+        let steve = || "Steve".to_string();
+        for (text, expected) in [
+            (
+                "Done (5012345ns)! For help, type \"help\" or \"?\"",
+                Event::Ready,
+            ),
+            (
+                "Steve [/127.0.0.1:50000] logged in with entity id 1 at (0.5, 64.0, 0.5)",
+                Event::LoggedIn(steve()),
+            ),
+            (
+                "Steve lost connection: disconnect.quitting",
+                Event::Left(steve()),
+            ),
+            ("CONSOLE: Save complete.", Event::Saved),
+            ("CONSOLE: Disabling level saving..", Event::SavingOff),
+            ("CONSOLE: Stopping the server..", Event::Stopping),
+        ] {
+            let line = format!("2011-07-08 12:00:00 [INFO] {text}");
+            assert_eq!(event(&line), Some(expected), "{line}");
+            for by in ["<Steve> ", "* Steve ", "[CONSOLE] "] {
+                let line = format!("2011-07-08 12:00:00 [INFO] {by}{text}");
+                assert_eq!(event(&line), None, "{line}");
+            }
         }
     }
 

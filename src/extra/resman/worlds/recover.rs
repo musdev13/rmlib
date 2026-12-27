@@ -84,19 +84,30 @@ fn open_lock(path: &Path) -> Option<File> {
         .ok()
 }
 
-/// Marks an operation as running until the returned file is dropped. Where locks
+/// A lock that is held until this is dropped.
+pub(super) struct Held(File);
+
+impl Drop for Held {
+    /// Closing the file is not enough: a child that another thread is just starting
+    /// has it open too, until it runs its program.
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
+/// Marks an operation as running until the returned lock is dropped. Where locks
 /// do not work nothing is ever cleaned, so going on without one is safe.
-pub(super) fn busy(path: &Path) -> Option<File> {
+pub(super) fn busy(path: &Path) -> Option<Held> {
     let file = open_lock(path)?;
     file.lock_shared().ok()?;
-    Some(file)
+    Some(Held(file))
 }
 
 /// `None` while any operation is running.
-fn idle(path: &Path) -> Option<File> {
+fn idle(path: &Path) -> Option<Held> {
     let file = open_lock(path)?;
     file.try_lock().ok()?;
-    Some(file)
+    Some(Held(file))
 }
 
 /// Entries of `dir` with this prefix. Links are never touched.
@@ -277,5 +288,22 @@ impl Worlds {
             }
         }
         recovery
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Such as in a child that is being started
+    #[test]
+    fn a_copy_of_the_file_does_not_keep_the_lock() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join(SAVES_LOCK);
+        let held = busy(&path).unwrap();
+        let _copy = held.0.try_clone().unwrap();
+        assert!(idle(&path).is_none());
+        drop(held);
+        assert!(idle(&path).is_some());
     }
 }

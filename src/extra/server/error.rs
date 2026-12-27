@@ -34,7 +34,8 @@ pub enum ServerError {
     Version(ErrorType),
     /// Settings that cannot be stored or started with.
     InvalidSettings(String),
-    /// Mojang has no server file for this version.
+    /// Mojang has no server file for this version; [`super::ServerCore::Custom`] can
+    /// run one of the user's own.
     NoServerFile(String),
     Download(String),
     Java(String),
@@ -70,7 +71,8 @@ pub enum ServerError {
         from: String,
         to: String,
     },
-    /// The server is vanilla, which loads no mods or plugins.
+    /// The server is vanilla, or custom and nothing tells what it loads, see
+    /// [`super::Servers::set_content`].
     NoContent(String),
     /// A modpack that cannot become a server.
     Pack(String),
@@ -80,6 +82,11 @@ pub enum ServerError {
     #[cfg(feature = "modrinth")]
     Modrinth(ModrinthError),
     World(WorldError),
+    /// The world was last played in a newer Minecraft version than the server is of.
+    NewerWorld {
+        world: String,
+        server: String,
+    },
     /// The core has nothing for this Minecraft version, or not this `build`.
     NoCoreBuild {
         core: ServerCore,
@@ -124,7 +131,8 @@ impl fmt::Display for ServerError {
             ServerError::InvalidSettings(msg) => f.write_str(msg),
             ServerError::NoServerFile(version) => write!(
                 f,
-                "Minecraft {version} has no server file: Mojang offers them for 1.2.5 and newer"
+                "Minecraft {version} has no server file: Mojang offers them for 1.2.5 and newer. \
+                 A server jar of your own can be run with the custom core"
             ),
             ServerError::Download(msg) => write!(f, "server.jar: {msg}"),
             ServerError::Java(msg) => write!(f, "java: {msg}"),
@@ -181,9 +189,15 @@ impl fmt::Display for ServerError {
                 "Minecraft {to} is not newer than {from}: an older version may damage the world"
             ),
             ServerError::World(e) => write!(f, "{e}"),
+            ServerError::NewerWorld { world, server } => write!(
+                f,
+                "the world was played in Minecraft {world}, which is newer than {server}: \
+                 an older server may damage it"
+            ),
             ServerError::NoContent(name) => write!(
                 f,
-                "server '{name}' is vanilla, which loads no mods or plugins: choose a core first"
+                "server '{name}' is vanilla, or nothing tells whether its own jar loads mods or \
+                 plugins: choose another core first, or what the jar loads"
             ),
             ServerError::Pack(reason) => write!(f, "modpack: {reason}"),
             #[cfg(feature = "modrinth")]

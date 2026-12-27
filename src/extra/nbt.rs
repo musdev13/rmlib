@@ -8,18 +8,18 @@ const MAX_DEPTH: usize = 512;
 /// Tags in one file, to bound what a hostile one can make us allocate.
 const MAX_TAGS: usize = 1 << 20;
 
-pub(super) const END: u8 = 0;
-pub(super) const BYTE: u8 = 1;
+pub(crate) const END: u8 = 0;
+pub(crate) const BYTE: u8 = 1;
 const BYTE_ARRAY: u8 = 7;
-pub(super) const STRING: u8 = 8;
-pub(super) const LIST: u8 = 9;
-pub(super) const COMPOUND: u8 = 10;
+pub(crate) const STRING: u8 = 8;
+pub(crate) const LIST: u8 = 9;
+pub(crate) const COMPOUND: u8 = 10;
 const INT_ARRAY: u8 = 11;
 const LONG_ARRAY: u8 = 12;
 
-pub(super) type Entries = Vec<(Vec<u8>, Tag)>;
+pub(crate) type Entries = Vec<(Vec<u8>, Tag)>;
 
-pub(super) enum Tag {
+pub(crate) enum Tag {
     /// A number or an array, with its length, as in the file.
     Raw(u8, Vec<u8>),
     String(Vec<u8>),
@@ -123,7 +123,7 @@ impl<'a> Reader<'a> {
 }
 
 /// The name and the entries of the root compound.
-pub(super) fn read(bytes: &[u8]) -> Result<(Vec<u8>, Entries), &'static str> {
+pub(crate) fn read(bytes: &[u8]) -> Result<(Vec<u8>, Entries), &'static str> {
     let mut reader = Reader {
         rest: bytes,
         tags: 0,
@@ -171,7 +171,7 @@ fn payload(out: &mut Vec<u8>, tag: &Tag) {
     }
 }
 
-pub(super) fn write(name: &[u8], entries: &Entries) -> Vec<u8> {
+pub(crate) fn write(name: &[u8], entries: &Entries) -> Vec<u8> {
     let mut out = vec![COMPOUND];
     string(&mut out, name);
     compound(&mut out, entries);
@@ -180,7 +180,7 @@ pub(super) fn write(name: &[u8], entries: &Entries) -> Vec<u8> {
 
 /// Java's modified UTF-8: NUL is two bytes, and characters beyond the BMP are
 /// two surrogates of three bytes each.
-pub(super) fn encode(text: &str) -> Vec<u8> {
+pub(crate) fn encode(text: &str) -> Vec<u8> {
     let mut out = Vec::new();
     for unit in text.encode_utf16() {
         match unit {
@@ -197,7 +197,7 @@ pub(super) fn encode(text: &str) -> Vec<u8> {
 }
 
 /// For showing and comparing; bytes that are not valid become U+FFFD.
-pub(super) fn decode(bytes: &[u8]) -> String {
+pub(crate) fn decode(bytes: &[u8]) -> String {
     let mut units = Vec::new();
     let mut rest = bytes;
     while let Some((&first, tail)) = rest.split_first() {

@@ -15,13 +15,16 @@ use super::log_line::{self, Event};
 use super::state::{HostLock, Maintenance, ServerState, check_orphan};
 use super::store::{Server, Servers};
 use crate::extra::resman::worlds::{
-    BackupInfo, BackupOptions, BackupReason, RestoreOptions, Restored,
+    BackupInfo, BackupOptions, BackupReason, RestoreOptions, Restored, Worlds,
 };
 
 /// How long a running server may take to say that the world is saved.
 pub const SAVE_TIMEOUT: Duration = Duration::from_secs(60);
 /// Longer than any copy of a world.
 const COPY_TIME: Duration = Duration::from_secs(6 * 3600);
+/// Without `save-all flush` the server still writes for seconds after it says that the
+/// world is saved. It is done when nothing changed for this long.
+const QUIET_TIME: Duration = Duration::from_secs(2);
 /// For a server to take a command.
 const TYPE_TIME: Duration = Duration::from_secs(5);
 
@@ -151,6 +154,55 @@ impl Servers {
     }
 }
 
+/// Waits until the files of the world stay as they are, and returns their fingerprint.
+fn settled(
+    worlds: &Worlds,
+    world: &str,
+    quiet: Duration,
+    until: Instant,
+) -> Result<String, String> {
+    // Files that come and go while they are read count as a change
+    let read = || worlds.fingerprint(world);
+    let mut last = read();
+    let mut since = Instant::now();
+    while since.elapsed() < quiet || last.is_err() {
+        if Instant::now() >= until {
+            return Err(match last {
+                Err(e) => e.to_string(),
+                Ok(_) => "the server did not finish writing the world in time: no backup was made"
+                    .to_string(),
+            });
+        }
+        std::thread::sleep(quiet / 10);
+        let now = read();
+        if !matches!((&now, &last), (Ok(now), Ok(last)) if now == last) {
+            since = Instant::now();
+        }
+        last = now;
+    }
+    last.map_err(|e| e.to_string())
+}
+
+/// Copies the world of a running server that saves by itself after it says it did.
+fn copy_settled(
+    worlds: &Worlds,
+    world: &str,
+    options: &BackupOptions,
+    until: Instant,
+) -> Result<BackupInfo, String> {
+    loop {
+        let before = settled(worlds, world, QUIET_TIME, until)?;
+        let made = worlds.backup(world, options);
+        if worlds.fingerprint(world).is_ok_and(|now| now == before) {
+            return made.map_err(|e| e.to_string());
+        }
+        // Written to meanwhile: the copy may hold half of it
+        if let Ok(made) = made {
+            let _ = std::fs::remove_file(&made.path);
+        }
+    }
+}
+
 impl Host {
     /// The background process's part of [`Servers::backup`].
     pub(super) async fn backup(
@@ -162,6 +214,29 @@ impl Host {
             .pause
             .try_lock()
             .map_err(|_| "a backup of this server is being made already")?;
+        self.backup_held(BackupReason::Manual, keep, wait).await
+    }
+
+    /// Waits for a backup that is being made. `None` if the server does not run then.
+    pub(super) async fn scheduled_backup(
+        &self,
+        keep: u32,
+        wait: Duration,
+    ) -> Result<Option<ServerBackup>, String> {
+        let _pause = self.pause.lock().await;
+        if self.lock().status.state != ServerState::Running {
+            return Ok(None);
+        }
+        let made = self.backup_held(BackupReason::Scheduled, Some(keep), wait);
+        made.await.map(Some)
+    }
+
+    async fn backup_held(
+        &self,
+        reason: BackupReason,
+        keep: Option<u32>,
+        wait: Duration,
+    ) -> Result<ServerBackup, String> {
         let (pid, cursor) = {
             let inner = self.lock();
             if inner.status.state != ServerState::Running {
@@ -175,6 +250,7 @@ impl Host {
             }
             (inner.status.pid, inner.console.last())
         };
+        let until = Instant::now() + wait;
         let mut was_off = false;
         let save = if self.flush {
             "save-all flush"
@@ -187,7 +263,7 @@ impl Host {
             failed => failed,
         };
         let made = match saved {
-            Ok(()) => self.copy(keep, pid).await,
+            Ok(()) => self.copy(reason, keep, pid, until).await,
             Err(e) => Err(e),
         };
         // Whatever happened; a server that ended has nothing left to turn on
@@ -254,15 +330,25 @@ impl Host {
         }
     }
 
-    async fn copy(&self, keep: Option<u32>, pid: Option<u32>) -> Result<ServerBackup, String> {
+    async fn copy(
+        &self,
+        reason: BackupReason,
+        keep: Option<u32>,
+        pid: Option<u32>,
+        until: Instant,
+    ) -> Result<ServerBackup, String> {
         let (worlds, world) = self.world.clone();
+        let flush = self.flush;
         let made = tokio::task::spawn_blocking(move || {
             // Java holds the lock of the world, and saving is off
             let options = BackupOptions {
                 force: true,
-                ..Default::default()
+                reason,
             };
-            worlds.backup(&world, &options).map_err(|e| e.to_string())
+            match flush {
+                true => worlds.backup(&world, &options).map_err(|e| e.to_string()),
+                false => copy_settled(&worlds, &world, &options, until),
+            }
         })
         .await
         .map_err(|e| e.to_string())??;
@@ -275,7 +361,9 @@ impl Host {
         let removed = match keep {
             Some(keep) => {
                 let (worlds, world) = &self.world;
-                let removed = worlds.rotate(world, keep, None);
+                // A scheduled one only removes its own
+                let own = Some(reason).filter(|reason| *reason == BackupReason::Scheduled);
+                let removed = worlds.rotate(world, keep, own);
                 removed.map_err(|e| e.to_string())?.len()
             }
             None => 0,
@@ -285,5 +373,38 @@ impl Host {
             removed,
             saving_was_off: false,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_world_that_is_still_written_is_waited_for() {
+        let home = tempfile::tempdir().unwrap();
+        let region = home.path().join("world/region");
+        std::fs::create_dir_all(&region).unwrap();
+        let file = region.join("r.0.0.mca");
+        std::fs::write(&file, "0").unwrap();
+        let worlds = Worlds::server(home.path());
+        let quiet = Duration::from_millis(400);
+        let writer = std::thread::spawn({
+            let file = file.clone();
+            move || {
+                for size in 1..=8 {
+                    std::thread::sleep(Duration::from_millis(100));
+                    std::fs::write(&file, vec![b'x'; size * 100]).unwrap();
+                }
+            }
+        });
+        let until = Instant::now() + Duration::from_secs(20);
+        let print = settled(&worlds, "world", quiet, until).unwrap();
+        assert!(writer.is_finished());
+        assert_eq!(std::fs::metadata(&file).unwrap().len(), 800);
+        assert_eq!(worlds.fingerprint("world").unwrap(), print);
+
+        let late = settled(&worlds, "world", quiet, Instant::now()).unwrap_err();
+        assert!(late.contains("no backup"), "{late}");
     }
 }

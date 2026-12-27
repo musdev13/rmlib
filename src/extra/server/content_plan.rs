@@ -28,10 +28,22 @@ pub struct ContentReport {
 
 /// The kind and directory of what the core of the server loads.
 fn content(server: &Server) -> Result<(UpgradeKind, &'static str), ServerError> {
-    match server.core()?.core.content_dir() {
+    match server.content()?.map(|content| content.dir()) {
         Some("plugins") => Ok((UpgradeKind::Plugins, "plugins")),
         Some(dir) => Ok((UpgradeKind::Mods, dir)),
         None => Err(ServerError::NoContent(server.name.clone())),
+    }
+}
+
+/// The loaders whose files the server takes.
+fn loaders(server: &Server) -> Result<&'static [&'static str], ServerError> {
+    let content = server.content()?;
+    match content.map(|content| content.loaders()).unwrap_or_default() {
+        [] => Err(ServerError::Refused(format!(
+            "the loader of the mods of server '{}' is not known: choose it first",
+            server.name
+        ))),
+        loaders => Ok(loaders),
     }
 }
 
@@ -43,7 +55,7 @@ impl Servers {
         if content_interrupted(&server.dir) {
             drop(self.stopped(&server)?);
         }
-        let loaders = server.core()?.core.loaders();
+        let loaders = loaders(&server)?;
         let version = server.config.version_id;
         Ok(Site::server(
             server.name,
@@ -115,7 +127,7 @@ impl Servers {
         // Read again: it may have been changed before it was held
         let server = self.get(&plan.instance)?;
         let (kind, dir_name) = content(&server)?;
-        let loaders = server.core()?.core.loaders().join(", ");
+        let loaders = loaders(&server)?.join(", ");
         if plan.server.as_ref() != Some(&server.dir)
             || plan.kind != kind
             || plan.loader != loaders

@@ -29,15 +29,50 @@ impl fmt::Debug for ElySession {
     }
 }
 
+/// The key in a copied request, which is a command with the cookies in quotes.
+fn copied_key(command: &str) -> Option<&str> {
+    let start = command
+        .match_indices("identity=")
+        // Not the end of another name
+        .find(|(at, _)| {
+            let before = command[..*at].chars().next_back();
+            before.is_some_and(|c| c.is_whitespace() || ";'\":".contains(c))
+        })
+        .map(|(at, name)| at + name.len())
+        .or_else(|| {
+            let name = "\"identity\", \"";
+            Some(command.find(name)? + name.len())
+        })?;
+    let value = &command[start..];
+    let end = value.find(|c: char| c.is_whitespace() || ";'\"".contains(c));
+    Some(&value[..end.unwrap_or(value.len())])
+}
+
 impl ElySession {
-    /// Accepts the bare key, `identity=KEY`, or a whole `Cookie` header containing it.
+    /// Accepts the bare key, `identity=KEY`, a whole `Cookie` header containing it, or
+    /// a request to the site as the developer tools of a browser copy it: for curl in
+    /// bash or `cmd`, or for PowerShell.
     pub fn parse(input: &str) -> Result<Self, ElySkinsError> {
         let input = input.trim();
-        let key = input
-            .split(';')
-            .find_map(|pair| pair.trim().strip_prefix("identity="))
-            .unwrap_or(input)
-            .trim();
+        let copied = ["curl", "$session", "Invoke-WebRequest"]
+            .iter()
+            .any(|start| input.starts_with(start));
+        let key = if copied {
+            // `cmd` has a caret before every special character
+            let plain = input.replace('^', "");
+            let key = copied_key(&plain).ok_or_else(|| {
+                ElySkinsError::InvalidArgument(
+                    "the copied request has no `identity` cookie: sign in to https://ely.by \
+                     in the browser and copy a request of that site"
+                        .into(),
+                )
+            })?;
+            key.to_string()
+        } else {
+            let pair = |pair: &str| Some(pair.trim().strip_prefix("identity=")?.to_string());
+            let key = input.split(';').find_map(pair);
+            key.unwrap_or_else(|| input.to_string()).trim().to_string()
+        };
         let valid = !key.is_empty()
             && key
                 .bytes()
@@ -47,9 +82,7 @@ impl ElySession {
                 "the Ely.by key must be the value of the `identity` cookie".into(),
             ));
         }
-        Ok(Self {
-            identity: key.to_string(),
-        })
+        Ok(Self { identity: key })
     }
 
     pub(super) fn cookie_header(&self) -> Result<HeaderValue, ElySkinsError> {
@@ -376,6 +409,17 @@ mod tests {
         for input in ["abc%3D", " identity=abc%3D\n", "a=b; identity=abc%3D; c=d"] {
             assert_eq!(ElySession::parse(input).unwrap().identity, "abc%3D");
         }
+        for input in [
+            "curl 'https://ely.by/' \\\n  -H 'accept: */*' \\\n  -b 'my_identity=no; PHPSESSID=x; identity=abc%3D' \\\n  -H 'x: y'",
+            "curl 'https://ely.by/' --compressed -H 'Cookie: identity=abc%3D; PHPSESSID=x'",
+            "curl ^\"https://ely.by/^\" ^\n  -b ^\"PHPSESSID=x; identity=abc^%^3D^\" ^\n  -H ^\"x: y^\"",
+            "$session = New-Object Microsoft.PowerShell.Commands.WebRequestSession\n$session.Cookies.Add((New-Object System.Net.Cookie(\"identity\", \"abc%3D\", \"/\", \"ely.by\")))",
+        ] {
+            assert_eq!(ElySession::parse(input).unwrap().identity, "abc%3D");
+        }
+        let signed_out = ElySession::parse("curl 'https://ely.by/' -b 'PHPSESSID=secret'");
+        let error = signed_out.unwrap_err().to_string();
+        assert!(error.contains("sign in") && !error.contains("secret"));
         for input in ["", "identity=", "a=b; c=d", "line\nbreak", "ключ"] {
             assert!(ElySession::parse(input).is_err(), "{input:?}");
         }

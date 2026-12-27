@@ -17,6 +17,7 @@ use super::error::ServerError;
 use super::log_line::{self, Event};
 use super::process::ProcessId;
 use super::restart;
+use super::schedule;
 use super::state::{CONTROL, HostLock, JAVA, LAST, Last, ServerState, ServerStatus, write_json};
 use super::store::{Server, Servers};
 
@@ -150,6 +151,12 @@ impl Run<'_> {
             }
         };
         let listening = tokio::spawn(Arc::clone(&self.host).listen(listener));
+        let scheduled = tokio::spawn(schedule::run(
+            Arc::clone(&self.host),
+            self.server.clone(),
+            schedule::HOUR,
+            schedule::TICK,
+        ));
 
         let mut crashes: Vec<Instant> = Vec::new();
         let end = loop {
@@ -198,6 +205,7 @@ impl Run<'_> {
         });
         // A backup that is being made is finished or given up first
         let _done = self.host.pause.lock().await;
+        scheduled.abort();
         tokio::time::sleep(LAST_WORDS).await;
         listening.abort();
         Ok(())

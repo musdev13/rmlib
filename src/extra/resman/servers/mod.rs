@@ -4,7 +4,6 @@
 //! the bytes of their strings are kept.
 
 mod error;
-mod nbt;
 
 use std::fs;
 use std::io::{ErrorKind, Read};
@@ -16,8 +15,8 @@ use crate::core::run::ServerAddress;
 #[cfg(feature = "instances")]
 use crate::extra::instances::Instance;
 
+use crate::extra::nbt::{self, Entries, Tag};
 pub use error::ServerError;
-use nbt::{Entries, Tag};
 
 const MAX_BYTES: u64 = 32 * 1024 * 1024;
 

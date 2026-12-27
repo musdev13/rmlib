@@ -62,7 +62,7 @@ pub use pack::{
     download_pack_version, find_pack_version,
 };
 pub use playtime::Playtime;
-#[cfg(feature = "resman-servers")]
+#[cfg(any(feature = "resman-servers", feature = "server"))]
 pub(crate) use playtime::running;
 pub use preview::{ImportPreview, PreviewFile};
 pub use prism::{PrismError, PrismImport, Skipped};
@@ -73,6 +73,8 @@ pub use snapshot::{
     Change, KEEP_AUTOMATIC, RollbackPlan, RollbackReport, SnapshotError, SnapshotEvent,
     SnapshotInfo, SnapshotKind, Snapshots,
 };
+#[cfg(feature = "server")]
+pub(crate) use store::copy_tree;
 pub use store::{Instance, Instances, Loader, PackInfo};
 #[cfg(all(
     feature = "modrinth",

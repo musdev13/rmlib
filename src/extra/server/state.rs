@@ -107,7 +107,7 @@ pub(super) fn read_json<T: DeserializeOwned>(path: &Path) -> Option<T> {
 }
 
 /// Held by the background process for its life. The system frees it however that ends.
-pub(super) struct HostLock(#[allow(dead_code)] File);
+pub(super) struct HostLock(File);
 
 impl HostLock {
     /// `None` if somebody has it.
@@ -162,10 +162,21 @@ impl HostLock {
         };
         // Shared, so that two that ask do not see each other
         match file.try_lock_shared() {
-            Ok(()) => Ok(false),
+            Ok(()) => {
+                let _ = file.unlock();
+                Ok(false)
+            }
             Err(TryLockError::WouldBlock) => Ok(true),
             Err(TryLockError::Error(e)) => Err(ServerError::io(&path)(e)),
         }
+    }
+}
+
+impl Drop for HostLock {
+    /// Closing the file is not enough: a child that another thread is just starting
+    /// has it open too, until it runs its program.
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
     }
 }
 
@@ -207,5 +218,21 @@ pub(super) fn check_orphan(name: &str, server: &Path) -> Result<(), ServerError>
             verified: life == Life::Alive,
             record: server.join(STATE_DIR).join(JAVA),
         }),
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_lock_ends_although_another_has_its_file_open() {
+        let temp = tempfile::tempdir().unwrap();
+        let lock = HostLock::try_take(temp.path()).unwrap().unwrap();
+        // As a child has it between its start and its program
+        let _copy = lock.0.try_clone().unwrap();
+        assert!(HostLock::try_take(temp.path()).unwrap().is_none());
+        drop(lock);
+        assert!(HostLock::try_take(temp.path()).unwrap().is_some());
     }
 }

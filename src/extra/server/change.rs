@@ -7,7 +7,8 @@ use super::ServerCore;
 use super::core::{CoreChoice, resolve};
 use super::error::ServerError;
 use super::install::{
-    Context, Events, Installed, ServerEvent, Wanted, is_downgrade, is_installed, prepare,
+    Context, Events, Installed, ServerEvent, Wanted, is_downgrade, is_installed, keep_own_jar,
+    prepare,
 };
 use super::store::{Server, Servers, write_choice};
 use crate::extra::resman::worlds::{BackupInfo, BackupOptions, BackupReason};
@@ -28,6 +29,9 @@ pub struct ServerChange {
     /// The Java of the settings, or `None` in it for the one the version needs. The
     /// change is made with it, and it is stored if that succeeds.
     pub java: Option<Option<PathBuf>>,
+    /// Another jar in the directory of a custom server, or the one to become custom
+    /// with. `None` keeps it.
+    pub jar: Option<String>,
 }
 
 /// What [`Servers::change`] and [`Servers::change_version`] did.
@@ -174,8 +178,13 @@ impl Servers {
         let mut choice = CoreChoice {
             core,
             build: change.build.clone(),
+            jar: change.jar.clone(),
         };
+        if core == ServerCore::Custom && choice.jar.is_none() {
+            choice.jar.clone_from(&current.jar);
+        }
         choice.check()?;
+        keep_own_jar(&server, core)?;
         let mut config = server.config.clone();
         config.version_id = to.clone();
         config.check()?;
@@ -197,7 +206,7 @@ impl Servers {
         let from_build = server.installed_build(&current);
         // The build that this comes to, to tell whether there is anything to do
         let build = match (core, &choice.build) {
-            (ServerCore::Vanilla, _) => None,
+            (ServerCore::Vanilla | ServerCore::Custom, _) => None,
             (_, Some(build)) => Some(build.clone()),
             _ => {
                 let found = resolve(&context.sources, core, &to, None).await?;
@@ -216,6 +225,7 @@ impl Servers {
         let exactly = CoreChoice {
             core,
             build: build.clone(),
+            jar: choice.jar.clone(),
         };
         if is_installed(&server, &to, &exactly).await {
             // Only whether the build is chosen can still differ
@@ -236,6 +246,7 @@ impl Servers {
             version: &to,
             core,
             build: build.as_deref(),
+            jar: choice.jar.as_deref(),
         };
         let staged = prepare(context, &server, &wanted, events).await?;
 
@@ -297,7 +308,7 @@ fn content_warnings(
     let fits = from_version == to_version
         && takes_all
         // Vanilla loaded none of it, so nothing tells whether it fits
-        && (from == to || from != ServerCore::Vanilla);
+        && (from == to || !matches!(from, ServerCore::Vanilla | ServerCore::Custom));
     let mut warnings = Vec::new();
     for name in ["mods", "plugins"] {
         let dir = server.join(name);
@@ -305,7 +316,8 @@ fn content_warnings(
         if files == 0 {
             continue;
         }
-        if to.content_dir() != Some(name) {
+        // Nothing tells what a jar of the user's own loads
+        if to != ServerCore::Custom && to.content_dir() != Some(name) {
             warnings.push(ChangeWarning::UnusedContent { dir, files });
         } else if !fits {
             warnings.push(ChangeWarning::ContentMayNotFit { dir, files });
@@ -341,7 +353,9 @@ fn dimension_warning(
         let inside = world.join(old);
         let joined = world.join("dimensions/minecraft").join(new);
         if !to.is_bukkit() {
-            if from.is_bukkit() && has_chunks(&sibling) {
+            // A jar of the user's own may have been made from Bukkit
+            let bukkit = from.is_bukkit() || (from == ServerCore::Custom && to != from);
+            if bukkit && has_chunks(&sibling) {
                 unseen.push(sibling);
             }
         } else if release_time < "2026" {
