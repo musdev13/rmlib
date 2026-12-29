@@ -234,14 +234,17 @@ final class RecipesView {
         } else {
             Book.Recipe r = item.made.get(page);
             String[] kind = KINDS.get(r.kind);
-            g.text(r.added ? tr("Added recipe", "Добавленный рецепт") : kind == null ? r.kind : tr(kind[1], kind[2]), x + 8, y + 27, r.added ? 0x9A4A00 : 0x404040, g.small);
+            // The name of the kind stops where the pager begins.
+            double room = w - 16;
             if (item.made.size() > 1) {
                 String n = page + 1 + "/" + item.made.size();
                 double nw = Math.max(24, g.wide(n, g.small) + 4), px = x + w - 8 - 12 - nw - 12;
+                room = px - x - 11;
                 arrow(g, px, y + 24, "<", -1);
                 g.text(n, px + 12 + (nw - g.wide(n, g.small)) / 2, y + 27, 0x404040, g.small);
                 arrow(g, px + 12 + nw, y + 24, ">", 1);
             }
+            g.text(fit(g, r.added ? tr("Added recipe", "Добавленный рецепт") : kind == null ? r.kind : tr(kind[1], kind[2]), room), x + 8, y + 27, r.added ? 0x9A4A00 : 0x404040, g.small);
             boolean grid = r.kind.equals("crafting") || r.kind.equals("shapeless");
             int cw = grid ? 3 : r.w, ch = grid ? 3 : r.h, left = x + (w - cw * CELL - 58) / 2, cy = gy + (3 - ch) * CELL / 2;
             for (int i = 0; i < cw * ch; i++) slot(g, left + i % cw * CELL, cy + i / cw * CELL, i % cw < r.w && i / cw < r.h ? r.cells[i / cw * r.w + i % cw] : null,

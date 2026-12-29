@@ -175,7 +175,7 @@ final class Commands {
         return "enchant " + to + " " + id(enchantment) + " " + number(level, 1, 255);
     }
 
-    static String particle(int v, String name, String x, String y, String z, String spread, String count) throws ItemData.Problem {
+    static String particle(int v, String name, String x, String y, String z, String spread, String speed, String count) throws ItemData.Problem {
         String d;
         try {
             double s = Double.parseDouble(spread.trim());
@@ -184,7 +184,17 @@ final class Commands {
         } catch (NumberFormatException e) {
             throw new ItemData.Problem("Spread must be a number from 0 to 100", "Разброс: число от 0 до 100");
         }
-        return "particle " + id(name) + " " + coordinate(x) + " " + coordinate(y) + " " + coordinate(z) + " " + d + " " + d + " " + d + " 0.02 " + number(count, 1, 1000);
+        return "particle " + id(name) + " " + coordinate(x) + " " + coordinate(y) + " " + coordinate(z) + " " + d + " " + d + " " + d + " " + speed(speed) + " " + number(count, 1, 1000);
+    }
+
+    static String speed(String typed) throws ItemData.Problem {
+        try {
+            double s = Double.parseDouble(typed.trim());
+            if (s >= 0 && s <= 100) return typed.trim();
+        } catch (NumberFormatException e) {
+            // Said below.
+        }
+        throw new ItemData.Problem("Speed must be a number from 0 to 100", "Скорость: число от 0 до 100");
     }
 
     static String setblock(int v, String x, String y, String z, String block, String data) throws ItemData.Problem {

@@ -44,6 +44,10 @@ Kits and points are kept in `.rml-menu` in the game's folder (`Store`). A kit go
 by shape the player's position, a server's address and, before 1.3, the world's clock. A tab that cannot work in the
 running version is not shown.
 
+The particle generator's "Preview" shows the particle in the client's world only (`Particles`): the world's method is
+found by its shape, and since 1.13 the particle objects are read from the class that registers them. The menu is not
+drawn for three seconds. Where something is not found, the button goes off.
+
 ## Files and Config
 
 `Disk` and `TextFile` hold every write to the disk: nothing is deleted for good (it goes to `.rml-trash` in the game's

@@ -53,7 +53,21 @@ final class Ui extends Canvas {
         my = y / scale;
     }
 
+    /** While this runs the menu is not drawn, so that the world is seen. */
+    private long hiddenUntil, nextBurst;
+    private Runnable meanwhile;
+
+    void hide(long ms, Runnable burst) {
+        hiddenUntil = System.currentTimeMillis() + ms;
+        nextBurst = 0;
+        meanwhile = burst;
+    }
+
     void click() {
+        if (System.currentTimeMillis() < hiddenUntil) {
+            hiddenUntil = 0;
+            return;
+        }
         for (int i = zones.size() - 1; i >= 0; i--) {
             Zone z = zones.get(i);
             if (!over(z.x, z.y, z.w, z.h)) continue;
@@ -76,6 +90,10 @@ final class Ui extends Canvas {
 
     /** Esc. @return false if there is nothing to leave and the menu is to close */
     boolean escape() {
+        if (System.currentTimeMillis() < hiddenUntil) {
+            hiddenUntil = 0;
+            return true;
+        }
         if (section == CONFIG) {
             config.cancel();
             return true;
@@ -130,6 +148,7 @@ final class Ui extends Canvas {
         dragged = null;
         drag = null;
         toast = null;
+        hiddenUntil = 0;
         if (section == FILES) files.open();
         item.target(-1);
         inventory.open();
@@ -209,6 +228,18 @@ final class Ui extends Canvas {
         zones = new ArrayList<>();
         recipes.refresh(this);
         item.poll();
+        long now = System.currentTimeMillis();
+        if (now < hiddenUntil) {
+            // A few bursts: many particles live for less than the time shown.
+            if (now >= nextBurst && now < hiddenUntil - 700) {
+                nextBurst = now + 500;
+                meanwhile.run();
+            }
+            String t = RecipesView.tr("Preview: Esc or a click to return", "Показ: Esc или щелчок — назад");
+            rect(4, 4, wide(t, small) + 8, 13, 0x100010, 200);
+            text(t, 8, 7, 0xFFFFFF, small);
+            return end();
+        }
         // A tab that stopped working, for example on leaving a world, gives way to the first.
         if (page() != null && !page().available()) select(0);
         if (dragged != null) dragged.point(this, mx, my, true);
