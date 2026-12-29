@@ -8,8 +8,7 @@ import java.util.List;
 final class Ui extends Canvas {
     private static final int W = 384, H = 228, EDGE = 8, STRIP = 32, TAB = 28;
     /** Picture, English and Russian title. */
-    static final String[][] SECTIONS = {{"recipes", "Recipes", "Рецепты"}, {"inventory", "Inventory", "Инвентарь"}, {"tag", "Item", "Предмет"}, {"config", "Plugin settings", "Настройки плагинов"}, {"files", "Files", "Файлы"},
-        {"guides", "Guides", "Справочники"}};
+    static final String[][] SECTIONS = {{"recipes", "Recipes", "Рецепты"}, {"inventory", "Inventory", "Инвентарь"}, {"tag", "Item", "Предмет"}, {"config", "Plugin settings", "Настройки плагинов"}, {"files", "Files", "Файлы"}};
 
     private static final class Zone {
         double x, y, w, h;
@@ -211,13 +210,9 @@ final class Ui extends Canvas {
         } else if (section == CONFIG) {
             config.draw(this, wx, wy, ww, wh);
             config.strip(this, wx, wy + wh + 5, ww);
-        } else if (section == FILES) {
+        } else {
             files.draw(this, wx, wy, ww, wh);
             files.strip(this, wx, wy + wh + 5, ww);
-        } else {
-            String t = RecipesView.tr("Not ready yet", "Раздел ещё не готов");
-            int size = wide(t, scale) <= ww ? scale : small;
-            text(t, x + (pw - wide(t, size)) / 2, wy + wh / 2, 0xD8D8D8, size);
         }
 
         if (toast != null && System.currentTimeMillis() < toastUntil) {
