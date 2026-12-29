@@ -6,10 +6,10 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.WeakHashMap;
 
 /**
  * Item stacks of 1.20.5 and later, read and made by the game's own codec into its tags. The names of the serialization
@@ -25,7 +25,8 @@ final class ItemCodec {
     /** The tag class that keeps named tags, and the empty stack. */
     final Class<?> compound;
     final Object empty;
-    private final Map<Object, Object[]> known = new WeakHashMap<>();
+    /** By identity: the client's and the server's player are equal to each other by the entity's number. */
+    private final Map<Object, Object[]> known = new IdentityHashMap<>();
 
     ItemCodec(Class<?> stack, List<Class<?>> classes) throws Exception {
         this.stack = stack;
@@ -98,6 +99,7 @@ final class ItemCodec {
                             unwrap(encode.invoke(c, with, empty));
                             if (stack.isInstance(s) && String.valueOf(back).contains("count:5")) {
                                 found = new Object[] {c, with};
+                                if (known.size() > 8) known.clear();
                                 known.put(player, found);
                                 return found;
                             }
