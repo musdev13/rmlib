@@ -59,6 +59,7 @@ final class InventoryView {
             try {
                 for (int i = 0; i < Slots.COUNT; i++) slots[i] = game.get(i);
                 if (chosen < 0) pick(game.slot());
+                else if (g.focus != amount) amount.set(slots[chosen] == null ? "" : "" + ItemData.count(slots[chosen]));
             } catch (Exception e) {
                 item.problem(e);
             }
@@ -139,6 +140,7 @@ final class InventoryView {
     }
 
     private void click(int i) {
+        ui.focus = null;
         if (moving >= 0 && moving != i) {
             int from = moving;
             moving = -1;
@@ -205,7 +207,7 @@ final class InventoryView {
         g.rect(x, y, w, 13, 0);
         g.rect(x + 1, y + 1, w - 2, 11, off ? 0x3A3A3A : on ? 0x8F7A30 : over ? 0x7F88BF : 0x6F6F6F);
         g.text(RecipesView.fit(g, t, w - 8), x + 5, y + 6.5 - 3.5 * g.small / g.scale, off ? 0x777777 : 0xFFFFFF, g.small);
-        if (off) g.zone(x, y, w, 13, () -> item.say(BAD, why), why.isEmpty() ? new String[0][] : wrap(why));
+        if (off) g.zone(x, y, w, 13, why.isEmpty() ? null : () -> item.say(BAD, why), why.isEmpty() ? new String[0][] : wrap(why));
         else g.zone(x, y, w, 13, click);
     }
 
