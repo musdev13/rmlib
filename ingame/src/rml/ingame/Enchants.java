@@ -51,7 +51,7 @@ final class Enchants {
     }
 
     /** The highest level this version keeps: it reads at most 255 since 1.13, and stores a short before. */
-    static int most(ItemData.Kind kind) { return kind == ItemData.Kind.MODERN ? 255 : Short.MAX_VALUE; }
+    static int most(ItemData.Kind kind) { return kind.flat() ? 255 : Short.MAX_VALUE; }
 
     static void set(ItemData.Kind kind, Map<String, Object> item, Map<String, Integer> chosen) throws ItemData.Problem {
         StringBuilder b = new StringBuilder();

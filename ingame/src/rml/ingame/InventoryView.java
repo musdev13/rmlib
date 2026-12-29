@@ -79,7 +79,7 @@ final class InventoryView {
         Book b = recipes.data.book;
         if (b == null || m == null) return null;
         String id = ItemData.id(m);
-        int d = item.game.kind() == ItemData.Kind.MODERN ? 0 : ItemData.damage(item.game.kind(), m);
+        int d = item.game.kind().flat() ? 0 : ItemData.damage(item.game.kind(), m);
         Book.Item i = d == 0 ? null : b.items.get(id + ":" + d);
         return i != null ? i : b.items.get(id);
     }

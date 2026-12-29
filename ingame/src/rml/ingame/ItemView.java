@@ -256,8 +256,8 @@ final class ItemView {
 
     private Slots.Way way(Map<String, Object> item) throws Exception {
         Boolean replace = null;
-        if (!local && game.kind() == ItemData.Kind.MODERN) replace = Boolean.TRUE.equals(game.may("item")) || Boolean.TRUE.equals(game.may("replaceitem"));
-        return Slots.way(game.kind(), local, creative(), replace, item == null || item.get("id") instanceof String);
+        if (!local && game.kind().flat()) replace = Boolean.TRUE.equals(game.may("item")) || Boolean.TRUE.equals(game.may("replaceitem"));
+        return Slots.way(game.kind(), local, creative(), replace, (item == null || item.get("id") instanceof String) && (game.kind() != ItemData.Kind.MIDDLE || version() < 0 || version() >= Commands.V8));
     }
 
     /** Why these slots cannot be written here, or null. @param item what goes in or is taken out */
@@ -312,7 +312,7 @@ final class ItemView {
     }
 
     private String line(int slot, Map<String, Object> m) throws Exception {
-        String c = ItemData.command(game.kind(), game.kind() == ItemData.Kind.MODERN ? "@s" : game.player(), slot, m, game.kind() == ItemData.Kind.MODERN && Boolean.TRUE.equals(game.may("item")));
+        String c = ItemData.command(game.kind(), game.kind().flat() ? "@s" : game.player(), slot, m, game.kind().flat() && Boolean.TRUE.equals(game.may("item")));
         ItemData.sendable(c, game.longest());
         return c;
     }
@@ -392,7 +392,7 @@ final class ItemView {
             }
             before = held;
             hadBefore = game.have(ItemData.id(want));
-            String c = ItemData.command(game.kind(), game.kind() == ItemData.Kind.MODERN ? "@s" : game.player(), -1, draft);
+            String c = ItemData.command(game.kind(), game.kind().flat() ? "@s" : game.player(), -1, draft);
             ItemData.sendable(c, game.longest());
             send(c);
             byCommand = true;
@@ -409,7 +409,7 @@ final class ItemView {
         try {
             ItemData.check(draft);
             // Selectors came with 1.4; in the versions with item names in commands they are what people paste.
-            String to = game.kind() == ItemData.Kind.MODERN ? "@s" : draft.get("id") instanceof String ? "@p" : game.player();
+            String to = game.kind().flat() ? "@s" : draft.get("id") instanceof String ? "@p" : game.player();
             String c = "/" + ItemData.command(game.kind(), to, -1, draft);
             Input.current.copy(c);
             say(GOOD, tr("Copied: ", "Скопировано: ") + c);
@@ -513,7 +513,7 @@ final class ItemView {
         remember(count);
         ItemData.Kind k = game.kind();
         Map<String, Object> d = copy(draft);
-        d.put("Count", new Snbt.Num(Math.max(1, Math.min(Math.max(game.maxStack(d), by > 0 ? ItemData.count(d) : 64), ItemData.count(d) + by)), 'b'));
+        ItemData.count(d, Math.max(1, Math.min(Math.max(game.maxStack(d), by > 0 ? ItemData.count(d) : 64), ItemData.count(d) + by)));
         draft = d;
         fieldError = null;
         show(null);
@@ -645,7 +645,7 @@ final class ItemView {
         if (version >= 0) return version;
         int v = Version.running();
         if (v < 0 && game != null) {
-            if (game.kind() == ItemData.Kind.MODERN) v = Commands.FLAT;
+            if (game.kind().flat()) v = Commands.FLAT;
             else if (game.kind() == ItemData.Kind.OLD) v = has("379") ? Version.of(1, 0, 0) : 0;
             // Since 1.8 a stack is saved with the text id.
             else if (has("minecraft:stone")) v = stoneByName() ? Commands.V8 : Version.of(1, 7, 2);
@@ -767,7 +767,7 @@ final class ItemView {
         Book b = recipes.data.book;
         if (b == null || draft == null) return null;
         String id = ItemData.id(draft);
-        int d = game.kind() == ItemData.Kind.MODERN ? 0 : ItemData.damage(game.kind(), draft);
+        int d = game.kind().flat() ? 0 : ItemData.damage(game.kind(), draft);
         Book.Item i = d == 0 ? null : b.items.get(id + ":" + d);
         return i != null ? i : b.items.get(id);
     }
@@ -884,7 +884,7 @@ final class ItemView {
         field(g, count, x + 6, fy + 9, half - 30, null);
         textButton(g, "-", x + 6 + half - 28, fy + 9, 13, false, () -> step(-1));
         textButton(g, "+", x + 6 + half - 14, fy + 9, 13, false, () -> step(1));
-        label(g, k == ItemData.Kind.MODERN ? tr("Damage", "Износ") : tr("Damage or variant", "Износ или вариант"), x + 12 + half, fy);
+        label(g, k.flat() ? tr("Damage", "Износ") : tr("Damage or variant", "Износ или вариант"), x + 12 + half, fy);
         field(g, damage, x + 12 + half, fy + 9, half, null);
         if (k == ItemData.Kind.OLD) {
             note(g, tr("Items of this version have nothing else to change.", "Больше у предметов этой версии менять нечего."), x + 6, fy + 32, in);

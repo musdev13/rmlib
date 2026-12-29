@@ -111,7 +111,7 @@ final class KitsView extends Page {
     private Book.Item entry(Map<String, Object> m) {
         Book b = recipes.data.book;
         if (b == null) return null;
-        int d = item.game.kind() == ItemData.Kind.MODERN ? 0 : ItemData.damage(item.game.kind(), m);
+        int d = item.game.kind().flat() ? 0 : ItemData.damage(item.game.kind(), m);
         Book.Item i = d == 0 ? null : b.items.get(ItemData.id(m) + ":" + d);
         return i != null ? i : b.items.get(ItemData.id(m));
     }

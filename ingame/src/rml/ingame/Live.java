@@ -472,7 +472,8 @@ final class Live {
             if (r == null) continue;
             for (Class<?> c = r.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
                 for (Method m : methods(c, false, Object.class)) {
-                    if (m.getReturnType() != Object.class) continue;
+                    // 1.7 declares the name as a String, later versions as any object.
+                    if (m.getReturnType() != Object.class && m.getReturnType() != String.class) continue;
                     try {
                         Object n = m.invoke(r, someItem);
                         if (n == null || n == someItem || !n.toString().matches("[a-z0-9_.-]+:[a-z0-9_./-]+")) continue;

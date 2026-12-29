@@ -34,11 +34,16 @@ abstract class Adapter implements GameState {
 
     final Class<?> game, base, stack;
     final Field instance, player, inventory, chosen, main;
+    /** The game's object where no static field holds it (Alpha). */
+    private final Object running;
     private final Executable make;
     private final Method write;
     private final Tags tags;
+    /** Since 1.20.5 items have components and are read and made by the game's codec. */
+    private final ItemCodec codec;
     /** The other arrays of the inventory; null if the version has none. */
     private Field armour, offhand;
+    private Equipment worn4;
     private boolean sought;
     private Method wear;
     private boolean wearSought;
@@ -59,7 +64,9 @@ abstract class Adapter implements GameState {
                 if (!Modifier.isStatic(f.getModifiers())) mine.add(f);
                 else if (f.getType() == c) own = f;
             }
-            if (own == null || mine.size() < 40) continue;
+            if (mine.size() < 40 || own == null && !Runnable.class.isAssignableFrom(c)) continue;
+            Object running = own == null ? running(c) : null;
+            if (own == null && running == null) continue;
             Field server = null, player = null, inventory = null;
             for (Field f : mine) {
                 for (Class<?> t = f.getType(); t != null && Live.isGame(t); t = t.getSuperclass()) {
@@ -69,11 +76,30 @@ abstract class Adapter implements GameState {
                 }
             }
             if (inventory == null) continue;
-            if (server == null) return new Old(c, own, player, inventory, classes);
+            if (server == null) return new Old(c, own, running, player, inventory, classes);
+            if (own == null) continue;
             Field tree = commandTree(player);
+            if (tree == null && Version.running() >= Commands.COMPONENTS) tree = sending(player);
             return tree != null ? new Modern(c, own, player, inventory, classes, server, tree) : new Middle(c, own, player, inventory, classes, server);
         }
         throw new IOException("the player was not found");
+    }
+
+    /** The object of the class that a thread was made to run. */
+    private static Object running(Class<?> c) throws ReflectiveOperationException {
+        Field target = null;
+        for (Field f : Thread.class.getDeclaredFields()) if (f.getName().equals("target")) target = f;
+        if (target == null) return null;
+        try {
+            target.setAccessible(true);
+        } catch (RuntimeException e) {
+            return null;
+        }
+        for (Thread t : Thread.getAllStackTraces().keySet()) {
+            Object o = target.get(t);
+            if (c.isInstance(o)) return o;
+        }
+        return null;
     }
 
     private static boolean isInventory(Class<?> c, Class<?> owner) {
@@ -86,12 +112,35 @@ abstract class Adapter implements GameState {
             if (t.isArray() ? Live.isGame(t.getComponentType()) : Live.isGame(t) && List.class.isAssignableFrom(t)) stacks++;
             back |= t != Object.class && t.isAssignableFrom(owner) && Live.isGame(t);
         }
-        return stacks >= 2 && back && slot;
+        if (stacks >= 2 && back && slot) return true;
+        // Since 1.21.5 the armour and the other hand are apart from the one list, and the slot is private.
+        if (stacks != 1 || !back) return false;
+        boolean number = false;
+        for (Field f : fields(c)) number |= f.getType() == int.class;
+        for (Field f : fields(c)) if (number && equipmentMap(f.getType()) != null) return true;
+        return false;
     }
+
+    private static Field equipmentMap(Class<?> c) {
+        if (!isGame(c) || c.isEnum() || c.isInterface()) return null;
+        List<Field> f = fields(c);
+        return f.size() == 1 && f.get(0).getType() == java.util.EnumMap.class ? f.get(0) : null;
+    }
+
+    private static boolean isGame(Class<?> c) { return Live.isGame(c); }
 
     /** The player's field whose object holds the tree of commands that the server sent. */
     private static Field commandTree(Field player) {
         for (Field f : fields(player.getType())) if (Live.isGame(f.getType()) && dispatcher(f.getType()) != null) return f;
+        return null;
+    }
+
+    /** Where the client keeps no tree of commands (26.x): the player's field whose object sends them. */
+    private static Field sending(Field player) {
+        for (Field f : fields(player.getType())) {
+            if (!Live.isGame(f.getType())) continue;
+            for (Method m : f.getType().getDeclaredMethods()) if (m.getName().equals("sendCommand")) return f;
+        }
         return null;
     }
 
@@ -100,12 +149,13 @@ abstract class Adapter implements GameState {
         return null;
     }
 
-    Adapter(Class<?> game, Field instance, Field player, Field inventory, List<Class<?>> classes) throws Exception {
+    Adapter(Class<?> game, Field instance, Object running, Field player, Field inventory, List<Class<?>> classes) throws Exception {
+        this.running = running;
         this.game = game;
         this.instance = instance;
         this.player = player;
         this.inventory = inventory;
-        instance.setAccessible(true);
+        if (instance != null) instance.setAccessible(true);
         base = inventory.getDeclaringClass();
         Hooks.debug("item: game " + game.getName() + ", player " + player + ", inventory " + inventory);
         Field slot = null, first = null;
@@ -114,12 +164,21 @@ abstract class Adapter implements GameState {
             if (slot == null && t == int.class && Modifier.isPublic(f.getModifiers())) slot = f;
             if (first == null && (t.isArray() && Live.isGame(t.getComponentType()) || Live.isGame(t) && List.class.isAssignableFrom(t))) first = f;
         }
+        for (Field f : fields(inventory.getType())) if (slot == null && f.getType() == int.class) slot = f;
         if (slot == null) throw new IOException("the chosen slot was not found");
         chosen = slot;
         main = first;
         stack = first.getType().isArray() ? first.getType().getComponentType() : first.getGenericType() instanceof ParameterizedType
                 && ((ParameterizedType) first.getGenericType()).getActualTypeArguments()[0] instanceof Class ? (Class<?>) ((ParameterizedType) first.getGenericType()).getActualTypeArguments()[0] : null;
         if (stack == null) throw new IOException("the item stack class was not found");
+        if (Version.running() >= Commands.COMPONENTS) {
+            codec = new ItemCodec(stack, classes);
+            write = null;
+            make = null;
+            tags = new Tags(codec.compound, classes);
+            return;
+        }
+        codec = null;
         Method save = null;
         Executable load = null;
         for (Method m : stack.getDeclaredMethods()) {
@@ -177,9 +236,35 @@ abstract class Adapter implements GameState {
         return null;
     }
 
+    /** The equipment of 1.21.5 and later as the armour's array of four and the other hand's of one. */
+    private final class Equipment {
+        private final Field holder, map;
+        private final Object[] kinds = new Object[5];
+
+        Equipment(Field holder, Field map) throws IOException {
+            this.holder = holder;
+            this.map = map;
+            Class<?> key = (Class<?>) ((ParameterizedType) map.getGenericType()).getActualTypeArguments()[0];
+            String[] names = {"FEET", "LEGS", "CHEST", "HEAD", "OFFHAND"};
+            for (Object e : key.getEnumConstants()) for (int i = 0; i < 5; i++) if (((Enum<?>) e).name().equals(names[i])) kinds[i] = e;
+            for (Object k : kinds) if (k == null) throw new IOException("the equipment slots were not found");
+        }
+
+        @SuppressWarnings("unchecked")
+        List<Object> of(Object inventory, boolean hand) throws ReflectiveOperationException {
+            final Map<Object, Object> m = (Map<Object, Object>) map.get(holder.get(inventory));
+            final int from = hand ? 4 : 0;
+            return new java.util.AbstractList<Object>() {
+                @Override public int size() { return from == 4 ? 1 : 4; }
+                @Override public Object get(int i) { return m.getOrDefault(kinds[from + i], codec.empty); }
+                @Override public Object set(int i, Object s) { return m.put(kinds[from + i], s); }
+            };
+        }
+    }
+
     // Reading
 
-    final Object mc() throws ReflectiveOperationException { return instance.get(null); }
+    final Object mc() throws ReflectiveOperationException { return instance == null ? running : instance.get(null); }
 
     final Object me() throws ReflectiveOperationException {
         Object g = mc();
@@ -201,9 +286,16 @@ abstract class Adapter implements GameState {
         else ((Object[]) stacks)[i] = stack;
     }
 
-    private Map<String, Object> read(Object s) throws Exception {
-        if (s == null) return null;
-        Map<String, Object> m = Json.map(tags.read(write.invoke(s, tags.compound())));
+    private Map<String, Object> read(Object player, Object s) throws Exception {
+        if (s == null || codec != null && s == codec.empty) return null;
+        Map<String, Object> m = Json.map(tags.read(codec != null ? codec.encode(player, s) : write.invoke(s, tags.compound())));
+        // A count of one may be left out.
+        if (codec != null && m != null && m.containsKey("id") && !m.containsKey("count")) m.put("count", new Snbt.Num(1, 'i'));
+        if (names == null && m != null) names = names(s);
+        if (names != null && m != null && m.get("id") instanceof Snbt.Num) {
+            String name = names.name((int) ((Snbt.Num) m.get("id")).whole());
+            if (name != null) m.put("id", name);
+        }
         return m == null || ItemData.count(m) <= 0 || ItemData.id(m).isEmpty() || ItemData.id(m).equals("minecraft:air") ? null : m;
     }
 
@@ -226,42 +318,49 @@ abstract class Adapter implements GameState {
                 if (n == 4 && armour == null) armour = f;
                 if (n == 1 && offhand == null) offhand = f;
             }
+            for (Field f : fields(inventory.getType())) {
+                Field map = armour == null ? equipmentMap(f.getType()) : null;
+                Object v = map == null ? null : f.get(own);
+                if (v != null) worn4 = new Equipment(f, map);
+            }
             sought = true;
             Hooks.debug("item: armour " + armour + ", other hand " + offhand);
-        } catch (ReflectiveOperationException e) {
+        } catch (ReflectiveOperationException | IOException e) {
             throw new IllegalStateException(e);
         }
     }
 
     @Override public boolean has(int slot) {
         others();
-        return slot >= 0 && (slot < Slots.ARMOUR || (slot == Slots.OFFHAND ? offhand != null : slot < Slots.OFFHAND && armour != null));
+        return slot >= 0 && (slot < Slots.ARMOUR || slot <= Slots.OFFHAND && worn4 != null || (slot == Slots.OFFHAND ? offhand != null : slot < Slots.OFFHAND && armour != null));
     }
 
     final Object array(Object player, int slot) throws ReflectiveOperationException {
+        if (slot >= Slots.ARMOUR && worn4 != null) return worn4.of(inventory.get(player), slot == Slots.OFFHAND);
         return (slot < Slots.ARMOUR ? main : slot == Slots.OFFHAND ? offhand : armour).get(inventory.get(player));
     }
 
     static int index(int slot) { return slot < Slots.ARMOUR ? slot : slot == Slots.OFFHAND ? 0 : slot - Slots.ARMOUR; }
 
-    @Override public Map<String, Object> get(int slot) throws Exception { return has(slot) ? read(at(array(me(), slot), index(slot))) : null; }
+    @Override public Map<String, Object> get(int slot) throws Exception { return has(slot) ? read(me(), at(array(me(), slot), index(slot))) : null; }
 
     final Change.Stacks stacksOf(final Object player) {
         return new Change.Stacks() {
             @Override public Object raw(int slot) throws Exception { return at(array(player, slot), index(slot)); }
-            @Override public Map<String, Object> read(Object s) throws Exception { return Adapter.this.read(s); }
-            @Override public Object make(Map<String, Object> data) throws Exception { return data == null ? nothing() : build(data); }
+            @Override public Map<String, Object> read(Object s) throws Exception { return Adapter.this.read(player, s); }
+            @Override public Object make(Map<String, Object> data) throws Exception { return data == null ? nothing() : build(player, data); }
             @Override public void put(int slot, Object s) throws Exception { Adapter.put(array(player, slot), index(slot), s); }
         };
     }
 
     /** Where stacks are in arrays, an empty slot is null; lists since 1.11 take an empty stack instead. */
     private Object nothing() throws Exception {
+        if (codec != null) return codec.empty;
         if (!List.class.isAssignableFrom(main.getType())) return null;
         Map<String, Object> m = ItemData.create(kind(), "minecraft:air");
         m.put("Count", new Snbt.Num(0, 'b'));
         Object tag = tags.write(m);
-        return make instanceof Constructor ? ((Constructor<?>) make).newInstance(tag) : ((Method) make).invoke(null, tag);
+        return make(tag);
     }
 
     /** Runs a change here and marks it done, whatever happens. */
@@ -285,7 +384,7 @@ abstract class Adapter implements GameState {
             if (!wearSought) {
                 wearSought = true;
                 Object diamond = sample("278", "minecraft:diamond_pickaxe"), iron = sample("257", "minecraft:iron_pickaxe");
-                for (Method m : stack.getDeclaredMethods()) {
+                for (Method m : numbers()) {
                     if (wear != null || diamond == null || iron == null || Modifier.isStatic(m.getModifiers()) || m.getReturnType() != int.class || m.getParameterTypes().length != 0) continue;
                     m.setAccessible(true);
                     if ((Integer) m.invoke(diamond) == 1561 && (Integer) m.invoke(iron) == 250) wear = m;
@@ -302,6 +401,9 @@ abstract class Adapter implements GameState {
         }
     }
 
+    /** Since 1.20.5 these two may come from an interface of the stack. */
+    private Method[] numbers() { return codec != null ? stack.getMethods() : stack.getDeclaredMethods(); }
+
     private Method size;
     private boolean sizeSought;
     private final Map<String, Integer> sizes = new HashMap<>();
@@ -312,7 +414,7 @@ abstract class Adapter implements GameState {
             if (!sizeSought) {
                 sizeSought = true;
                 Object stone = sample("1", "minecraft:stone"), pick = sample("278", "minecraft:diamond_pickaxe"), ball = sample("332", "minecraft:snowball");
-                for (Method m : stack.getDeclaredMethods()) {
+                for (Method m : numbers()) {
                     if (size != null || stone == null || pick == null || ball == null || Modifier.isStatic(m.getModifiers()) || m.getReturnType() != int.class || m.getParameterTypes().length != 0) continue;
                     m.setAccessible(true);
                     if ((Integer) m.invoke(stone) == 64 && (Integer) m.invoke(pick) == 1 && (Integer) m.invoke(ball) == 16) size = m;
@@ -344,7 +446,7 @@ abstract class Adapter implements GameState {
         Object s = stacks(me());
         int n = 0;
         for (int i = 0; i < (s instanceof List ? ((List<?>) s).size() : ((Object[]) s).length); i++) {
-            Map<String, Object> m = read(at(s, i));
+            Map<String, Object> m = read(me(), at(s, i));
             if (m != null && ItemData.id(m).equals(id)) n += ItemData.count(m);
         }
         return n;
@@ -385,19 +487,112 @@ abstract class Adapter implements GameState {
     // Making
 
     /** A new stack, checked: a stack of an item the game does not have would crash it. */
-    final Object build(Map<String, Object> item) throws Exception {
+    final Object build(Map<String, Object> item) throws Exception { return build(me(), item); }
+
+    private Object build(Object player, Map<String, Object> item) throws Exception {
         ItemData.check(item);
-        Object tag = tags.write(item), s;
+        Object tag = tags.write(numbered(item)), s;
         try {
-            s = make instanceof Constructor ? ((Constructor<?>) make).newInstance(tag) : ((Method) make).invoke(null, tag);
+            s = codec != null ? codec.decode(player, tag) : make(tag);
         } catch (java.lang.reflect.InvocationTargetException e) {
             Hooks.debug("the game rejects " + Snbt.line(item) + ": " + e.getCause());
             throw new ItemData.Problem("The game does not accept this data", "Игра не принимает эти данные");
         }
-        Map<String, Object> back = s == null || !known(s) ? null : read(s);
+        Map<String, Object> back = s == null || codec == null && !known(s) ? null : read(player, s);
         String id = ItemData.id(item);
+        if (names != null && id.matches("\\d+")) id = names.name(Integer.parseInt(id));
         if (back == null || !ItemData.id(back).equals(id) && !ItemData.id(back).equals("minecraft:" + id)) throw new ItemData.Problem("The game has no item " + id, "В игре нет предмета " + id);
         return s;
+    }
+
+    private Object make(Object tag) throws ReflectiveOperationException {
+        return make instanceof Constructor ? ((Constructor<?>) make).newInstance(tag) : ((Method) make).invoke(null, tag);
+    }
+
+    /** 1.7 saves stacks by number but knows its items by name, as its recipes and commands do. */
+    private static final class Names {
+        final Method byId, idOf, nameOf, byName;
+        final Object registry;
+
+        Names(Method byId, Method idOf, Method nameOf, Method byName, Object registry) {
+            this.byId = byId;
+            this.idOf = idOf;
+            this.nameOf = nameOf;
+            this.byName = byName;
+            this.registry = registry;
+        }
+
+        String name(int id) throws ReflectiveOperationException {
+            Object item = byId.invoke(null, id);
+            return item == null ? null : (String) nameOf.invoke(registry, item);
+        }
+    }
+
+    private Names names;
+
+    private Names names(Object some) {
+        int v = Version.running();
+        if (v < Version.of(1, 7, 0) || v >= Commands.V8) return null;
+        try {
+            for (Method get : stack.getDeclaredMethods()) {
+                Class<?> item = get.getReturnType();
+                if (Modifier.isStatic(get.getModifiers()) || get.getParameterTypes().length != 0 || !Live.isGame(item)) continue;
+                Method byId = null, idOf = null;
+                for (Method m : item.getDeclaredMethods()) {
+                    if (!Modifier.isStatic(m.getModifiers()) || m.getParameterTypes().length != 1) continue;
+                    if (m.getParameterTypes()[0] == int.class && m.getReturnType() == item) byId = m;
+                    if (m.getParameterTypes()[0] == item && m.getReturnType() == int.class) idOf = m;
+                }
+                if (byId == null || idOf == null) continue;
+                byId.setAccessible(true);
+                idOf.setAccessible(true);
+                Object stone = byId.invoke(null, 1);
+                for (Field f : declared(item)) {
+                    if (!Modifier.isStatic(f.getModifiers()) || !Live.isGame(f.getType())) continue;
+                    f.setAccessible(true);
+                    Object r = f.get(null);
+                    if (r == null) continue;
+                    Method nameOf = null, byName = null;
+                    for (Class<?> c = r.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+                        for (Method m : c.getDeclaredMethods()) {
+                            if (Modifier.isStatic(m.getModifiers()) || m.getParameterTypes().length != 1) continue;
+                            try {
+                                if (nameOf == null && m.getParameterTypes()[0] == Object.class && m.getReturnType() == String.class) {
+                                    m.setAccessible(true);
+                                    if ("minecraft:stone".equals(m.invoke(r, stone))) nameOf = m;
+                                } else if (byName == null && m.getParameterTypes()[0] == String.class && m.getReturnType() == Object.class) {
+                                    m.setAccessible(true);
+                                    if (m.invoke(r, "minecraft:stone") == stone) byName = m;
+                                }
+                            } catch (java.lang.reflect.InvocationTargetException e) {
+                                // Another method of the registry.
+                            }
+                        }
+                    }
+                    if (nameOf != null && byName != null) return new Names(byId, idOf, nameOf, byName, r);
+                }
+            }
+        } catch (ReflectiveOperationException e) {
+            Hooks.debug("item names: " + e);
+        }
+        return null;
+    }
+
+    /** The data as this version's stacks take it: in 1.7 with the number for a name. */
+    private Map<String, Object> numbered(Map<String, Object> m) throws Exception {
+        Object id = m.get("id");
+        if (names == null && Version.running() >= Version.of(1, 7, 0) && Version.running() < Commands.V8) {
+            // Before any stack was read: one of stone, made by number.
+            Map<String, Object> one = ItemData.create(ItemData.Kind.MIDDLE, "1");
+            names = names(make(tags.write(one)));
+        }
+        if (names == null || !(id instanceof String)) return m;
+        String name = ((String) id).indexOf(':') < 0 ? "minecraft:" + id : (String) id;
+        Object item = names.byName.invoke(names.registry, name);
+        if (item == null || !name.equals(names.nameOf.invoke(names.registry, item))) throw new ItemData.Problem("The game has no item " + id, "В игре нет предмета " + id);
+        Map<String, Object> copy = new java.util.LinkedHashMap<>(m);
+        copy.put("id", new Snbt.Num((int) names.idOf.invoke(null, item), 's'));
+        return copy;
     }
 
     /** Whether the number of a stack stands for an item: where items are numbers, a static table of 256 or more lists them. */
@@ -422,7 +617,7 @@ abstract class Adapter implements GameState {
         return true;
     }
 
-    @Override public Map<String, Object> normal(Map<String, Object> item) throws Exception { return read(build(item)); }
+    @Override public Map<String, Object> normal(Map<String, Object> item) throws Exception { return read(me(), build(item)); }
 
     @Override public int longest() throws Exception { return List.class.isAssignableFrom(main.getType()) ? 256 : 100; }
 
@@ -517,7 +712,7 @@ abstract class Adapter implements GameState {
 
     /** Up to 1.2.5: in singleplayer the only world is the client's, and there are no game modes the menu could use. */
     private static final class Old extends Adapter {
-        Old(Class<?> c, Field own, Field player, Field inventory, List<Class<?>> classes) throws Exception { super(c, own, player, inventory, classes); }
+        Old(Class<?> c, Field own, Object running, Field player, Field inventory, List<Class<?>> classes) throws Exception { super(c, own, running, player, inventory, classes); }
 
         @Override public ItemData.Kind kind() { return ItemData.Kind.OLD; }
         /** On a server the player is of a class derived from the usual one. */
@@ -541,7 +736,7 @@ abstract class Adapter implements GameState {
         private Method creative, may;
 
         Middle(Class<?> c, Field own, Field player, Field inventory, List<Class<?>> classes, Field server) throws Exception {
-            super(c, own, player, inventory, classes);
+            super(c, own, null, player, inventory, classes);
             this.server = server;
             // The controller has the game mode and sends the creative inventory's changes.
             for (Field f : fields(c)) {
@@ -602,7 +797,15 @@ abstract class Adapter implements GameState {
             for (Field f : fields(base)) {
                 Object v = f.getType().getName().equals("com.mojang.authlib.GameProfile") || f.getType() == String.class ? f.get(player) : null;
                 if (v == null || n != null) continue;
-                n = v instanceof String ? v : v.getClass().getMethod("getName").invoke(v);
+                if (v instanceof String) {
+                    n = v;
+                    continue;
+                }
+                try {
+                    n = v.getClass().getMethod("getName").invoke(v);
+                } catch (NoSuchMethodException e) {
+                    n = v.getClass().getMethod("name").invoke(v);
+                }
             }
             return (String) n;
         }
@@ -641,34 +844,126 @@ abstract class Adapter implements GameState {
                 final List<Field> lists = new ArrayList<>();
                 for (Field f : all(host.getClass())) if (List.class.isAssignableFrom(f.getType())) lists.add(f);
                 m.setAccessible(true);
-                m.invoke(host, Proxy.newProxyInstance(p[0].getClassLoader(), p, (self, called, args) -> {
-                    if (called.getDeclaringClass() == Object.class) return called.getName().equals("equals") ? (Object) (self == args[0]) : called.getName().equals("hashCode") ? (Object) 1 : "rml-ingame";
-                    for (Field f : lists) if (f.get(host) != null) ((List<?>) f.get(host)).remove(self);
-                    work.run();
-                    return null;
-                }));
+                m.invoke(host, once(p[0], host, lists, work));
                 return;
             }
-            throw new IOException("the server takes no work in this version");
+            // 1.7 has the list but no method that adds to it: the list is swapped for one with ours at its end.
+            Object[] ticked = ticked(c);
+            if (ticked == null) throw new IOException("the server takes no work in this version");
+            Field list = (Field) ticked[0];
+            List<Object> with = new ArrayList<>((List<?>) list.get(host));
+            with.add(once((Class<?>) ticked[1], host, Collections.singletonList(list), work));
+            list.set(host, with);
+        }
+
+        /** Something for the server to call each tick, which takes itself off the list the first time. */
+        private static Object once(Class<?> type, Object host, List<Field> lists, Runnable work) {
+            return Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[] {type}, (self, called, args) -> {
+                if (called.getDeclaringClass() == Object.class) return called.getName().equals("equals") ? (Object) (self == args[0]) : called.getName().equals("hashCode") ? (Object) 1 : "rml-ingame";
+                for (Field f : lists) if (f.get(host) != null) ((List<?>) f.get(host)).remove(self);
+                work.run();
+                return null;
+            });
+        }
+
+        /** The server's list whose elements it casts to an interface and calls, and that interface. */
+        private static Object[] ticked(final Class<?> c) throws Exception {
+            InputStream in = c.getClassLoader().getResourceAsStream(c.getName().replace('.', '/') + ".class");
+            if (in == null) return null;
+            final String[] found = new String[2];
+            try (InputStream i = in) {
+                new ClassReader(i).accept(new ClassVisitor(Opcodes.ASM9) {
+                    @Override public MethodVisitor visitMethod(int access, String name, String desc, String sig, String[] ex) {
+                        return new MethodVisitor(Opcodes.ASM9) {
+                            private String field, cast;
+                            private boolean got;
+                            @Override public void visitFieldInsn(int op, String owner, String n, String d) {
+                                if (op == Opcodes.GETFIELD && d.equals("Ljava/util/List;")) { field = n; got = false; cast = null; }
+                            }
+                            @Override public void visitMethodInsn(int op, String owner, String n, String d, boolean itf) {
+                                if (owner.equals("java/util/List") && n.equals("get")) got = true;
+                                else if (cast != null && itf && owner.equals(cast) && d.equals("()V")) { found[0] = field; found[1] = cast; }
+                                else if (!owner.equals("java/util/List")) got = false;
+                                cast = null;
+                            }
+                            @Override public void visitTypeInsn(int op, String t) { cast = op == Opcodes.CHECKCAST && got ? t : null; }
+                        };
+                    }
+                }, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+            }
+            if (found[0] == null) return null;
+            Field f = c.getDeclaredField(found[0]);
+            f.setAccessible(true);
+            Class<?> type = Class.forName(found[1].replace('/', '.'), false, c.getClassLoader());
+            return type.isInterface() && type.getMethods().length == 1 ? new Object[] {f, type} : null;
         }
     }
 
     /** 1.13 to 1.20.4: as before, but the server sends each player the tree of the commands open to them. */
     private static final class Modern extends Middle {
         private final Field connection, tree;
-        private final Method send;
+        private final Method send, run;
 
         Modern(Class<?> c, Field own, Field player, Field inventory, List<Class<?>> classes, Field server, Field connection) throws Exception {
             super(c, own, player, inventory, classes, server);
             this.connection = connection;
             tree = dispatcher(connection.getType());
             // Since 1.19 commands have a packet of their own; this method answers false for those that must be signed.
-            send = method(connection.getType(), boolean.class, String.class);
+            Method s = method(connection.getType(), boolean.class, String.class);
+            run = s == null ? sender(connection.getType()) : null;
+            send = s;
         }
 
-        @Override public ItemData.Kind kind() { return ItemData.Kind.MODERN; }
+        /** Of the methods (String) of the connection, the one that reads the line with the server's tree of commands. */
+        private static Method sender(Class<?> c) throws IOException {
+            for (Method m : c.getDeclaredMethods()) {
+                if (m.getName().equals("sendCommand") && m.getReturnType() == void.class && m.getParameterTypes().length == 1 && m.getParameterTypes()[0] == String.class) {
+                    m.setAccessible(true);
+                    return m;
+                }
+            }
+            InputStream in = c.getClassLoader().getResourceAsStream(c.getName().replace('.', '/') + ".class");
+            if (in == null) return null;
+            final Map<String, java.util.Set<String>> calls = new HashMap<>();
+            final java.util.Set<String> parsing = new java.util.HashSet<>();
+            try (InputStream i = in) {
+                final String self = c.getName().replace('.', '/');
+                new ClassReader(i).accept(new ClassVisitor(Opcodes.ASM9) {
+                    @Override public MethodVisitor visitMethod(int access, String name, String desc, String sig, String[] ex) {
+                        final String at = name + desc;
+                        final java.util.Set<String> to = new java.util.HashSet<>();
+                        calls.put(at, to);
+                        return new MethodVisitor(Opcodes.ASM9) {
+                            @Override public void visitMethodInsn(int op, String owner, String n, String d, boolean itf) {
+                                if (owner.equals(self)) to.add(n + d);
+                                if (owner.equals("com/mojang/brigadier/CommandDispatcher") && n.equals("parse")) parsing.add(at);
+                            }
+                        };
+                    }
+                }, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+            }
+            List<String> found = new ArrayList<>();
+            for (Map.Entry<String, java.util.Set<String>> e : calls.entrySet()) {
+                if (!e.getKey().endsWith("(Ljava/lang/String;)V")) continue;
+                boolean parses = parsing.contains(e.getKey());
+                for (String to : e.getValue()) parses |= parsing.contains(to);
+                if (parses) found.add(e.getKey().substring(0, e.getKey().indexOf('(')));
+            }
+            Hooks.debug("command methods " + found);
+            if (found.size() != 1) return null;
+            try {
+                Method m = c.getDeclaredMethod(found.get(0), String.class);
+                m.setAccessible(true);
+                return m;
+            } catch (NoSuchMethodException e) {
+                throw new IOException(e);
+            }
+        }
+
+        @Override public ItemData.Kind kind() { return Version.running() >= Commands.COMPONENTS ? ItemData.Kind.COMPONENT : ItemData.Kind.MODERN; }
 
         @Override public Boolean may(String command) throws Exception {
+            if (tree == null) return null;
             Object d = tree.get(connection.get(me())), root = d == null ? null : d.getClass().getMethod("getRoot").invoke(d);
             if (root == null || ((java.util.Collection<?>) root.getClass().getMethod("getChildren").invoke(root)).isEmpty()) return null;
             return root.getClass().getMethod("getChild", String.class).invoke(root, command) != null;
@@ -677,7 +972,8 @@ abstract class Adapter implements GameState {
         @Override public Object session() throws Exception { return local() ? null : connection.get(me()); }
 
         @Override public void command(String line) throws Exception {
-            if (send == null) super.command(line);
+            if (run != null) run.invoke(connection.get(me()), line);
+            else if (send == null) super.command(line);
             else if (!(Boolean) send.invoke(connection.get(me()), line)) throw new IOException("the game did not send the command");
         }
     }
