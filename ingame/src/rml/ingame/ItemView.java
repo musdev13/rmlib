@@ -68,6 +68,8 @@ final class ItemView {
 
     void open() {
         nextRead = 0;
+        // As in the recipes, the first letter replaces the search kept from last time.
+        search.selectAll();
         if (looking || game != null) return;
         looking = true;
         recipes.data.later(() -> {

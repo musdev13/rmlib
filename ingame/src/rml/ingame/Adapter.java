@@ -72,13 +72,14 @@ abstract class Adapter implements GameState {
     private static boolean isInventory(Class<?> c, Class<?> owner) {
         if (!Live.isGame(c) || c.isInterface()) return false;
         int stacks = 0;
-        boolean back = false;
+        boolean back = false, slot = false;
         for (Field f : fields(c)) {
             Class<?> t = f.getType();
+            slot |= t == int.class && Modifier.isPublic(f.getModifiers());
             if (t.isArray() ? Live.isGame(t.getComponentType()) : Live.isGame(t) && List.class.isAssignableFrom(t)) stacks++;
             back |= t != Object.class && t.isAssignableFrom(owner) && Live.isGame(t);
         }
-        return stacks >= 2 && back;
+        return stacks >= 2 && back && slot;
     }
 
     /** The player's field whose object holds the tree of commands that the server sent. */
@@ -99,6 +100,7 @@ abstract class Adapter implements GameState {
         this.inventory = inventory;
         instance.setAccessible(true);
         base = inventory.getDeclaringClass();
+        Hooks.debug("item: game " + game.getName() + ", player " + player + ", inventory " + inventory);
         Field slot = null, first = null;
         for (Field f : fields(inventory.getType())) {
             Class<?> t = f.getType();
