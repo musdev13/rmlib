@@ -237,14 +237,14 @@ final class ItemView {
         refused = true;
         refusal = line;
         nextRead = 0;
-        say(BAD, line == null ? tr("The server did not answer: it seems you may not give items", "Сервер не ответил: похоже, у вас нет прав выдавать предметы") : tr("The server refused: ", "Сервер отказал: ") + line);
+        say(BAD, line == null ? Rights.unheeded(Recipes.russian) : tr("The server refused: ", "Сервер отказал: ") + line);
     }
 
     /** Why nothing can be changed, or null. */
     String forbidden() {
         if (rights != Rights.NO) return null;
         if (refused) return tr("The server refused; editing is off until you join again", "Сервер отказал; правка выключена до следующего входа") + (refusal == null ? "" : ": " + refusal);
-        return tr("You have no rights here: only operators edit and give items. Recipes work for everyone.", "Нет прав: менять и выдавать предметы могут только операторы. Рецепты доступны всем.");
+        return Rights.denied(Recipes.russian);
     }
 
     private boolean locked() { return rights == Rights.NO || busy(); }
