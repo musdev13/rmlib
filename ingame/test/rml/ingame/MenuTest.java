@@ -12,6 +12,38 @@ final class MenuTest {
     static void run() throws Exception {
         commands();
         brewing();
+        kits();
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void kits() throws Exception {
+        java.util.Map<String, Object>[] inv = (java.util.Map<String, Object>[]) new java.util.Map<?, ?>[Slots.COUNT];
+        inv[0] = ItemData.create(ItemData.Kind.MIDDLE, "minecraft:stone");
+        inv[1] = ItemData.create(ItemData.Kind.MIDDLE, "minecraft:dirt");
+        inv[Slots.ARMOUR + 3] = ItemData.create(ItemData.Kind.MIDDLE, "minecraft:diamond_helmet");
+        java.nio.file.Path dir = java.nio.file.Files.createTempDirectory("kits");
+        Store s = new Store(dir.resolve("m").resolve("kits.snbt"));
+        same("no kits yet", 0, s.load().size());
+        s.save(Arrays.asList(Kits.make("a \"b\" я", ItemData.Kind.MIDDLE, inv, i -> i != 1)));
+        java.util.Map<String, Object> kit = s.load().get(0);
+        same("kit name", "a \"b\" я", kit.get("name"));
+        java.util.Map<String, Object>[] back = Kits.slots(kit);
+        same("kit keeps the stack", Snbt.line(inv[0]), Snbt.line(back[0]));
+        same("unchosen slot left out", null, back[1]);
+        Kits.Plan p = Kits.plan(back, i -> i != 0 && i != 2);
+        same("taken slot: another free one", "[39, 1]", p.slots);
+        Kits.Plan full = Kits.plan(back, i -> i == 5);
+        same("never a taken slot", "[5] 1", full.slots + " " + full.unfit.size());
+        same("nothing free", "[] 2", Kits.plan(back, i -> false).slots + " " + Kits.plan(back, i -> false).unfit.size());
+        java.nio.file.Files.write(s.file, "{broken".getBytes("UTF-8"));
+        String said = "";
+        try {
+            s.load();
+        } catch (ItemData.Problem e) {
+            said = "refused";
+        }
+        same("a broken file is refused", "refused", said);
+        same("and keeps a copy of the one before", false, java.nio.file.Files.exists(s.file.resolveSibling("kits.snbt.bak")));
     }
 
     private static void brewing() {

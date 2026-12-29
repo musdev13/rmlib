@@ -8,7 +8,7 @@ import java.util.List;
 final class Ui extends Canvas {
     private static final int W = 384, H = 228, EDGE = 8, STRIP = 32, TAB = 28;
     /** Picture, English and Russian title. */
-    static final String[][] SECTIONS = {{"recipes", "Recipes", "Рецепты"}, {"inventory", "Inventory", "Инвентарь"}, {"tag", "Item", "Предмет"}, {"config", "Plugin settings", "Настройки плагинов"}, {"files", "Files", "Файлы"}, {"commands", "Commands", "Команды"}, {"brewing", "Brewing", "Зельеварение"}};
+    static final String[][] SECTIONS = {{"recipes", "Recipes", "Рецепты"}, {"inventory", "Inventory", "Инвентарь"}, {"tag", "Item", "Предмет"}, {"config", "Plugin settings", "Настройки плагинов"}, {"files", "Files", "Файлы"}, {"commands", "Commands", "Команды"}, {"brewing", "Brewing", "Зельеварение"}, {"kits", "Kits", "Наборы"}};
 
     private static final class Zone {
         double x, y, w, h;
@@ -25,7 +25,7 @@ final class Ui extends Canvas {
     private final FilesView files = new FilesView(this, config);
     private static final int COMMANDS = 5;
     /** The sections after the files, by their number. */
-    private final Page[] pages = {new CommandsView(this, item, recipes), new BrewingView(this, item, recipes)};
+    private final Page[] pages = {new CommandsView(this, item, recipes), new BrewingView(this, item, recipes), new KitsView(this, item, recipes)};
     private int tabPage;
     /** Whether Shift and Alt are held, as of the last press. */
     boolean shift, alt;
