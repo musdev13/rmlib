@@ -496,7 +496,7 @@ final class ItemView {
         ItemData.Kind k = game.kind();
         fieldError = null;
         try {
-            if (e == count) ItemData.count(d, now);
+            if (e == count) ItemData.count(d, now, game.maxStack(d));
             else if (e == damage) ItemData.damage(k, d, now);
             else if (e == name) ItemData.name(k, d, now);
             else ItemData.lore(k, d, now);
@@ -512,7 +512,7 @@ final class ItemView {
         remember(count);
         ItemData.Kind k = game.kind();
         Map<String, Object> d = copy(draft);
-        d.put("Count", new Snbt.Num(Math.max(1, Math.min(64, ItemData.count(d) + by)), 'b'));
+        d.put("Count", new Snbt.Num(Math.max(1, Math.min(Math.max(game.maxStack(d), by > 0 ? ItemData.count(d) : 64), ItemData.count(d) + by)), 'b'));
         draft = d;
         fieldError = null;
         show(null);

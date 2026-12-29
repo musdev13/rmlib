@@ -66,6 +66,7 @@ public final class RecipeTest {
         formats();
         searching();
         ItemTest.run();
+        FilesTest.run();
         for (String jar : args) jar(jar);
         System.out.println(passed + " passed, " + failed + " failed");
         if (failed > 0) System.exit(1);

@@ -193,7 +193,7 @@ final class InventoryView {
         if (chosen < 0 || slots[chosen] == null) return;
         Map<String, Object> m = copy();
         try {
-            ItemData.count(m, amount.text());
+            ItemData.count(m, amount.text(), item.game.maxStack(m));
         } catch (ItemData.Problem p) {
             item.problem(p);
             return;

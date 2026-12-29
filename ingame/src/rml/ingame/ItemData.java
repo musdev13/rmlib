@@ -96,7 +96,9 @@ final class ItemData {
         throw new Problem("Enter a number from " + min + " to " + max, "Введите число от " + min + " до " + max);
     }
 
-    static void count(Map<String, Object> m, String s) throws Problem { m.put("Count", new Snbt.Num(number(s, 1, 64), 'b')); }
+    static void count(Map<String, Object> m, String s) throws Problem { count(m, s, 64); }
+
+    static void count(Map<String, Object> m, String s, int max) throws Problem { m.put("Count", new Snbt.Num(number(s, 1, max), 'b')); }
 
     static void damage(Kind kind, Map<String, Object> m, String s) throws Problem {
         int n = number(s, 0, Short.MAX_VALUE);

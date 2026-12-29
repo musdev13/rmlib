@@ -9,6 +9,7 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Proxy;
+import java.util.HashMap;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -298,6 +299,33 @@ abstract class Adapter implements GameState {
             return n;
         } catch (Exception e) {
             return 0;
+        }
+    }
+
+    private Method size;
+    private boolean sizeSought;
+    private final Map<String, Integer> sizes = new HashMap<>();
+
+    /** The stack's parameterless number that is 64 for stone, 1 for a pickaxe and 16 for a snowball. */
+    @Override public int maxStack(Map<String, Object> item) {
+        try {
+            if (!sizeSought) {
+                sizeSought = true;
+                Object stone = sample("1", "minecraft:stone"), pick = sample("278", "minecraft:diamond_pickaxe"), ball = sample("332", "minecraft:snowball");
+                for (Method m : stack.getDeclaredMethods()) {
+                    if (size != null || stone == null || pick == null || ball == null || Modifier.isStatic(m.getModifiers()) || m.getReturnType() != int.class || m.getParameterTypes().length != 0) continue;
+                    m.setAccessible(true);
+                    if ((Integer) m.invoke(stone) == 64 && (Integer) m.invoke(pick) == 1 && (Integer) m.invoke(ball) == 16) size = m;
+                }
+                Hooks.debug("item: stack size " + size);
+            }
+            if (size == null) return 64;
+            String key = ItemData.id(item);
+            Integer n = sizes.get(key);
+            if (n == null) sizes.put(key, n = (Integer) size.invoke(build(ItemData.create(kind(), key))));
+            return n > 0 && n <= 64 ? n : 64;
+        } catch (Exception e) {
+            return 64;
         }
     }
 

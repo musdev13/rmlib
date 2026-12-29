@@ -28,6 +28,9 @@ interface GameState {
     /** How much wear this item takes; 0 if it does not wear. */
     int durability(Map<String, Object> item);
 
+    /** How many of this item fit in one stack; 64 where the version does not say. */
+    default int maxStack(Map<String, Object> item) { return 64; }
+
     /** Stays the same object while the player is in one world. */
     Object world() throws Exception;
 
