@@ -79,10 +79,9 @@ final class Live {
         }
         unsafe = u;
         uninitialised = m;
+        ClassLoader from = loader();
         for (Class<?> c : inst.getAllLoadedClasses()) {
-            String n = c.getName();
-            if (c.getClassLoader() == null || c.isArray() || c.isInterface()) continue;
-            if (n.indexOf('.') >= 0 && !n.startsWith("net.minecraft.")) continue;
+            if (!named(c) || c.getClassLoader() != from || c.isInterface()) continue;
             classes.add(c);
             for (Field f : fields(c)) {
                 if (!Modifier.isStatic(f.getModifiers()) || f.getType() != c) continue;
@@ -91,6 +90,29 @@ final class Live {
             }
         }
         Hooks.debug("recipes: " + classes.size() + " game classes, " + singletons.size() + " with an own instance");
+    }
+
+    /** Obfuscated classes have no package; mod loaders and new versions use net.minecraft. */
+    private static boolean named(Class<?> c) {
+        String n = c.getName();
+        return c.getClassLoader() != null && !c.isArray() && (n.indexOf('.') < 0 || n.startsWith("net.minecraft."));
+    }
+
+    private static volatile ClassLoader loader;
+
+    /** The loader that defined most of the game: with a mod loader neither the system's nor LWJGL's. */
+    static ClassLoader loader() {
+        if (loader != null) return loader;
+        Map<ClassLoader, Integer> count = new HashMap<>();
+        ClassLoader best = null;
+        for (Class<?> c : inst == null ? new Class<?>[0] : inst.getAllLoadedClasses()) {
+            if (!named(c)) continue;
+            int n = count.merge(c.getClassLoader(), 1, Integer::sum);
+            if (best == null || n > count.get(best)) best = c.getClassLoader();
+        }
+        if (best == null || count.get(best) < 50) return Hooks.lwjgl;
+        Hooks.debug("game classes come from " + best);
+        return loader = best;
     }
 
     // Reflection

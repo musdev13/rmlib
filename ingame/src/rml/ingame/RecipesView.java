@@ -14,6 +14,8 @@ final class RecipesView {
 
     private final Recipes data = new Recipes();
     private final StringBuilder query = new StringBuilder();
+    /** The search kept from last time is replaced by the first letter typed. */
+    private boolean selected;
     /** The book and the item id, not the item: the book is read again when the language changes. */
     private Book book;
     private Book.Item item;
@@ -36,7 +38,10 @@ final class RecipesView {
 
     String tr(String en, String ru) { return data.russian ? ru : en; }
 
-    void open() { data.open(); }
+    void open() {
+        data.open();
+        selected = query.length() > 0;
+    }
 
     boolean hasBack() { return !back.isEmpty(); }
     boolean hasForward() { return !forward.isEmpty(); }
@@ -47,12 +52,14 @@ final class RecipesView {
     // Input
 
     void type(int cp) {
+        if (selected) query.setLength(0);
         if (query.length() < 60) query.appendCodePoint(cp);
         search();
     }
 
     void backspace() {
-        if (query.length() > 0) query.setLength(query.offsetByCodePoints(query.length(), -1));
+        if (selected) query.setLength(0);
+        else if (query.length() > 0) query.setLength(query.offsetByCodePoints(query.length(), -1));
         search();
     }
 
@@ -63,6 +70,7 @@ final class RecipesView {
 
     private void search() {
         scroll = 0;
+        selected = false;
         if (book != null) found = book.search(query.toString());
         Hooks.debug("recipes search '" + query + "' " + found.size() + " found" + (found.isEmpty() ? "" : ", first " + found.get(0).id + " " + found.get(0).name));
     }
@@ -127,7 +135,9 @@ final class RecipesView {
             book = data.book;
             item = item == null ? null : book.items.get(item.id);
             pictures.clear();
+            boolean keep = selected;
             search();
+            selected = keep;
         }
         if (book == null) {
             String[] t;
@@ -157,6 +167,7 @@ final class RecipesView {
         String q = query.toString();
         if (q.isEmpty()) g.text(tr("Search by name or id", "Поиск по названию или id"), x + 6, y + 4, 0x707070, g.small);
         double shift = Math.max(0, g.wide(q, g.scale) + 10 - (w - 4));
+        if (selected) g.rect(x + 3 - shift, y + 2, g.wide(q, g.scale) + 1, 10, 0x2B4F77);
         double end = x + 4 - shift + g.text(q, x + 4 - shift, y + 3, 0xE0E0E0, g.scale);
         if (blink) g.rect(end, y + 2, 1, 10, 0xD0D0D0);
         g.unclip();

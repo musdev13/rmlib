@@ -156,7 +156,7 @@ final class Art {
     // Files of the running game
 
     static boolean exists(String path) {
-        for (ClassLoader l : new ClassLoader[] {Hooks.lwjgl, ClassLoader.getSystemClassLoader()}) if (l != null && l.getResource(path) != null) return true;
+        for (ClassLoader l : new ClassLoader[] {Live.loader(), Hooks.lwjgl, ClassLoader.getSystemClassLoader()}) if (l != null && l.getResource(path) != null) return true;
         return false;
     }
 
@@ -167,7 +167,7 @@ final class Art {
     }
 
     static InputStream open(String path) {
-        for (ClassLoader l : new ClassLoader[] {Hooks.lwjgl, Thread.currentThread().getContextClassLoader(), ClassLoader.getSystemClassLoader()}) {
+        for (ClassLoader l : new ClassLoader[] {Live.loader(), Hooks.lwjgl, Thread.currentThread().getContextClassLoader(), ClassLoader.getSystemClassLoader()}) {
             InputStream in = l == null ? null : l.getResourceAsStream(path);
             if (in != null) return in;
         }

@@ -1,5 +1,6 @@
 package rml.ingame;
 
+import java.io.File;
 import java.io.IOException;
 import java.net.JarURLConnection;
 import java.net.URL;
@@ -197,20 +198,33 @@ final class Recipes {
             List<String> l = lists.get(folder);
             if (l != null) return l;
             l = new ArrayList<>();
-            URL url = Hooks.lwjgl.getResource(folder + "chest.json");
+            String probe = folder + "chest.json";
+            URL url = Live.loader().getResource(probe);
             if (url != null && url.openConnection() instanceof JarURLConnection) {
                 JarURLConnection c = (JarURLConnection) url.openConnection();
                 // Own copy: closing the shared one would pull it away from the game.
                 c.setUseCaches(false);
                 try (JarFile jar = c.getJarFile()) {
-                    for (JarEntry e : Collections.list(jar.entries())) {
-                        if (!e.getName().startsWith(folder) || !e.getName().endsWith(".json")) continue;
-                        l.add(e.getName());
+                    names(jar, folder, l);
+                }
+            } else if (url != null) {
+                // Some mod loaders answer with addresses of their own; the file itself is on the class path.
+                for (String p : System.getProperty("java.class.path", "").split(File.pathSeparator)) {
+                    if (!p.endsWith(".jar") || !l.isEmpty()) continue;
+                    try (JarFile jar = new JarFile(p)) {
+                        if (jar.getEntry(probe) != null) names(jar, folder, l);
+                    } catch (IOException e) {
+                        // Not a readable archive.
                     }
                 }
+                if (l.isEmpty()) throw new IOException("cannot list " + url);
             }
             lists.put(folder, l);
             return l;
+        }
+
+        private static void names(JarFile jar, String folder, List<String> out) {
+            for (JarEntry e : Collections.list(jar.entries())) if (e.getName().startsWith(folder) && e.getName().endsWith(".json")) out.add(e.getName());
         }
 
         @Override public String read(String path) throws IOException { return Art.text(path); }

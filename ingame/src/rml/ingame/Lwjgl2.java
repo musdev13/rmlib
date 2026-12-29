@@ -38,7 +38,7 @@ final class Lwjgl2 extends Input {
         @Override Object target() { return null; }
 
         @Override boolean swallow(int[] e) throws Throwable {
-            if (Hooks.open) ui.mouse(e[5], Lw.num(D, "getHeight") - 1 - e[6]);
+            if (Hooks.open) point(Lw.num(D, "getHeight"));
             if (Hooks.open && e[4] != 0) ui.wheel(Integer.signum(e[4]));
             if (e[0] < 0) return Hooks.open;
             return press(Keys.MOUSE + e[0], 0, e[1] != 0, false);
@@ -47,13 +47,27 @@ final class Lwjgl2 extends Input {
 
     Lwjgl2() { super(Keys.LWJGL2); }
 
+    private Field polled;
+
+    /**
+     * The position as the window system gave it. While the game believes that the mouse is grabbed, LWJGL believes it
+     * too and adds positions up as if they were movements, both in events and in getX().
+     */
+    private void point(int h) throws Throwable {
+        if (polled == null) {
+            polled = Lw.cls(M).getDeclaredField("coord_buffer");
+            polled.setAccessible(true);
+        }
+        java.nio.IntBuffer b = (java.nio.IntBuffer) polled.get(null);
+        if (b != null) ui.mouse(b.get(0), h - 1 - b.get(1));
+    }
+
     void frame() throws Throwable {
         keys.drain();
         mouse.drain();
         if (!Hooks.open) return;
         int h = Lw.num(D, "getHeight");
-        // Not every movement becomes an event.
-        ui.mouse(Lw.num(M, "getX"), h - 1 - Lw.num(M, "getY"));
+        point(h);
         Gl.draw(ui, Lw.num(D, "getWidth"), h);
     }
 
