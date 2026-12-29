@@ -34,3 +34,10 @@ usual command, or through the creative inventory's packet in creative mode. `res
 The inventory section writes slots through `Change`: only if they still hold what was seen, all of them or none, with a
 read-back. What was done can be taken back until the player leaves the world. On a server without the creative
 inventory one slot command makes one change, so moving is not offered there.
+
+## Files and Config
+
+`Disk` and `TextFile` hold every write to the disk: nothing is deleted for good (it goes to `.rml-trash` in the game's
+folder, or next to the item if that is on another disk), nothing is overwritten by a rename or copy, links are not
+followed by copies and deletes, and a save is atomic, keeps encoding and line endings, leaves one `.rml-bak` and is
+refused if the file changed since it was read. Disk work runs on `Work`'s threads.
