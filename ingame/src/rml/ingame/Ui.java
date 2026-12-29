@@ -21,6 +21,22 @@ final class Ui extends Canvas {
     private final RecipesView recipes = new RecipesView();
     private final ItemView item = new ItemView(this, recipes);
     private final InventoryView inventory = new InventoryView(this, recipes, item);
+    static final int CONFIG = 3, FILES = 4;
+    private final ConfigView config = new ConfigView(this);
+    private final FilesView files = new FilesView(this, config);
+    /** Whether Shift and Alt are held, as of the last press. */
+    boolean shift, alt;
+    private Drag drag;
+    private String toast;
+    private long toastUntil, mayCloseUntil;
+
+    /** Follows the pointer from a press until the button is released. */
+    interface Drag { void point(double x, double y, boolean moving); }
+
+    void press(Drag d) {
+        drag = d;
+        d.point(mx, my, false);
+    }
     private int section;
     /** The text field that gets the keys in the item section. */
     Editor focus;
@@ -50,16 +66,48 @@ final class Ui extends Canvas {
         e.point(this, mx, my, false);
     }
 
-    void released() { dragged = null; }
+    void released() {
+        dragged = null;
+        drag = null;
+    }
+
+    /** Esc. @return false if there is nothing to leave and the menu is to close */
+    boolean escape() {
+        if (section == CONFIG) {
+            config.cancel();
+            return true;
+        }
+        return section == FILES && files.escape();
+    }
+
+    /** Asked before closing: with changes not saved, the first time says so and keeps the menu open. */
+    boolean mayClose() {
+        java.util.List<String> unsaved = config.unsaved();
+        long now = System.currentTimeMillis();
+        if (unsaved.isEmpty() || now < mayCloseUntil) {
+            mayCloseUntil = 0;
+            return true;
+        }
+        mayCloseUntil = now + 5000;
+        toastUntil = now + 5000;
+        toast = RecipesView.tr("Not saved: ", "Не сохранено: ") + String.join(", ", unsaved) + RecipesView.tr(". Close again to leave it for later", ". Закройте ещё раз, чтобы оставить на потом");
+        Hooks.debug("ui " + toast);
+        return false;
+    }
 
     /** @param notches positive is away from the user */
     void wheel(int notches) {
         if (section == 0) recipes.wheel(notches, mx);
         else if (section == 2) item.wheel(notches, mx);
+        else if (section == CONFIG) config.wheel(notches);
+        else if (section == FILES) files.wheel(notches, mx);
     }
 
     void opened() {
         dragged = null;
+        drag = null;
+        toast = null;
+        if (section == FILES) files.open();
         item.target(-1);
         inventory.open();
         item.open();
@@ -70,7 +118,9 @@ final class Ui extends Canvas {
         if (i == section) return;
         section = i;
         focus = dragged = null;
+        drag = null;
         inventory.open();
+        if (i == FILES) files.open();
         if (i == 2) item.target(-1);
     }
 
@@ -87,6 +137,8 @@ final class Ui extends Canvas {
         if (section == 0) recipes.type(cp);
         else if (section == 1) inventory.type(cp);
         else if (section == 2) item.type(cp);
+        else if (section == CONFIG) config.type(cp);
+        else if (section == FILES) files.type(cp);
     }
 
     /** @param k one of the meanings in {@link Keys} */
@@ -94,6 +146,8 @@ final class Ui extends Canvas {
         if (section == 0 && k == Keys.BACKSPACE) recipes.backspace();
         else if (section == 1) inventory.key(k, ctrl, shift);
         else if (section == 2) item.key(k, ctrl, shift);
+        else if (section == CONFIG) config.key(k, ctrl, shift);
+        else if (section == FILES) files.key(k, ctrl, shift);
     }
 
     boolean over(double x, double y, double w, double h) { return mx >= x && my >= y && mx < x + w && my < y + h; }
@@ -124,6 +178,7 @@ final class Ui extends Canvas {
         zones = new ArrayList<>();
         recipes.refresh(this);
         if (dragged != null) dragged.point(this, mx, my, true);
+        if (drag != null) drag.point(mx, my, true);
         int gw = sw / scale, gh = sh / scale;
         int ww = Math.max(60, Math.min(W, gw - extraW - 8)), wh = Math.max(40, Math.min(H, gh - extraH - TAB - 8));
         int pw = ww + extraW, ph = wh + extraH, x = (gw - pw) / 2, y = Math.max(TAB + 4, (gh - ph) / 2);
@@ -153,10 +208,21 @@ final class Ui extends Canvas {
         } else if (section == 2) {
             item.draw(this, wx, wy, ww, wh);
             itemStrip(wx + (ww - 178) / 2, wy + wh + 5);
+        } else if (section == CONFIG) {
+            config.draw(this, wx, wy, ww, wh);
+            config.strip(this, wx, wy + wh + 5, ww);
+        } else if (section == FILES) {
+            files.draw(this, wx, wy, ww, wh);
+            files.strip(this, wx, wy + wh + 5, ww);
         } else {
             String t = RecipesView.tr("Not ready yet", "Раздел ещё не готов");
             int size = wide(t, scale) <= ww ? scale : small;
             text(t, x + (pw - wide(t, size)) / 2, wy + wh / 2, 0xD8D8D8, size);
+        }
+
+        if (toast != null && System.currentTimeMillis() < toastUntil) {
+            String t = RecipesView.fit(this, toast, pw - 20 - wide(title(section), scale));
+            text(t, x + pw - 8 - wide(t, small), y + 6 + Math.floor((7 - 7.0 * small / scale) / 2), 0xA01818, small);
         }
 
         for (int i = zones.size() - 1; i >= 0; i--) {
@@ -209,7 +275,7 @@ final class Ui extends Canvas {
         button("cancel", x + 130, y, () -> close = true, RecipesView.tr("Close", "Закрыть"), "Esc");
     }
 
-    private void button(String icon, int x, int y, Runnable click, String tip, String more) {
+    void button(String icon, int x, int y, Runnable click, String tip, String more) {
         boolean on = click != null;
         image(!on ? "button_disabled" : over(x, y, 22, 22) ? "button_highlighted" : "button", x, y, 255);
         Art.Sprite s = art.get(icon);

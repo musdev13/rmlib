@@ -26,7 +26,9 @@ final class Art {
     static final int SIZE = 1024;
     /** The lower part holds item pictures, drawn when they are first seen. */
     private static final int CELLS = 384, CELL = 64;
-    static final int CELL_COUNT = SIZE / CELL * ((SIZE - CELLS) / CELL);
+    static final int CELL_COUNT = SIZE / CELL * ((SIZE - CELLS) / CELL) - 1;
+    /** The last cell is the picture of the file looked at. */
+    static final int PREVIEW = CELL_COUNT;
     private static final String TEX = "assets/minecraft/textures/";
     private final int[] atlas = new int[SIZE * SIZE];
     private final Map<String, Sprite> sprites = new HashMap<>();
@@ -68,6 +70,8 @@ final class Art {
         icon("forward", own, png(s + "recipe_book/page_forward.png"), arrows == null ? null : arrows.crop(1, 208, 12, 17));
         icon("cancel", own, png(b + "cancel.png"), beacon == null ? null : beacon.crop(112, 220, 18, 18));
         icon("apply", own, png(b + "confirm.png"), beacon == null ? null : beacon.crop(90, 220, 18, 18));
+
+        for (String n : new String[] {"undo", "redo", "reload", "warning", "edit", "path", "duplicate", "newfolder", "open", "delete"}) icon(n, own);
 
         Png items = png("gui/items.png");
         if (items != null && items.w != 256) items = null;

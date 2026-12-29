@@ -60,6 +60,11 @@ class Canvas {
         quad(l, t, l + 16 * scale, t + 16 * scale, s.x, s.y, s.x + s.w, s.y + s.h, 0xFFFFFF, 255);
     }
 
+    /** A picture stretched to w x h points. */
+    final void picture(Art.Sprite s, double x, double y, double w, double h) {
+        quad(px(x), px(y), px(x + w), px(y + h), s.x, s.y, s.x + s.w, s.y + s.h, 0xFFFFFF, 255);
+    }
+
     /** The top left w x h pixels of a picture, each {@code zoom} points large. */
     final void tile(String name, double x, double y, int w, int h, int zoom) {
         Art.Sprite s = art.get(name);

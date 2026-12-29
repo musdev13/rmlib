@@ -21,6 +21,7 @@ final class FilesTest {
             changes(Files.createDirectory(root.resolve("game")), Files.createDirectory(root.resolve("elsewhere")));
             text(Files.createDirectory(root.resolve("text")));
             syntax();
+            editor();
         } finally {
             wipe(root);
         }
@@ -227,5 +228,30 @@ final class FilesTest {
                 Syntax.check(l, odd, odd);
             }
         }
+    }
+
+    private static void editor() {
+        CodeArea a = new CodeArea(Syntax.YAML, "a:\n  b: 1\n");
+        a.show(1);
+        a.key(Keys.END, false, false, null);
+        a.key(Keys.ENTER, false, false, null);
+        for (int c : "c: 2".toCharArray()) a.type(c);
+        check(a.text().equals("a:\n  b: 1\n  c: 2\n"), "typed with indent: " + a.text());
+        a.undo();
+        check(a.text().equals("a:\n  b: 1\n  \n"), "typing is one step: " + a.text());
+        a.undo();
+        check(a.text().equals("a:\n  b: 1\n"), "undone");
+        a.redo();
+        a.redo();
+        check(a.text().equals("a:\n  b: 1\n  c: 2\n"), "redone");
+        a.key(Keys.A, true, false, null);
+        a.key(Keys.BACKSPACE, false, false, null);
+        check(a.text().isEmpty(), "all deleted");
+        a.undo();
+        a.find = "C:";
+        a.seek(false, true);
+        check(a.line() == 2 && a.position().equals("1/1"), "found " + a.position());
+        a.locked = true;
+        check(!a.type('x') && !a.canUndo(), "read only");
     }
 }

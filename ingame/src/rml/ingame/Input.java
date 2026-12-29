@@ -53,7 +53,9 @@ abstract class Input {
             if (Hooks.open) {
                 if (!repeat) own.add(id);
                 typing = own.contains(id);
-                if (id == Keys.ESC[kind]) toggle = true;
+                ui.shift = owns(Keys.SHIFT[kind]);
+                ui.alt = owns(Keys.ALT[kind]);
+                if (id == Keys.ESC[kind]) toggle = !repeat && !ui.escape();
                 else if (id == Keys.MOUSE) {
                     ui.click();
                     if (ui.close) toggle = true;
@@ -96,6 +98,7 @@ abstract class Input {
             ui.opened();
             Hooks.open = true;
         } else {
+            if (!ui.mayClose()) return;
             Hooks.open = false;
             release();
         }
