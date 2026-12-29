@@ -28,3 +28,9 @@ implementation per group of versions: up to 1.2.5, 1.3 to 1.12, 1.13 to 1.20.4. 
 compound tag and are reported as not supported. The interface is called on the game's thread only; in singleplayer
 since 1.3 `Adapter` hands changes to the integrated server's thread. On a server an item changes only through the
 usual command, or through the creative inventory's packet in creative mode. `res/items.txt` names the items of Alpha.
+
+## Inventory
+
+The inventory section writes slots through `Change`: only if they still hold what was seen, all of them or none, with a
+read-back. What was done can be taken back until the player leaves the world. On a server without the creative
+inventory one slot command makes one change, so moving is not offered there.

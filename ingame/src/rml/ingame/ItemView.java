@@ -36,6 +36,7 @@ final class ItemView {
 
     // Writes of slots: one at a time, and what was done, to take back.
     private Change pending;
+    private Object world;
     private boolean pendingUndo, pendingCommand, keepExtras;
     private Runnable afterwards;
     final Change.History history = new Change.History();
@@ -164,7 +165,10 @@ final class ItemView {
             refused = false;
         }
         mode = game.mode();
-        Object world = game.world();
+        Object here = game.world();
+        // What was asked for in another world must not be taken back in this one.
+        if (here != world) pending = null;
+        world = here;
         history.in(world);
         slot = edit >= 0 ? edit : game.slot();
         Map<String, Object> h = game.get(slot);
@@ -619,18 +623,8 @@ final class ItemView {
     boolean tick(Ui g, int x, int y, int w, int h) {
         Object f = found.get();
         if (game == null && f instanceof GameState) {
-            // The arrays of armour are told apart by their size, which only a player in a world has.
-            GameState a = (GameState) f;
-            try {
-                if (a.inWorld()) game = a;
-                else {
-                    centre(g, outside(), x, y, w, h);
-                    return false;
-                }
-            } catch (Exception e) {
-                fail(e);
-            }
-            if (game != null) Hooks.debug("item adapter " + game.kind());
+            game = (GameState) f;
+            Hooks.debug("item adapter " + game.kind());
         }
         if (game != null) {
             try {
@@ -649,7 +643,7 @@ final class ItemView {
         return inWorld;
     }
 
-    private static String outside() { return tr("Enter a world to see and change the item in your hand", "Войдите в мир, чтобы увидеть и изменить предмет в руке"); }
+    private static String outside() { return tr("Enter a world to see and change your items", "Войдите в мир, чтобы увидеть и изменить свои предметы"); }
 
     void draw(Ui g, int x, int y, int w, int h) {
         if (!tick(g, x, y, w, h)) return;

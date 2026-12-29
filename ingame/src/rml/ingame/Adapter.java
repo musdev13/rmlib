@@ -37,7 +37,8 @@ abstract class Adapter implements GameState {
     private final Method write;
     private final Tags tags;
     /** The other arrays of the inventory; null if the version has none. */
-    private final Field armour, offhand;
+    private Field armour, offhand;
+    private boolean sought;
     private Method wear;
     private boolean wearSought;
     private final Map<String, Integer> worn = new java.util.HashMap<>();
@@ -118,21 +119,6 @@ abstract class Adapter implements GameState {
         stack = first.getType().isArray() ? first.getType().getComponentType() : first.getGenericType() instanceof ParameterizedType
                 && ((ParameterizedType) first.getGenericType()).getActualTypeArguments()[0] instanceof Class ? (Class<?>) ((ParameterizedType) first.getGenericType()).getActualTypeArguments()[0] : null;
         if (stack == null) throw new IOException("the item stack class was not found");
-        // The armour is the next array of stacks of four, the other hand the one of one. Their sizes are only known
-        // from a player, so they are looked at here, when one is in a world.
-        Field four = null, single = null;
-        Object own = me() == null ? null : inventory.get(me());
-        for (Field f : fields(inventory.getType())) {
-            Class<?> t = f.getType();
-            if (own == null || f.equals(first) || !(t.isArray() ? t.getComponentType() == stack : Live.isGame(t) && List.class.isAssignableFrom(t))) continue;
-            Object v = f.get(own);
-            int n = v == null ? 0 : size(v);
-            if (n == 4 && four == null) four = f;
-            if (n == 1 && single == null) single = f;
-        }
-        armour = four;
-        offhand = single;
-        Hooks.debug("item: armour " + four + ", other hand " + single);
         Method save = null;
         Executable load = null;
         for (Method m : stack.getDeclaredMethods()) {
@@ -222,7 +208,34 @@ abstract class Adapter implements GameState {
 
     private static int size(Object stacks) { return stacks instanceof List ? ((List<?>) stacks).size() : ((Object[]) stacks).length; }
 
-    @Override public boolean has(int slot) { return slot >= 0 && (slot < Slots.ARMOUR || (slot == Slots.OFFHAND ? offhand != null : slot < Slots.OFFHAND && armour != null)); }
+    /**
+     * The armour is the next array of stacks of four, the other hand the one of one. Their sizes are only known from a
+     * player, so they are looked for when one is in a world.
+     */
+    private void others() {
+        if (sought) return;
+        try {
+            Object own = me() == null ? null : inventory.get(me());
+            if (own == null) return;
+            for (Field f : fields(inventory.getType())) {
+                Class<?> t = f.getType();
+                if (f.equals(main) || !(t.isArray() ? t.getComponentType() == stack : Live.isGame(t) && List.class.isAssignableFrom(t))) continue;
+                Object v = f.get(own);
+                int n = v == null ? 0 : size(v);
+                if (n == 4 && armour == null) armour = f;
+                if (n == 1 && offhand == null) offhand = f;
+            }
+            sought = true;
+            Hooks.debug("item: armour " + armour + ", other hand " + offhand);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    @Override public boolean has(int slot) {
+        others();
+        return slot >= 0 && (slot < Slots.ARMOUR || (slot == Slots.OFFHAND ? offhand != null : slot < Slots.OFFHAND && armour != null));
+    }
 
     final Object array(Object player, int slot) throws ReflectiveOperationException {
         return (slot < Slots.ARMOUR ? main : slot == Slots.OFFHAND ? offhand : armour).get(inventory.get(player));
