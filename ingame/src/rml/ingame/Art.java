@@ -71,7 +71,7 @@ final class Art {
         icon("cancel", own, png(b + "cancel.png"), beacon == null ? null : beacon.crop(112, 220, 18, 18));
         icon("apply", own, png(b + "confirm.png"), beacon == null ? null : beacon.crop(90, 220, 18, 18));
 
-        for (String n : new String[] {"undo", "redo", "reload", "warning", "edit", "path", "duplicate", "newfolder", "open", "delete"}) icon(n, own);
+        for (String n : new String[] {"undo", "redo", "reload", "warning", "edit", "path", "duplicate", "newfolder", "open", "delete", "rename"}) icon(n, own);
 
         Png items = png("gui/items.png");
         if (items != null && items.w != 256) items = null;

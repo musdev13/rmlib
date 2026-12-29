@@ -537,7 +537,8 @@ final class FilesView {
     private void list(Ui g, int x, int y, int w, int h) {
         double u = g.small / (double) g.scale;
         String[] names = {tr("Name", "Имя"), tr("Size", "Размер"), tr("Modified", "Изменён")};
-        int dateW = 68, sizeW = 44;
+        // The dates take what they need; on a small window the sizes keep their place.
+        int dateW = (int) Math.min(g.wide("0000-00-00 00:00", g.small) + 8, w * 0.42), sizeW = (int) g.wide("999.9 KB", g.small) + 4;
         double[] at = {x + 16, x + w - dateW - sizeW - 4, x + w - dateW - 2};
         g.rect(x + 1, y + 1, w - 2, 11, 0x303030);
         for (int i = 0; i < 3; i++) {
@@ -637,7 +638,7 @@ final class FilesView {
                     : asking == RENAME ? tr("New name:", "Новое имя:") : asking == COPY ? tr("Copy to:", "Копировать в:") : tr("Folder name:", "Имя папки:");
             double qw = Math.min(g.wide(q, g.small), w - 56), fw = asking == DELETE ? 0 : w - 66 - qw;
             double left = x + (w - qw - fw - 60) / 2;
-            g.text(RecipesView.fit(g, q, qw + 1), left, y + 11 - 3.5 * g.small / g.scale, 0x404040, g.small);
+            g.text(RecipesView.fit(g, q, qw + 1), left, y + 11 - 3.5 * g.small / g.scale, asking == DELETE ? WARN : 0xD8D8D8, g.small);
             if (asking != DELETE) field.draw(g, left + qw + 4, y + 4, fw, 14, null, g.focus == field, false);
             int bx = (int) (left + qw + fw) + 8;
             g.button("cancel", bx, y, () -> asking = NONE, tr("No", "Нет"), "Esc");
@@ -650,7 +651,7 @@ final class FilesView {
         g.button("forward", bx += 26, y, forward.isEmpty() ? null : this::historyForward, tr("Forward", "Вперёд"), "Alt+Right");
         g.button("search", bx += 26, y, this::search, tr("Filter by name", "Фильтр по имени"), "Ctrl+F");
         g.button("edit", bx += 26, y, editable() ? this::edit : null, tr("Open in the editor", "Открыть в редакторе"), "Enter");
-        g.button("tag", bx += 26, y, one ? () -> ask(RENAME) : null, tr("Rename", "Переименовать"), "F2");
+        g.button("rename", bx += 26, y, one ? () -> ask(RENAME) : null, tr("Rename", "Переименовать"), "F2");
         g.button("path", bx += 26, y, this::copyPath, tr("Copy the path", "Скопировать путь"), "Ctrl+C");
         g.button("duplicate", bx += 26, y, one ? () -> ask(COPY) : null, tr("Copy", "Копировать"), null);
         g.button("newfolder", bx += 26, y, busy ? null : () -> ask(FOLDER), tr("New folder", "Новая папка"), null);

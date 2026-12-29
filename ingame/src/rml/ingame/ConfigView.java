@@ -319,7 +319,7 @@ final class ConfigView {
             double room = w - 56;
             q = RecipesView.fit(g, q, room);
             double left = x + (w - g.wide(q, g.small) - 56) / 2;
-            g.text(q, left, y + 11 - 3.5 * g.small / g.scale, question == ANYWAY ? WARN : 0x404040, g.small);
+            g.text(q, left, y + 11 - 3.5 * g.small / g.scale, question == ANYWAY ? WARN : 0xD8D8D8, g.small);
             int bx = (int) (left + g.wide(q, g.small)) + 6;
             g.button("cancel", bx, y, () -> question = NONE, tr("No", "Нет"), "Esc");
             g.button("apply", bx + 26, y, this::confirm, tr("Yes", "Да"), null);

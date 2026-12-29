@@ -523,7 +523,7 @@ final class CodeArea {
                     p = q;
                 }
             }
-            if (r.folded > 0) g.text(" ... " + r.folded + RecipesView.tr(" lines", " стр."), cx, ly, 0x8C8C8C, g.small);
+            if (r.folded > 0) g.text(" ... " + r.folded + RecipesView.tr(" more", " стр."), cx, ly, 0x8C8C8C, g.small);
             if (focus && !locked && rowOf(caret) == top + i && System.currentTimeMillis() / 400 % 2 == 0) g.rect(sx + width(r.from, caret) * u, ly - 1.5 * u, 1, lh, 0xD0D0D0);
         }
         g.unclip();
