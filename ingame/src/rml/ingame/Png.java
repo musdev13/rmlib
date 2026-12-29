@@ -102,6 +102,11 @@ final class Png {
         return p;
     }
 
+    boolean blank() {
+        for (int c : px) if (c >>> 24 > 20) return false;
+        return true;
+    }
+
     /** Cuts away the transparent border. */
     Png trim() {
         int l = w, t = h, r = -1, b = -1;

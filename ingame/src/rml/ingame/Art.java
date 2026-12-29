@@ -67,7 +67,7 @@ final class Art {
         Png items = png("gui/items.png");
         if (items != null && items.w != 256) items = null;
         item("tag", own.get("tag"), items, 10, 2, "name_tag", "sign");
-        item("config", own.get("book"), items, 11, 3, "writable_book", "book_writable", "writingBook");
+        item("config", own.get("paper"), items, 10, 3, "writable_book", "book_writable", "writingBook");
         item("files", own.get("folder"), items, 7, 9, "bundle", "chest_minecart", "minecart_chest", "minecartChest");
         item("guides", own.get("book"), items, 11, 3, "knowledge_book", "enchanted_book", "book_enchanted", "enchantedBook", "book");
     }
@@ -156,7 +156,7 @@ final class Art {
     }
 
     private void latin() throws IOException {
-        Png p = png(TEX + "font/ascii.png", "font/default.png");
+        Png p = png(TEX + "font/ascii.png", "font/default.png", "default.png");
         if (p == null || p.w != 128 || p.h != 128) throw new IOException("the game's font was not found");
         for (char c = 33; c < 127; c++) letter(c, p.crop((c & 15) * 8, (c >> 4) * 8, 8, 8), 0);
     }
@@ -265,6 +265,8 @@ final class Art {
         Png p = null;
         for (String f : files) if (p == null) p = png(TEX + "item/" + f + ".png", TEX + "items/" + f + ".png", "textures/items/" + f + ".png");
         if (p == null && sheet != null) p = sheet.crop(col * 16, row * 16, 16, 16);
+        // An item added later has an empty cell in the sheet.
+        if (p != null && p.blank()) p = null;
         if (p == null || p.w != 16) p = own;
         // Animated pictures keep their frames below each other.
         add(name, p.h > p.w ? p.crop(0, 0, p.w, p.w) : p);
