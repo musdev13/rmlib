@@ -15,12 +15,14 @@ final class CommandsView extends Page {
 
     private int which = Commands.GIVE;
     private final Editor search = editor(""), id = editor(""), count = editor("1"), name = editor(""), enchantments = editor(""), x = editor("~"), y = editor("~1"), z = editor("~"),
-            seconds = editor("30"), level = editor("1"), spread = editor("0.5"), data = editor("0"), amount = editor("20");
+            seconds = editor("30"), level = editor("1"), spread = editor("0.5"), data = editor("0"), amount = editor("20"), speed = editor("0.02");
     private final Set<String> flags = new LinkedHashSet<>();
     private boolean hide;
     private final Banner banner = new Banner();
     /** The layer whose pattern and colour are chosen; -1 is the base. */
     private int layer = -1;
+
+    private static final List<String> BETA = java.util.Arrays.asList("flame heart note portal smoke largesmoke lava splash snowballpoof slime".split(" "));
 
     CommandsView(Ui ui, ItemView item, RecipesView recipes) { super(ui, item, recipes); }
 
@@ -34,7 +36,11 @@ final class CommandsView extends Page {
             case Commands.SUMMON: return Commands.table(Commands.ENTITIES, v);
             case Commands.EFFECT: return Commands.table(Commands.EFFECTS, v);
             case Commands.ENCHANT: return Commands.enchantments(v);
-            case Commands.PARTICLE: return Commands.table(Commands.PARTICLES, v);
+            case Commands.PARTICLE:
+                List<String[]> p = Commands.table(Commands.PARTICLES, v);
+                // Beta knows only some of them.
+                if (v == 0) p.removeIf(r -> !BETA.contains(r[0]));
+                return p;
             default:
                 List<String[]> l = new ArrayList<>();
                 Book b = recipes.data.book;
@@ -47,12 +53,12 @@ final class CommandsView extends Page {
         int v = item.version();
         double bx = px, bw = (w - 6 * 2) / 7.0;
         for (int i = 0; i < TITLES.length; i++) {
-            if (!Commands.has(i, v)) continue;
+            if (!shown(i, v)) continue;
             final int n = i;
             button(g, tr(TITLES[i][0], TITLES[i][1]), bx, py, bw, which == i, () -> choose(n));
             bx += bw + 2;
         }
-        if (!Commands.has(which, v)) which = Commands.GIVE;
+        if (!shown(which, v)) which = Commands.GIVE;
         String line = null, problem = null;
         try {
             if (which == Commands.BANNER) banner(g, px, py + 16, w, h - 56);
@@ -62,19 +68,39 @@ final class CommandsView extends Page {
             problem = tr(p.en, p.ru);
         }
         int cy = py + h - 38;
-        RecipesView.pane(g, px, cy, w - 140, 24);
+        boolean particle = which == Commands.PARTICLE;
+        int pane = particle ? w - 196 : w - 140;
+        RecipesView.pane(g, px, cy, pane, 24);
         String shown = line != null ? "/" + line : problem;
         int color = line != null ? 0xE0E0E0 : WARN;
         int cut = shown.length();
-        while (cut > 1 && g.wide(shown.substring(0, cut), g.small) > w - 148) cut--;
+        while (cut > 1 && g.wide(shown.substring(0, cut), g.small) > pane - 8) cut--;
         g.text(shown.substring(0, cut), px + 4, cy + 4, color, g.small);
-        if (cut < shown.length()) g.text(RecipesView.fit(g, shown.substring(cut), w - 148), px + 4, cy + 13, color, g.small);
+        if (cut < shown.length()) g.text(RecipesView.fit(g, shown.substring(cut), pane - 8), px + 4, cy + 13, color, g.small);
         final String send = line;
-        button(g, tr("Copy", "Копировать"), px + w - 136, cy + 5, 66, false, send == null ? null : () -> copy("/" + send));
+        button(g, tr("Copy", "Копировать"), px + w - (particle ? 192 : 136), cy + 5, particle ? 60 : 66, false, send == null ? null : () -> copy("/" + send));
         String why = send == null ? "" : item.blocked(Commands.NAMES[which]);
-        button(g, which == Commands.PARTICLE ? tr("Preview", "Показать") : tr("Run", "Выполнить"), px + w - 68, cy + 5, 68, false, why == null ? () -> item.order(send) : null,
+        button(g, tr("Run", "Выполнить"), px + w - (particle ? 130 : 68), cy + 5, particle ? 60 : 68, false, why == null ? () -> item.order(send) : null,
                 why == null || why.isEmpty() ? new String[0] : new String[] {why});
+        if (particle) button(g, tr("Preview", "Показать"), px + w - 68, cy + 5, 68, false, item.inWorld && Particles.ready(item.game) ? this::preview : null);
         status(g, px, py + h - 12, w, send == null ? null : why, PLAIN);
+    }
+
+    /** Before 1.8 there is no command, but the particles themselves can be shown. */
+    private boolean shown(int i, int v) { return Commands.has(i, v) || i == Commands.PARTICLE && v >= 0 && v < Commands.V8 && item.inWorld && Particles.ready(item.game); }
+
+    /** Shows the chosen particle in front of the player, with the menu out of the way for a moment. */
+    private void preview() {
+        try {
+            double s = Double.parseDouble(spread.text().trim()), fast = Double.parseDouble(Commands.speed(speed.text()));
+            int n = Integer.parseInt(amount.text().trim());
+            if (!(s >= 0 && s <= 100) || n < 1 || n > 1000 || id.text().isEmpty()) throw new NumberFormatException();
+            Particles.Shot shot = Particles.aim(item.game, id.text(), n, s, fast);
+            if (shot == null) item.say(BAD, tr("This cannot be shown here", "Это здесь не показать"));
+            else ui.hide(3000, shot::burst);
+        } catch (NumberFormatException | ItemData.Problem e) {
+            item.say(BAD, tr("Choose a particle; check spread, speed and count", "Выберите частицу; проверьте разброс, скорость и количество"));
+        }
     }
 
     private void choose(int n) {
@@ -92,7 +118,9 @@ final class CommandsView extends Page {
             case Commands.SUMMON: return Commands.summon(v, id.text(), x.text(), y.text(), z.text(), name.text(), flags);
             case Commands.EFFECT: return Commands.effect(v, to, id.text(), seconds.text(), level.text(), hide);
             case Commands.ENCHANT: return Commands.enchant(v, to, id.text(), level.text());
-            case Commands.PARTICLE: return Commands.particle(v, id.text(), x.text(), y.text(), z.text(), spread.text(), amount.text());
+            case Commands.PARTICLE:
+                if (v < Commands.V8) throw new ItemData.Problem("No /particle here: preview only", "Нет /particle: только показ");
+                return Commands.particle(v, id.text(), x.text(), y.text(), z.text(), spread.text(), speed.text(), amount.text());
             case Commands.SETBLOCK: return Commands.setblock(v, x.text(), y.text(), z.text(), id.text(), data.text());
             default: return banner.command(v, to);
         }
@@ -134,7 +162,8 @@ final class CommandsView extends Page {
             ry += 16;
             if (which == Commands.PARTICLE) {
                 ry = row(g, tr("Spread", "Разброс"), spread, rx, ry, rw);
-                row(g, tr("Count", "Кол-во"), amount, rx, ry, rw);
+                ry = row(g, tr("Count", "Кол-во"), amount, rx, ry, rw);
+                row(g, tr("Speed", "Скорость"), speed, rx, ry, rw);
             } else if (which == Commands.SETBLOCK) {
                 if (v < Commands.FLAT) row(g, tr("Data", "Данные"), data, rx, ry, rw);
             } else {

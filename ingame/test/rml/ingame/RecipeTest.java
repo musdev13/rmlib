@@ -72,6 +72,9 @@ public final class RecipeTest {
         same("no language", null, Recipes.russian(java.util.Arrays.asList("fov:0.0")));
         ItemTest.run();
         FilesTest.run();
+        int[] sftp = SftpTest.run();
+        passed += sftp[0];
+        failed += sftp[1];
         for (String jar : args) jar(jar);
         System.out.println(passed + " passed, " + failed + " failed");
         if (failed > 0) System.exit(1);

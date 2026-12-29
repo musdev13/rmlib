@@ -44,9 +44,20 @@ Kits and points are kept in `.rml-menu` in the game's folder (`Store`). A kit go
 by shape the player's position, a server's address and, before 1.3, the world's clock. A tab that cannot work in the
 running version is not shown.
 
+The particle generator's "Preview" shows the particle in the client's world only (`Particles`): the world's method is
+found by its shape, and since 1.13 the particle objects are read from the class that registers them. The menu is not
+drawn for three seconds. Where something is not found, the button goes off.
+
 ## Files and Config
 
 `Disk` and `TextFile` hold every write to the disk: nothing is deleted for good (it goes to `.rml-trash` in the game's
 folder, or next to the item if that is on another disk), nothing is overwritten by a rename or copy, links are not
 followed by copies and deletes, and a save is atomic, keeps encoding and line endings, leaves one `.rml-bak` and is
 refused if the file changed since it was read. Disk work runs on `Work`'s threads.
+
+"SFTP" in Files runs the system's `ssh ... -s host sftp` (`Sftp`, protocol 3), so keys, ssh-agent, ssh config and
+known_hosts apply; host key checking is strict and there are no passwords. A saved connection (`.rml-menu/sftp.snbt`)
+is a name, host, port, user and start folder. A save goes through a temporary file that is renamed over the original
+with its permissions. The editor works on a copy kept under `.rml-menu/sftp`. Deleting on a server has no undo, and
+only empty folders can be deleted. Download and upload take single files and never overwrite. `ingame/test.sh` runs
+`SftpTest` against canned replies; with `-Drml.test.sftp` it also talks to a real server (see the class).
