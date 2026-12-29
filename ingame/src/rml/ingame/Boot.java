@@ -11,6 +11,7 @@ public final class Boot {
             if (a.equals("debug")) Hooks.debug = true;
             if (a.startsWith("hotkey=")) Keys.setHotkey(a.substring(7));
         }
+        Live.inst = inst;
         inst.addTransformer(new Transformer());
         Hooks.debug("agent ready, loader " + Hooks.class.getClassLoader());
     }

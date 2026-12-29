@@ -42,14 +42,12 @@ final class Gl {
     private static int get(int name) throws Throwable { return Lw.num(G11, "glGetInteger", name); }
     private static void able(int cap, boolean on) throws Throwable { Lw.call(G11, on ? "glEnable" : "glDisable", cap); }
 
-    /** Binds the atlas on the active unit, creating it when the context is new. */
+    /** Binds the atlas on the active unit, creating it when the context is new and adding what was drawn since. */
     private static void bindTexture(Ui ui) throws Throwable {
-        if (texture != 0 && Lw.is(G11, "glIsTexture", texture)) {
-            Lw.call(G11, "glBindTexture", TEX, texture);
-            return;
-        }
-        texture = Lw.num(G11, "glGenTextures");
+        boolean fresh = texture == 0 || !Lw.is(G11, "glIsTexture", texture);
+        if (fresh) texture = Lw.num(G11, "glGenTextures");
         Lw.call(G11, "glBindTexture", TEX, texture);
+        if (!fresh && ui.art.dirty.isEmpty()) return;
         int pbo = version >= 21 ? get(0x88EF) : 0;
         if (pbo != 0) Lw.call(G15, "glBindBuffer", UNPACK, 0);
         int[] old = new int[PIXEL_STORE.length];
@@ -57,9 +55,16 @@ final class Gl {
             old[i] = get(PIXEL_STORE[i]);
             Lw.call(G11, "glPixelStorei", PIXEL_STORE[i], i == 5 ? 4 : 0);
         }
-        Lw.call(G11, "glTexParameteri", TEX, 0x2800, 0x2600);
-        Lw.call(G11, "glTexParameteri", TEX, 0x2801, 0x2600);
-        Lw.call(G11, "glTexImage2D", TEX, 0, 0x8058, Art.SIZE, Art.SIZE, 0, 0x1908, 0x1401, ui.art.rgba());
+        if (fresh) {
+            Lw.call(G11, "glTexParameteri", TEX, 0x2800, 0x2600);
+            Lw.call(G11, "glTexParameteri", TEX, 0x2801, 0x2600);
+            Lw.call(G11, "glTexImage2D", TEX, 0, 0x8058, Art.SIZE, Art.SIZE, 0, 0x1908, 0x1401, ui.art.rgba());
+        }
+        for (int cell : ui.art.dirty) {
+            int[] a = Art.area(cell);
+            Lw.call(G11, "glTexSubImage2D", TEX, 0, a[0], a[1], a[2], a[3], 0x1908, 0x1401, ui.art.rgba(a));
+        }
+        ui.art.dirty.clear();
         for (int i = 0; i < old.length; i++) Lw.call(G11, "glPixelStorei", PIXEL_STORE[i], old[i]);
         if (pbo != 0) Lw.call(G15, "glBindBuffer", UNPACK, pbo);
     }

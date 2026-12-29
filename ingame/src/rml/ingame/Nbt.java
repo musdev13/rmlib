@@ -7,16 +7,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/** The NBT section: SNBT text and tree of one built-in sample item. Reads nothing from the game yet. */
+/** The NBT section: SNBT text and tree of one item. Not shown until real items can be read. */
 final class Nbt {
     private static final int BG = 0x1B1B1B, HEAD = 0x303030, GUTTER = 0x262626, NUMBER = 0x5E5E5E, TEXT = 0xD8D8D8, DIM = 0x8C8C8C,
             KEY = 0x8FC7FF, STR = 0xA5D68A, NUM = 0xF0B866, PUNCT = 0x9A9A9A, ROW = 0x292929;
-    static final String FILE = "diamond_sword";
-    static final String[][] ITEM = {{"Клинок", "55FFFF"}, {"Sharpness V", "AAAAAA"}, {"Unbreaking III", "AAAAAA"},
-            {"Бьёт дважды под дождём", "AA00AA"}, {"", "FFFFFF"}, {"When in Main Hand:", "AAAAAA"}, {" 12 Attack Damage", "00AA00"},
-            {"Пример, не предмет из игры", "555555"}};
 
-    private static final class Num {
+    static final class Num {
         final String text;
         final char type;
         Num(String text, char type) { this.text = text; this.type = type; }
@@ -32,31 +28,20 @@ final class Nbt {
         final List<Object[]> parts = new ArrayList<>();
     }
 
-    private final Object item = sample();
+    private final String file;
+    /** Map, List, String or Num. */
+    private final Object item;
+    private final String[][] tip;
     private final Set<String> folded = new HashSet<>();
     private final int[] scroll = new int[2];
     private int max;
     /** 0 code, 1 tree */
     private int view;
 
-    private static Map<String, Object> map(Object... kv) {
-        Map<String, Object> m = new LinkedHashMap<>();
-        for (int i = 0; i < kv.length; i += 2) m.put((String) kv[i], kv[i + 1]);
-        return m;
-    }
-
-    private static List<Object> list(Object... v) { return new ArrayList<>(java.util.Arrays.asList(v)); }
-
-    private static Object sample() {
-        return map("id", "minecraft:diamond_sword", "count", new Num("1", 'I'), "components", map(
-                "minecraft:custom_name", "{\"text\":\"Клинок\",\"color\":\"aqua\"}",
-                "minecraft:lore", list("{\"text\":\"Бьёт дважды под дождём\"}"),
-                "minecraft:enchantments", map("levels", map("minecraft:sharpness", new Num("5", 'I'), "minecraft:unbreaking", new Num("3", 'I'))),
-                "minecraft:attribute_modifiers", map("modifiers", list(map("id", "minecraft:base_attack_damage", "type", "minecraft:attack_damage",
-                        "amount", new Num("11.0d", 'D'), "operation", "add_value", "slot", "mainhand"))),
-                "minecraft:item_model", "example:storm_blade",
-                "minecraft:damage", new Num("120", 'I'),
-                "minecraft:custom_data", map("example:owner", "Player", "charges", new Num("3b", 'B'))));
+    Nbt(String file, Object item, String[][] tip) {
+        this.file = file;
+        this.item = item;
+        this.tip = tip;
     }
 
     private static String quote(String s) { return s.indexOf('"') >= 0 ? "'" + s + "'" : '"' + s + '"'; }
@@ -124,14 +109,14 @@ final class Nbt {
         }
         boolean code = view == 0;
         List<Line> list = new ArrayList<>();
-        walk(list, null, FILE, item, 0, "", true);
+        walk(list, null, file, item, 0, "", true);
         if (!code) list.removeIf(l -> l.closing);
-        String status = list.size() + (code ? " lines" : " entries"), title = FILE + ".snbt";
+        String status = list.size() + (code ? " lines" : " entries"), title = file + ".snbt";
         double statusX = wx + ww - 5 - c.wide(status, px), titleW = c.wide(title, px), titleX = wx + (ww - titleW) / 2;
         c.text(status, statusX, ty, DIM, px);
         if (titleX > tx + 4 && titleX + titleW < statusX - 4) {
             c.text(title, titleX, ty, TEXT, px);
-            c.zone(titleX, wy + 1, titleW, headH, null, ITEM);
+            c.zone(titleX, wy + 1, titleW, headH, null, tip);
         }
 
         double top = wy + 1 + headH, bodyH = wh - 2 - headH, gut = code ? 24 * u + 4 : 0;

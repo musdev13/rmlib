@@ -50,7 +50,11 @@ final class Lwjgl2 extends Input {
     void frame() throws Throwable {
         keys.drain();
         mouse.drain();
-        if (Hooks.open) Gl.draw(ui, Lw.num(D, "getWidth"), Lw.num(D, "getHeight"));
+        if (!Hooks.open) return;
+        int h = Lw.num(D, "getHeight");
+        // Not every movement becomes an event.
+        ui.mouse(Lw.num(M, "getX"), h - 1 - Lw.num(M, "getY"));
+        Gl.draw(ui, Lw.num(D, "getWidth"), h);
     }
 
     @Override void sendRelease(int id, int scan) throws Throwable {

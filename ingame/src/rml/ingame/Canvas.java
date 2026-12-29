@@ -7,7 +7,7 @@ import java.nio.ByteOrder;
 class Canvas {
     /** Texture coordinates, RGBA bytes, position: the layout of GL_T2F_C4UB_V3F. */
     static final int STRIDE = 24;
-    private static final int QUADS = 8192;
+    private static final int QUADS = 12288;
     private final ByteBuffer out = ByteBuffer.allocateDirect(QUADS * 6 * STRIDE).order(ByteOrder.nativeOrder());
     Art art;
     /** Screen pixels per GUI point, and per font pixel of the small text. */
@@ -52,6 +52,12 @@ class Canvas {
         Art.Sprite s = art.get(name);
         int l = px(x), t = px(y);
         quad(l, t, l + s.w * scale, t + s.h * scale, s.x, s.y, s.x + s.w, s.y + s.h, 0xFFFFFF, alpha);
+    }
+
+    /** An item picture, 16 points large whatever its resolution. */
+    final void item(Art.Sprite s, double x, double y) {
+        int l = px(x), t = px(y);
+        quad(l, t, l + 16 * scale, t + 16 * scale, s.x, s.y, s.x + s.w, s.y + s.h, 0xFFFFFF, 255);
     }
 
     /** The top left w x h pixels of a picture, each {@code zoom} points large. */

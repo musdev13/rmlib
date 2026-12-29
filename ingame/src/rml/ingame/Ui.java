@@ -7,7 +7,7 @@ import java.util.List;
 /** The menu in the look of the game's containers: a panel with creative tabs, a sunken dirt field and a button strip. */
 final class Ui extends Canvas {
     private static final int W = 384, H = 228, EDGE = 8, STRIP = 32, TAB = 28;
-    private static final String[][] SECTIONS = {{"Item NBT", "tag"}, {"Plugin config", "config"}, {"Files", "files"}, {"Guides", "guides"}};
+    static final String[][] SECTIONS = {{"Recipes", "recipes"}, {"Item NBT", "tag"}, {"Plugin config", "config"}, {"Files", "files"}, {"Guides", "guides"}};
 
     private static final class Zone {
         double x, y, w, h;
@@ -16,11 +16,9 @@ final class Ui extends Canvas {
     }
 
     private List<Zone> zones = new ArrayList<>();
-    private final Nbt nbt = new Nbt();
+    private final RecipesView recipes = new RecipesView();
     private int section;
     private double mx = -1, my = -1;
-    private String note;
-    private long noteUntil;
     /** Set by the Cancel button; the input side closes the menu. */
     boolean close;
 
@@ -40,17 +38,18 @@ final class Ui extends Canvas {
     }
 
     /** @param notches positive is away from the user */
-    void wheel(int notches) { if (section == 0) nbt.wheel(-2 * notches); }
+    void wheel(int notches) { if (section == 0) recipes.wheel(notches, mx); }
 
-    void select(int i) {
-        section = i;
-        note = null;
+    void opened() { recipes.open(); }
+
+    void select(int i) { section = i; }
+
+    void type(int cp) {
+        Hooks.debug("ui text " + new String(Character.toChars(cp)));
+        if (section == 0) recipes.type(cp);
     }
 
-    /** Nothing takes text yet; the input side already delivers it. */
-    void type(int cp) { Hooks.debug("ui text " + new String(Character.toChars(cp))); }
-
-    void backspace() {}
+    void backspace() { if (section == 0) recipes.backspace(); }
 
     boolean over(double x, double y, double w, double h) { return mx >= x && my >= y && mx < x + w && my < y + h; }
 
@@ -86,7 +85,7 @@ final class Ui extends Canvas {
         panel(x, y, pw, ph);
         tabs(x, y, pw, true);
         text(SECTIONS[section][0], x + 8, y + 6, 0x404040, scale);
-        String info = note != null && System.currentTimeMillis() < noteUntil ? note : section == 0 ? "sample data / пример данных" : null;
+        String info = section == 0 ? recipes.info() : null;
         if (info != null) text(info, x + pw - 8 - wide(info, small), y + 6 + Math.floor((7 - 7.0 * small / scale) / 2), 0x606060, small);
 
         int dx = x + 7, dy = y + 17, dw = pw - 14, dh = ph - 24;
@@ -99,10 +98,10 @@ final class Ui extends Canvas {
 
         int wx = dx + EDGE, wy = dy + EDGE;
         if (section == 0) {
-            nbt.draw(this, wx, wy, ww, wh);
+            recipes.draw(this, wx, wy, ww, wh);
             strip(wx + (ww - 178) / 2, wy + wh + 5);
         } else {
-            String t = "Not ready yet / Раздел ещё не готов";
+            String t = section == 1 ? "The game's items cannot be read yet / Чтение предметов ещё не готово" : "Not ready yet / Раздел ещё не готов";
             int size = wide(t, scale) <= ww ? scale : small;
             text(t, x + (pw - wide(t, size)) / 2, wy + wh / 2, 0xD8D8D8, size);
         }
@@ -128,7 +127,7 @@ final class Ui extends Canvas {
         }
     }
 
-    private void panel(int x, int y, int w, int h) {
+    void panel(int x, int y, int w, int h) {
         int[][] r = {
             {2, 0, w - 5, 1, 0}, {0, 2, 1, h - 5, 0}, {3, h - 1, w - 5, 1, 0}, {w - 1, 3, 1, h - 5, 0}, {1, 1, 1, 1, 0}, {w - 3, 1, 1, 1, 0},
             {w - 2, 2, 1, 1, 0}, {1, h - 3, 1, 1, 0}, {2, h - 2, 1, 1, 0}, {w - 2, h - 2, 1, 1, 0},
@@ -139,13 +138,10 @@ final class Ui extends Canvas {
     }
 
     private void strip(int x, int y) {
-        Runnable later = () -> say("Not ready yet / Ещё не готово");
-        button("copy", x, y, later, "Copy as...", "SNBT, /give, Paper or Skript");
-        button("search", x + 26, y, later, "Search", null);
-        button("back", x + 52, y, null, "Undo", "Nothing to undo");
-        button("forward", x + 78, y, null, "Redo", "Nothing to redo");
-        button("cancel", x + 130, y, () -> close = true, "Close", "Esc");
-        button("apply", x + 156, y, null, "Apply", "Sample data cannot be applied");
+        button("back", x + 26, y, recipes.hasBack() ? recipes::back : null, recipes.tr("Back", "Назад"), null);
+        button("forward", x + 52, y, recipes.hasForward() ? recipes::forward : null, recipes.tr("Forward", "Вперёд"), null);
+        button("search", x + 78, y, recipes.hasQuery() ? recipes::clear : null, recipes.tr("Clear the search", "Очистить поиск"), null);
+        button("cancel", x + 130, y, () -> close = true, recipes.tr("Close", "Закрыть"), "Esc");
     }
 
     private void button(String icon, int x, int y, Runnable click, String tip, String more) {
@@ -155,11 +151,6 @@ final class Ui extends Canvas {
         image(on ? icon : icon + "_off", x + (22 - s.w) / 2.0, y + (22 - s.h) / 2.0, on ? 255 : 89);
         String[] first = {tip, "FFFFFF"};
         zone(x, y, 22, 22, click, more == null ? new String[][] {first} : new String[][] {first, {more, "AAAAAA"}});
-    }
-
-    private void say(String s) {
-        note = s;
-        noteUntil = System.currentTimeMillis() + 5000;
     }
 
     private void tooltip(String[][] rows, int gw, int gh) {

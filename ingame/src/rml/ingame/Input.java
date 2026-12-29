@@ -53,7 +53,7 @@ abstract class Input {
                     ui.click();
                     if (ui.close) toggle = true;
                     ui.close = false;
-                } else if (id >= Keys.ONE[kind] && id < Keys.ONE[kind] + 4 && (own.contains(Keys.CTRL[kind][0]) || own.contains(Keys.CTRL[kind][1]))) {
+                } else if (id >= Keys.ONE[kind] && id < Keys.ONE[kind] + Ui.SECTIONS.length && (own.contains(Keys.CTRL[kind][0]) || own.contains(Keys.CTRL[kind][1]))) {
                     ui.select(id - Keys.ONE[kind]);
                     typing = false;
                 }
@@ -84,6 +84,7 @@ abstract class Input {
             own.clear();
             typing = false;
             grab();
+            ui.opened();
             Hooks.open = true;
         } else {
             Hooks.open = false;

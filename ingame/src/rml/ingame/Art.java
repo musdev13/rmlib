@@ -23,11 +23,16 @@ final class Art {
         int advance, dy;
     }
 
-    static final int SIZE = 512;
+    static final int SIZE = 1024;
+    /** The lower part holds item pictures, drawn when they are first seen. */
+    private static final int CELLS = 384, CELL = 64;
+    static final int CELL_COUNT = SIZE / CELL * ((SIZE - CELLS) / CELL);
     private static final String TEX = "assets/minecraft/textures/";
     private final int[] atlas = new int[SIZE * SIZE];
     private final Map<String, Sprite> sprites = new HashMap<>();
     private final Map<Character, Sprite> letters = new HashMap<>();
+    /** Cells changed since the last upload. */
+    final java.util.LinkedHashSet<Integer> dirty = new java.util.LinkedHashSet<>();
     private int penX = 4, penY, rowH = 4;
 
     Art() throws IOException {
@@ -66,6 +71,10 @@ final class Art {
 
         Png items = png("gui/items.png");
         if (items != null && items.w != 256) items = null;
+        Png table = png(TEX + "block/crafting_table_top.png", TEX + "blocks/crafting_table_top.png", "textures/blocks/workbench_top.png");
+        Png terrain = table == null ? png("terrain.png") : null;
+        if (terrain != null && terrain.w == 256) table = terrain.crop(11 * 16, 2 * 16, 16, 16);
+        add("recipes", table != null && table.w == 16 ? table : own.get("copy"));
         item("tag", own.get("tag"), items, 10, 2, "name_tag", "sign");
         item("config", own.get("paper"), items, 10, 3, "writable_book", "book_writable", "writingBook");
         item("files", own.get("folder"), items, 7, 9, "bundle", "chest_minecart", "minecart_chest", "minecartChest");
@@ -89,8 +98,16 @@ final class Art {
     }
 
     ByteBuffer rgba() {
-        ByteBuffer b = ByteBuffer.allocateDirect(atlas.length * 4).order(ByteOrder.BIG_ENDIAN);
-        for (int c : atlas) b.putInt(c << 8 | c >>> 24);
+        dirty.clear();
+        return rgba(new int[] {0, 0, SIZE, SIZE});
+    }
+
+    ByteBuffer rgba(int[] area) {
+        ByteBuffer b = ByteBuffer.allocateDirect(area[2] * area[3] * 4).order(ByteOrder.BIG_ENDIAN);
+        for (int y = 0; y < area[3]; y++) for (int x = 0; x < area[2]; x++) {
+            int c = atlas[(area[1] + y) * SIZE + area[0] + x];
+            b.putInt(c << 8 | c >>> 24);
+        }
         b.flip();
         return b;
     }
@@ -101,7 +118,7 @@ final class Art {
             penY += rowH;
             rowH = 0;
         }
-        if (penY + p.h > SIZE) throw new IllegalStateException("atlas full");
+        if (penY + p.h > CELLS) throw new IllegalStateException("atlas full");
         Sprite s = new Sprite();
         s.x = penX;
         s.y = penY;
@@ -113,11 +130,43 @@ final class Art {
         return s;
     }
 
+    /** Puts an item picture of up to 64 x 64 into a cell. */
+    Sprite cell(int n, Png p) {
+        Sprite s = new Sprite();
+        s.x = n % (SIZE / CELL) * CELL;
+        s.y = CELLS + n / (SIZE / CELL) * CELL;
+        s.w = p.w;
+        s.h = p.h;
+        for (int y = 0; y < p.h; y++) System.arraycopy(p.px, y * p.w, atlas, (s.y + y) * SIZE + s.x, p.w);
+        dirty.add(n);
+        return s;
+    }
+
+    /** x, y, width and height of a cell, for its upload. */
+    static int[] area(int n) { return new int[] {n % (SIZE / CELL) * CELL, CELLS + n / (SIZE / CELL) * CELL, CELL, CELL}; }
+
+    /** Whether every letter can be drawn. */
+    boolean can(String s) {
+        for (int i = 0; i < s.length(); i++) if (s.charAt(i) != ' ' && !letters.containsKey(s.charAt(i))) return false;
+        return true;
+    }
+
     private void add(String name, Png p) { sprites.put(name, place(p)); }
 
     // Files of the running game
 
-    private static InputStream open(String path) {
+    static boolean exists(String path) {
+        for (ClassLoader l : new ClassLoader[] {Hooks.lwjgl, ClassLoader.getSystemClassLoader()}) if (l != null && l.getResource(path) != null) return true;
+        return false;
+    }
+
+    /** The text of one of the game's files, or null. */
+    static String text(String path) throws IOException {
+        InputStream in = open(path);
+        return in == null ? null : read(in);
+    }
+
+    static InputStream open(String path) {
         for (ClassLoader l : new ClassLoader[] {Hooks.lwjgl, Thread.currentThread().getContextClassLoader(), ClassLoader.getSystemClassLoader()}) {
             InputStream in = l == null ? null : l.getResourceAsStream(path);
             if (in != null) return in;
@@ -126,7 +175,7 @@ final class Art {
     }
 
     /** The first of the paths that exists and can be read, or null. */
-    private static Png png(String... paths) {
+    static Png png(String... paths) {
         for (String p : paths) {
             InputStream in = open(p);
             if (in == null) continue;
@@ -159,9 +208,12 @@ final class Art {
         Png p = png(TEX + "font/ascii.png", "font/default.png", "default.png");
         if (p == null || p.w != 128 || p.h != 128) throw new IOException("the game's font was not found");
         for (char c = 33; c < 127; c++) letter(c, p.crop((c & 15) * 8, (c >> 4) * 8, 8, 8), 0);
+        // The second half of the sheet follows the old DOS order.
+        String more = "ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜø£Ø×ƒáíóúñÑªº¿®¬½¼¡«»";
+        for (int i = 0; i < more.length(); i++) letter(more.charAt(i), p.crop((i & 15) * 8, 64 + (i >> 4) * 8, 8, 8), 0);
     }
 
-    private static boolean wanted(char c) { return c >= 0x400 && c < 0x460 || "ҐґІі«»—–…№".indexOf(c) >= 0; }
+    private static boolean wanted(char c) { return c >= 0x400 && c < 0x460 || c >= 0xA1 && c < 0x250 || c >= 0x370 && c < 0x400 || "ҐґІі«»—–…№".indexOf(c) >= 0; }
 
     /** Since 1.13 the font is described by JSON; only its bitmap parts are read. */
     private void gameLetters(String path) throws IOException {
@@ -223,7 +275,7 @@ final class Art {
 
     private static InputStream own(String name) { return ClassLoader.getSystemResourceAsStream("rml/ingame/" + name); }
 
-    private static String read(InputStream in) throws IOException {
+    static String read(InputStream in) throws IOException {
         try (InputStream i = in) {
             ByteArrayOutputStream b = new ByteArrayOutputStream();
             byte[] buf = new byte[8192];
