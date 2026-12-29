@@ -4,6 +4,8 @@ import java.io.InputStream;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.lang.reflect.ParameterizedType;
+import java.lang.reflect.Type;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -94,6 +96,8 @@ final class Particles {
             if (me == null || feet == null || look == null) throw new IllegalStateException("no player");
             Object particle = v >= FLAT ? named.get(name.substring(name.indexOf(':') + 1)) : null;
             if (v >= FLAT && particle == null) return null;
+            // Up to 1.12 these take numbers naming a block or an item, which there are none to give.
+            if (v >= V8 && v < FLAT && name.matches("(iconcrack|blockcrack|blockdust|fallingdust).*")) return null;
             double yaw = Math.toRadians(look[0]), pitch = Math.toRadians(look[1]), far = 2.5;
             double[] at = {feet[0] - Math.sin(yaw) * Math.cos(pitch) * far, feet[1] + 1.62 - Math.sin(pitch) * far, feet[2] + Math.cos(yaw) * Math.cos(pitch) * far};
             for (Object holder : new Object[] {me, ((Adapter) game).mc()}) {
@@ -213,9 +217,37 @@ final class Particles {
                 Object value = f.get(null);
                 if (value != null) m.put(name, value);
             }
+            showable(m, all, names);
             return m;
         }
         return null;
+    }
+
+    /**
+     * A registered type is not always a particle: dust, blocks and items need parameters. Where the game has a ready
+     * one of the type's own class (dust has its red one), that is shown; the rest are left out, as a preview of them
+     * would fail in the game's code and turn the preview off for all.
+     */
+    private static void showable(Map<String, Object> m, Field[] all, Map<String, String> names) throws ReflectiveOperationException {
+        Class<?>[] particle = m.get("flame").getClass().getInterfaces();
+        for (Field f : all) {
+            String name = names.get(f.getName());
+            if (name == null || !(f.getGenericType() instanceof ParameterizedType)) continue;
+            Type of = ((ParameterizedType) f.getGenericType()).getActualTypeArguments()[0];
+            if (!(of instanceof Class) || fits(m.get(name), particle)) continue;
+            for (Field ready : ((Class<?>) of).getDeclaredFields()) {
+                if (!Modifier.isStatic(ready.getModifiers()) || ready.getType() != of) continue;
+                ready.setAccessible(true);
+                m.put(name, ready.get(null));
+                break;
+            }
+        }
+        m.values().removeIf(v -> !fits(v, particle));
+    }
+
+    private static boolean fits(Object o, Class<?>[] interfaces) {
+        for (Class<?> i : interfaces) if (i.isInstance(o)) return true;
+        return false;
     }
 
     /** Static field to the first string loaded on the way to it, from the class's initializer. */
