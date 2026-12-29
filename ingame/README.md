@@ -50,3 +50,10 @@ running version is not shown.
 folder, or next to the item if that is on another disk), nothing is overwritten by a rename or copy, links are not
 followed by copies and deletes, and a save is atomic, keeps encoding and line endings, leaves one `.rml-bak` and is
 refused if the file changed since it was read. Disk work runs on `Work`'s threads.
+
+"SFTP" in Files runs the system's `ssh ... -s host sftp` (`Sftp`, protocol 3), so keys, ssh-agent, ssh config and
+known_hosts apply; host key checking is strict and there are no passwords. A saved connection (`.rml-menu/sftp.snbt`)
+is a name, host, port, user and start folder. A save goes through a temporary file that is renamed over the original
+with its permissions. The editor works on a copy kept under `.rml-menu/sftp`. Deleting on a server has no undo, and
+only empty folders can be deleted. Download and upload take single files and never overwrite. `ingame/test.sh` runs
+`SftpTest` against canned replies; with `-Drml.test.sftp` it also talks to a real server (see the class).

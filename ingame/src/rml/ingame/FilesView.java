@@ -28,6 +28,9 @@ final class FilesView {
     private final Ui ui;
     private final ConfigView config;
     private final Work work = new Work();
+    private final RemoteView sftp;
+    /** Whether the server side is shown in place of the local files. */
+    private boolean remote;
     private Path game, dir;
     private final Deque<Path> back = new ArrayDeque<>(), forward = new ArrayDeque<>();
     private Disk.Listing listing;
@@ -55,6 +58,11 @@ final class FilesView {
     FilesView(Ui ui, ConfigView config) {
         this.ui = ui;
         this.config = config;
+        sftp = new RemoteView(ui, config, () -> {
+            remote = false;
+            ui.focus = null;
+            list();
+        });
     }
 
     private static String tr(String en, String ru) { return RecipesView.tr(en, ru); }
@@ -74,7 +82,8 @@ final class FilesView {
             showPath();
         }
         asking = NONE;
-        list();
+        if (remote) sftp.open(game, dir);
+        else list();
     }
 
     private void showPath() {
@@ -336,6 +345,10 @@ final class FilesView {
     // Input
 
     void type(int cp) {
+        if (remote) {
+            sftp.type(cp);
+            return;
+        }
         if (asking != NONE && asking != DELETE) field.type(cp);
         else if (ui.focus == path) path.type(cp);
         else if (ui.focus == filter && filter.type(cp)) refilter();
@@ -349,6 +362,7 @@ final class FilesView {
 
     /** @return false if there was nothing to leave and the menu may close */
     boolean escape() {
+        if (remote) return sftp.escape();
         if (asking != NONE) asking = NONE;
         else if (ui.focus == path) showPath();
         else if (!filtered.isEmpty()) {
@@ -360,6 +374,10 @@ final class FilesView {
     }
 
     void key(int k, boolean ctrl, boolean shift) {
+        if (remote) {
+            sftp.key(k, ctrl, shift);
+            return;
+        }
         if (asking != NONE) {
             if (k == Keys.ENTER) answer();
             else if (asking != DELETE) field.key(k, ctrl, shift, Input.current, false);
@@ -403,6 +421,10 @@ final class FilesView {
     }
 
     void wheel(int notches, double x) {
+        if (remote) {
+            sftp.wheel(notches);
+            return;
+        }
         if (x >= paneRight) previewScroll -= notches * 3;
         else scroll -= notches * (tiles ? 1 : 3);
     }
@@ -439,7 +461,7 @@ final class FilesView {
     }
 
     /** A folder or a page in the colour of its kind, {@code u} points per pixel of 16. */
-    private static void icon(Ui g, Disk.Entry e, double x, double y, double u) {
+    static void icon(Ui g, Disk.Entry e, double x, double y, double u) {
         int c = tint(e), dark = c >> 1 & 0x7F7F7F;
         if (e.dir) {
             g.rect(x + u, y + 2 * u, 6 * u, 2 * u, dark);
@@ -472,6 +494,10 @@ final class FilesView {
 
     void draw(Ui g, int x, int y, int w, int h) {
         work.pump();
+        if (remote) {
+            sftp.draw(g, x, y, w, h);
+            return;
+        }
         if (preview != null && preview.picture != null && preview.sprite == null) preview.sprite = g.art.cell(Art.PREVIEW, preview.picture);
         double textY = 6.5 - 3.5 * g.small / g.scale;
         button(g, "..", x, y, 16, dir.getParent() == null ? null : this::up);
@@ -482,10 +508,16 @@ final class FilesView {
             scroll = 0;
             reveal = true;
         });
+        button(g, "SFTP", x + 164, y + 15, 32, () -> {
+            remote = true;
+            asking = NONE;
+            ui.focus = null;
+            sftp.open(game, dir);
+        });
         if (listing != null) {
             int n = listing.entries.size();
             String t = listing.capped ? tr("first " + n + " shown, there are more: use the filter", "показаны первые " + n + ", есть ещё: сузьте фильтром") : n + tr(" items", " шт.");
-            t = RecipesView.fit(g, t, w - 168);
+            t = RecipesView.fit(g, t, w - 202);
             g.text(t, x + w - 2 - g.wide(t, g.small), y + 15 + textY, listing.capped ? WARN : 0x8C8C8C, g.small);
         }
         int top = y + 30, ph = h - 30 - 11, lw = w - Math.min(140, w / 3) - 2;
@@ -632,6 +664,10 @@ final class FilesView {
     }
 
     void strip(Ui g, int x, int y, int w) {
+        if (remote) {
+            sftp.strip(g, x, y, w);
+            return;
+        }
         if (asking != NONE) {
             String name = asking == FOLDER ? "" : subject.getFileName().toString();
             String q = asking == DELETE ? tr("Delete ", "Удалить ") + name + tr("? It goes to " + Disk.TRASH, "? Уйдёт в " + Disk.TRASH)

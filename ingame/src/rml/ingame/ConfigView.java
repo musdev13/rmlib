@@ -52,6 +52,8 @@ final class ConfigView {
     private final Work work = new Work();
     private final Map<Path, Doc> docs = new LinkedHashMap<>();
     private Doc doc;
+    /** The copies of servers' files among what is open. */
+    private final Map<Path, Remote.Link> links = new java.util.HashMap<>();
     private Path loading;
     private final Editor search = new Editor(false);
     private boolean searching, saving, hooked;
@@ -89,10 +91,22 @@ final class ConfigView {
         load(p);
     }
 
+    /** Opens a server's file. */
+    void open(Remote.Link l) {
+        Doc d = docs.get(l.local);
+        if (d == null || !d.dirty()) links.put(l.local, l);
+        open(l.local);
+    }
+
     private void load(Path p) {
         loading = p;
         doc = null;
-        work.read(() -> TextFile.load(p), (f, e) -> {
+        message = null;
+        final Remote.Link link = links.get(p);
+        work.read(() -> {
+            if (link != null) link.fetch();
+            return TextFile.load(p);
+        }, (f, e) -> {
             if (!p.equals(loading)) return;
             loading = null;
             if (e != null) {
@@ -142,8 +156,10 @@ final class ConfigView {
         question = NONE;
         saving = true;
         final String text = d.area.text();
+        final Remote.Link link = links.get(path(d));
         work.write(() -> {
-            d.file.save(text);
+            if (link != null) link.save(d.file, text);
+            else d.file.save(text);
             return true;
         }, (ok, e) -> {
             saving = false;
@@ -154,8 +170,15 @@ final class ConfigView {
             }
             d.saved = text;
             d.seen = -1;
-            say(GOOD, tr("Saved. The copy before: ", "Сохранено. Прежняя копия: ") + d.file.path.getFileName() + TextFile.BACKUP);
+            say(GOOD, link != null ? tr("Saved on the server", "Сохранено на сервере")
+                    : tr("Saved. The copy before: ", "Сохранено. Прежняя копия: ") + d.file.path.getFileName() + TextFile.BACKUP);
         });
+    }
+
+    /** The name the document is kept under. */
+    private Path path(Doc d) {
+        for (Map.Entry<Path, Doc> e : docs.entrySet()) if (e.getValue() == d) return e.getKey();
+        return null;
     }
 
     /** If the game ends with changes in memory, they go next to their files, never over anything. */
@@ -226,7 +249,13 @@ final class ConfigView {
 
     /** Esc and the cross: closes the search or the question, asks about changes, else goes back to Files. */
     void cancel() {
-        if (searching) searchOff();
+        Remote.Link link = doc == null ? null : links.get(path(doc));
+        if (loading != null && links.containsKey(loading)) {
+            links.get(loading).remote.cancel();
+            loading = null;
+            ui.select(Ui.FILES);
+        } else if (saving && link != null) link.remote.cancel();
+        else if (searching) searchOff();
         else if (question != NONE) question = NONE;
         else if (doc != null && doc.dirty()) question = DISCARD;
         else ui.select(Ui.FILES);
@@ -238,8 +267,7 @@ final class ConfigView {
         if (doc == null) return;
         if (q == ANYWAY) save(true);
         else if (q == DISCARD || q == RELOAD) {
-            Path p = null;
-            for (Map.Entry<Path, Doc> e : docs.entrySet()) if (e.getValue() == doc) p = e.getKey();
+            Path p = path(doc);
             docs.remove(p);
             if (q == RELOAD) load(p);
             else {
@@ -259,7 +287,7 @@ final class ConfigView {
         work.pump();
         if (doc == null) {
             RecipesView.pane(g, x, y, w, h);
-            ItemView.centre(g, loading != null ? tr("Reading...", "Читаю...") : tr("Open a text file in Files", "Откройте текстовый файл в разделе «Файлы»"), x, y, w, h);
+            ItemView.centre(g, loading != null ? (links.containsKey(loading) ? tr("Downloading... Esc cancels", "Скачиваю... Esc — отмена") : tr("Reading...", "Читаю...")) : tr("Open a text file in Files", "Откройте текстовый файл в разделе «Файлы»"), x, y, w, h);
             if (message != null && System.currentTimeMillis() < messageUntil) g.text(RecipesView.fit(g, message, w - 8), x + 4, y + h - 9, messageColor, g.small);
             return;
         }
@@ -284,9 +312,11 @@ final class ConfigView {
         Path p = d.file.path;
         String name = p.getFileName() + (d.dirty() ? " *" : "");
         if (p.getParent() != null && p.getParent().getFileName() != null) name = p.getParent().getFileName() + "/" + name;
+        Remote.Link link = links.get(path(d));
+        if (link != null) name = link.label() + (d.dirty() ? " *" : "");
         double room = w - rw - 16 - (searching ? 110 : 0);
         g.text(RecipesView.fit(g, name, room), x + 4, ty, 0xD8D8D8, g.small);
-        g.zone(x, y, Math.max(10, room), 13, null, new String[][] {{p.toString(), "AAAAAA"}, {d.file.charset.name() + (d.file.eol.equals("\r\n") ? " CRLF" : d.file.eol.equals("\r") ? " CR" : " LF"), "555555"}});
+        g.zone(x, y, Math.max(10, room), 13, null, new String[][] {{link != null ? link.label() : p.toString(), "AAAAAA"}, {d.file.charset.name() + (d.file.eol.equals("\r\n") ? " CRLF" : d.file.eol.equals("\r") ? " CR" : " LF"), "555555"}});
         if (searching) search.draw(g, x + w - 110 - rw - 8, y + 1, 108, 11, tr("Search", "Поиск"), g.focus == search, false);
 
         d.area.draw(g, x, y + 14, w, h - 26, g.focus == null && question == NONE);
@@ -297,6 +327,10 @@ final class ConfigView {
 
         String t = message != null && System.currentTimeMillis() < messageUntil ? message : null;
         int c = messageColor;
+        if (saving && link != null) {
+            t = tr("Saving to the server... Esc cancels", "Сохраняю на сервер... Esc — отмена");
+            c = WARN;
+        }
         if (t == null) {
             List<String> u = unsaved();
             u.remove(p.getFileName().toString());
