@@ -74,6 +74,18 @@ final class Particles {
         if (Hooks.debug) t.printStackTrace();
     }
 
+    /**
+     * In Alpha the world takes the call and nothing is seen (tried with a1.2.6), so the preview is off there. Alpha
+     * and Beta have one version number: told apart by the game's archive or the launch arguments.
+     */
+    static boolean unseen() {
+        return alpha(System.getProperty("sun.java.command", ""), System.getProperty("java.class.path", ""));
+    }
+
+    static boolean alpha(String command, String classPath) {
+        return command.matches("(?s).*--version a\\d.*") || classPath.matches("(?s).*[/\\\\]a1\\.[0-9][^/\\\\]*\\.jar.*");
+    }
+
     /** Whether a preview can be offered now; the first calls of a new version start the reading it needs. */
     static boolean ready(GameState game) {
         if (broken || !(game instanceof Adapter)) return false;
