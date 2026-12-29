@@ -184,7 +184,13 @@ final class Commands {
         } catch (NumberFormatException e) {
             throw new ItemData.Problem("Spread must be a number from 0 to 100", "Разброс: число от 0 до 100");
         }
-        return "particle " + id(name) + " " + coordinate(x) + " " + coordinate(y) + " " + coordinate(z) + " " + d + " " + d + " " + d + " " + speed(speed) + " " + number(count, 1, 1000);
+        return "particle " + id(name) + dust(v, name) + " " + coordinate(x) + " " + coordinate(y) + " " + coordinate(z) + " " + d + " " + d + " " + d + " " + speed(speed) + " " + number(count, 1, 1000);
+    }
+
+    /** Since 1.13 dust is refused without a colour and a size: the red of redstone, as the preview shows it. */
+    private static String dust(int v, String name) {
+        if (v < FLAT || !name.trim().matches("(minecraft:)?dust")) return "";
+        return v >= COMPONENTS ? "{color:[1.0,0.0,0.0],scale:1.0}" : " 1 0 0 1";
     }
 
     static String speed(String typed) throws ItemData.Problem {

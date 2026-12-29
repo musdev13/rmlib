@@ -69,7 +69,11 @@ final class CommandsView extends Page {
         }
         int cy = py + h - 38;
         boolean particle = which == Commands.PARTICLE;
-        int pane = particle ? w - 196 : w - 140;
+        String copy = tr("Copy", "Копировать"), run = tr("Run", "Выполнить"), preview = tr("Preview", "Показать");
+        // each button as wide as its word needs; the line of the command takes what is left
+        int cw = (int) Math.max(60, g.wide(copy, g.small) + 7), rw = (int) Math.max(60, g.wide(run, g.small) + 7);
+        int pw = particle ? (int) Math.max(60, g.wide(preview, g.small) + 7) : 0;
+        int pane = w - cw - rw - pw - (particle ? 8 : 6);
         RecipesView.pane(g, px, cy, pane, 24);
         String shown = line != null ? "/" + line : problem;
         int color = line != null ? 0xE0E0E0 : WARN;
@@ -78,11 +82,11 @@ final class CommandsView extends Page {
         g.text(shown.substring(0, cut), px + 4, cy + 4, color, g.small);
         if (cut < shown.length()) g.text(RecipesView.fit(g, shown.substring(cut), pane - 8), px + 4, cy + 13, color, g.small);
         final String send = line;
-        button(g, tr("Copy", "Копировать"), px + w - (particle ? 192 : 136), cy + 5, particle ? 60 : 66, false, send == null ? null : () -> copy("/" + send));
+        button(g, copy, px + pane + 4, cy + 5, cw, false, send == null ? null : () -> copy("/" + send));
         String why = send == null ? "" : item.blocked(Commands.NAMES[which]);
-        button(g, tr("Run", "Выполнить"), px + w - (particle ? 130 : 68), cy + 5, particle ? 60 : 68, false, why == null ? () -> item.order(send) : null,
+        button(g, run, px + pane + cw + 6, cy + 5, rw, false, why == null ? () -> item.order(send) : null,
                 why == null || why.isEmpty() ? new String[0] : new String[] {why});
-        if (particle) button(g, tr("Preview", "Показать"), px + w - 68, cy + 5, 68, false, item.inWorld && Particles.ready(item.game) ? this::preview : null);
+        if (particle) button(g, preview, px + w - pw, cy + 5, pw, false, item.inWorld && Particles.ready(item.game) && !Particles.unseen() ? this::preview : null);
         status(g, px, py + h - 12, w, send == null ? null : why, PLAIN);
     }
 
@@ -119,6 +123,7 @@ final class CommandsView extends Page {
             case Commands.EFFECT: return Commands.effect(v, to, id.text(), seconds.text(), level.text(), hide);
             case Commands.ENCHANT: return Commands.enchant(v, to, id.text(), level.text());
             case Commands.PARTICLE:
+                if (v < Commands.V8 && Particles.unseen()) throw new ItemData.Problem("No /particle; Alpha shows no preview", "Нет /particle; в Alpha нет показа");
                 if (v < Commands.V8) throw new ItemData.Problem("No /particle here: preview only", "Нет /particle: только показ");
                 return Commands.particle(v, id.text(), x.text(), y.text(), z.text(), spread.text(), speed.text(), amount.text());
             case Commands.SETBLOCK: return Commands.setblock(v, x.text(), y.text(), z.text(), id.text(), data.text());

@@ -404,8 +404,10 @@ final class RemoteView {
     }
 
     private void hosts(Ui g, int x, int y, int w, int h) {
-        button(g, tr("Local files", "Локальные файлы"), x, y, 90, leave);
-        g.text(RecipesView.fit(g, tr("SFTP through your ssh. Keys only, no passwords", "SFTP через ваш ssh. Только ключи, без паролей"), w - 96), x + 94, y + 3, 0x8C8C8C, g.small);
+        String back = tr("Local files", "Локальные файлы");
+        double lb = Math.max(90, g.wide(back, g.small) + 6);
+        button(g, back, x, y, lb, leave);
+        g.text(RecipesView.fit(g, tr("SFTP through your ssh. Keys only, no passwords", "SFTP через ваш ssh. Только ключи, без паролей"), w - lb - 6), x + lb + 4, y + 3, 0x8C8C8C, g.small);
         int lw = w / 2 - 2, top = y + 17, ph = h - 17 - 11;
         RecipesView.pane(g, x, top, lw, ph);
         if (hosts.isEmpty()) ItemView.centre(g, tr("No connections yet", "Подключений пока нет"), x, top, lw, ph);
@@ -420,16 +422,21 @@ final class RemoteView {
         }
         Editor[] fields = {name, host, port, user, start};
         String[] hints = {tr("Name", "Название"), tr("Host or ssh config alias", "Адрес или имя из ssh config"), tr("Port (empty: from config)", "Порт (пусто: из config)"),
-                tr("User (empty: from config)", "Пользователь (пусто: из config)"), tr("Start folder (empty: home)", "Начальная папка (пусто: домашняя)")};
+                tr("User (empty: from config)", "Пользователь (пусто: из config)"), tr("Start folder (empty: home)", "Папка (пусто: домашняя)")};
         int fx = x + lw + 4, fw = w - lw - 4;
         for (int i = 0; i < 5; i++) {
             final Editor e = fields[i];
             e.draw(g, fx, top + i * 16, fw, 13, hints[i], g.focus == e, false);
         }
-        int by = top + 81, bw = (fw - 4) / 3;
-        button(g, tr("Save", "Сохранить"), fx, by, bw, host.text().trim().isEmpty() ? null : this::add);
-        button(g, tr("Remove", "Убрать"), fx + bw + 2, by, bw, picked < 0 ? null : () -> ask(FORGET));
-        button(g, tr("Connect", "Подключить"), fx + 2 * bw + 4, by, bw, picked < 0 || busy != null ? null : this::connect);
+        int by = top + 81;
+        String save = tr("Save", "Сохранить"), remove = tr("Remove", "Убрать"), link = tr("Connect", "Подключить");
+        // each button as wide as its word needs, the rest shared
+        double sw = g.wide(save, g.small), rw = g.wide(remove, g.small), cw = g.wide(link, g.small), spare = (fw - 4 - sw - rw - cw) / 3;
+        sw += spare;
+        rw += spare;
+        button(g, save, fx, by, sw, host.text().trim().isEmpty() ? null : this::add);
+        button(g, remove, fx + sw + 2, by, rw, picked < 0 ? null : () -> ask(FORGET));
+        button(g, link, fx + sw + rw + 4, by, fw - sw - rw - 4, picked < 0 || busy != null ? null : this::connect);
         status(g, x, y + h - 9, w, tr("Connect once with ssh in a terminal to accept a new server's key", "Ключ нового сервера примите один раз через ssh в терминале"), PLAIN);
     }
 

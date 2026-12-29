@@ -103,6 +103,8 @@ final class MenuTest {
         same("enchant 1.12", "enchant @p 16 3", Commands.enchant(v("1.12.2"), "@p", Commands.enchantments(v("1.12.2")).stream().filter(c -> c[1].equals("sharpness")).findFirst().get()[0], "3"));
         same("particle 1.12", "particle flame ~ ~1 ~ 0.5 0.5 0.5 0.02 20", Commands.particle(v("1.12.2"), "flame", "~", "~1", "~", "0.5", "0.02", "20"));
         same("particle 1.20", "minecraft:flame", Commands.table(Commands.PARTICLES, v("1.20.4")).get(0)[0]);
+        same("dust 1.20.4", "particle minecraft:dust 1 0 0 1 ~ ~1 ~ 0.5 0.5 0.5 0.02 20", Commands.particle(v("1.20.4"), "minecraft:dust", "~", "~1", "~", "0.5", "0.02", "20"));
+        same("dust 1.21", "particle dust{color:[1.0,0.0,0.0],scale:1.0} ~ ~1 ~ 0.5 0.5 0.5 0.02 20", Commands.particle(v("1.21.11"), "dust", "~", "~1", "~", "0.5", "0.02", "20"));
         same("setblock 1.12", "setblock 1 2 3 minecraft:wool 14", Commands.setblock(v("1.12.2"), "1", "2", "3", "minecraft:wool", "14"));
         same("setblock 1.13", "setblock ~ ~ ~ minecraft:stone", Commands.setblock(v("1.13"), "~", "~", "~", "minecraft:stone", "3"));
 
