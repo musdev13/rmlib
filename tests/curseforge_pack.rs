@@ -672,7 +672,13 @@ fn updates_are_found_by_the_archive() {
         let channel = ReleaseType::Release;
         block_on(f.instances.curseforge_update(&f.client, name, channel))
     };
+    f.site.lock().seen.clear();
     let updates = update("fun").unwrap();
+    // The files for this Minecraft and for later ones together
+    let of_files = |request: &String| request.ends_with("/v1/mods/files");
+    let requests = f.site.requests();
+    let asked = requests.iter().filter(|request| of_files(request));
+    assert_eq!(asked.count(), 1, "{requests:?}");
     assert_eq!((updates.current.id, updates.project.id), (701, 7));
     assert_eq!(updates.update.unwrap().id, 702);
     assert_eq!(updates.later_minecraft.unwrap().id, 703);

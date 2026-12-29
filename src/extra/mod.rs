@@ -22,6 +22,8 @@ mod forge_meta;
 mod installer;
 #[cfg(feature = "instances")]
 pub mod instances;
+#[cfg(all(windows, any(feature = "curseforge", feature = "instances")))]
+mod known_folder;
 #[cfg(feature = "modrinth")]
 pub mod modrinth;
 #[cfg(any(feature = "resman-servers", feature = "server"))]

@@ -1,6 +1,11 @@
+use std::collections::HashMap;
+
 use super::client::get_json;
 use super::dto::{Dependency, Project, ProjectMember, VersionFilters};
 use super::error::ModrinthError;
+
+// The IDs are in the address, which cannot be of any length
+pub(super) const IDS_BATCH: usize = 100;
 
 pub async fn get_project(id_or_slug: &str) -> Result<Project, ModrinthError> {
     if id_or_slug.is_empty() {
@@ -17,6 +22,21 @@ pub async fn get_projects(ids: &[String]) -> Result<Vec<Project>, ModrinthError>
     }
     let ids_json = serde_json::to_string(ids)?;
     get_json("/projects", &[("ids", ids_json)]).await
+}
+
+/// By their IDs; those that Modrinth does not know are left out.
+pub(crate) async fn projects_by_id(
+    ids: impl IntoIterator<Item = String>,
+) -> Result<HashMap<String, Project>, ModrinthError> {
+    let mut ids: Vec<String> = ids.into_iter().collect();
+    ids.sort();
+    ids.dedup();
+    let mut found = HashMap::new();
+    for batch in ids.chunks(IDS_BATCH) {
+        let projects = get_projects(batch).await?;
+        found.extend(projects.into_iter().map(|p| (p.id.clone(), p)));
+    }
+    Ok(found)
 }
 
 pub async fn get_project_by_hash(hash: &str) -> Result<Project, ModrinthError> {

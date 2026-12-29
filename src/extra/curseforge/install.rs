@@ -1,6 +1,6 @@
 //! Installing content into a directory, without an instance.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use super::blocked::BlockedFile;
@@ -15,7 +15,7 @@ use crate::core::disk::check_space;
 use crate::core::download::temp_file;
 use crate::core::safe_name;
 use crate::core::version::install::sha1_file;
-use crate::extra::content::free_name;
+use crate::extra::content::{Fetched, Placing};
 
 fn directory(class: Option<ProjectClass>, params: &InstallParams) -> Option<PathBuf> {
     if let Some(dir) = &params.install_dir {
@@ -58,6 +58,22 @@ pub(crate) fn copy_checked(
     Ok(temp)
 }
 
+fn target_dir(project: &Project, params: &InstallParams) -> Result<PathBuf, CurseForgeError> {
+    let class = project.class();
+    if let Some(dir) = directory(class, params) {
+        return Ok(dir);
+    }
+    if params.game_path.is_none() {
+        return Err(CurseForgeError::InvalidArgument(
+            "either install_dir or game_path is required".into(),
+        ));
+    }
+    let kind = class.map_or("this content", ProjectClass::as_str);
+    Err(CurseForgeError::UnsupportedContentType(format!(
+        "{kind} requires an explicit install_dir"
+    )))
+}
+
 impl CurseForge {
     /// Installs the newest file of a project that fits, or the one numbered `file`. What
     /// only a browser may download is named in `blocked`, unless it is in `downloads`.
@@ -67,19 +83,9 @@ impl CurseForge {
         file: Option<u32>,
         params: &InstallParams,
     ) -> Result<InstallResult, CurseForgeError> {
-        let class = project.class();
-        let Some(dir) = directory(class, params) else {
-            if params.game_path.is_none() {
-                return Err(CurseForgeError::InvalidArgument(
-                    "either install_dir or game_path is required".into(),
-                ));
-            }
-            let kind = class.map_or("this content", ProjectClass::as_str);
-            return Err(CurseForgeError::UnsupportedContentType(format!(
-                "{kind} requires an explicit install_dir"
-            )));
-        };
-        let filters = params.filters(class);
+        // Before anything is asked
+        target_dir(project, params)?;
+        let filters = params.filters(project.class());
         let file = match file {
             Some(id) => Some(self.file(project.id, id).await?),
             None => {
@@ -92,13 +98,33 @@ impl CurseForge {
         let file = file.ok_or_else(|| {
             CurseForgeError::NoCompatibleFile(format!("{} for {}", project.slug, filters.wanted()))
         })?;
+        self.install_file(project, file, params).await
+    }
+
+    /// [`CurseForge::install`] with a file that is known already: it is not asked about.
+    pub async fn install_file(
+        &self,
+        project: &Project,
+        file: ProjectFile,
+        params: &InstallParams,
+    ) -> Result<InstallResult, CurseForgeError> {
+        let dir = target_dir(project, params)?;
         let mut result = InstallResult::default();
-        self.place(project, &file, &dir, params, &mut result)
+        let mut files = Vec::new();
+        self.fetch_file(project, &file, &dir, params, &mut files, &mut result)
             .await?;
         if params.install_required_dependencies {
-            self.dependencies(project, file, params, &mut result)
+            self.dependencies(project, file, params, &mut files, &mut result)
                 .await?;
         }
+        let mut placing = Placing::new(params.overwrite);
+        for (mut file, temp) in files {
+            if let Some(temp) = temp {
+                file.path = placing.place(temp, &file.path, Some(&file.sha1))?;
+            }
+            result.installed.push(file);
+        }
+        placing.keep();
         Ok(result)
     }
 
@@ -108,6 +134,7 @@ impl CurseForge {
         project: &Project,
         file: ProjectFile,
         params: &InstallParams,
+        files: &mut Vec<Fetched<InstalledFile>>,
         result: &mut InstallResult,
     ) -> Result<(), CurseForgeError> {
         let mut seen = HashSet::from([project.id]);
@@ -125,11 +152,15 @@ impl CurseForge {
                 break;
             }
             let projects = self.projects(&wanted).await?;
-            let is_mod = |project: &Project| project.class() == Some(ProjectClass::Mod);
-            let (mods, others): (Vec<_>, Vec<_>) = projects.iter().cloned().partition(is_mod);
-            let filters = params.filters(Some(ProjectClass::Mod));
-            let mut newest = self.newest_files(&mods, &filters).await?;
-            newest.extend(self.newest_files(&others, &params.filters(None)).await?);
+            let of_mods = params.filters(Some(ProjectClass::Mod));
+            let of_others = params.filters(None);
+            let each = projects.iter().map(|project| match project.class() {
+                Some(ProjectClass::Mod) => (project, &of_mods),
+                _ => (project, &of_others),
+            });
+            let newest = self.newest_of_each(&each.collect::<Vec<_>>()).await?;
+            let newest = newest.into_iter().flatten().map(|file| (file.mod_id, file));
+            let mut newest: HashMap<u32, ProjectFile> = newest.collect();
             for id in wanted {
                 let found = projects.iter().find(|project| project.id == id);
                 let mut skip = |reason| {
@@ -151,19 +182,21 @@ impl CurseForge {
                     skip(SkipReason::NoCompatibleFile);
                     continue;
                 };
-                self.place(project, &file, &dir, params, result).await?;
+                self.fetch_file(project, &file, &dir, params, files, result)
+                    .await?;
                 level.push(file);
             }
         }
         Ok(())
     }
 
-    async fn place(
+    async fn fetch_file(
         &self,
         project: &Project,
         file: &ProjectFile,
         dir: &Path,
         params: &InstallParams,
+        files: &mut Vec<Fetched<InstalledFile>>,
         result: &mut InstallResult,
     ) -> Result<(), CurseForgeError> {
         if !safe_name(&file.file_name) {
@@ -182,7 +215,7 @@ impl CurseForge {
         };
         let is_there = sha1_file(&installed.path).is_ok_and(|sha1| sha1 == wanted.sha1);
         if is_there {
-            result.installed.push(installed);
+            files.push((installed, None));
             return Ok(());
         }
         std::fs::create_dir_all(dir)?;
@@ -200,25 +233,10 @@ impl CurseForge {
             }
             (None, None) => None,
         };
-        let Some(temp) = temp else {
-            result.blocked.push(wanted);
-            return Ok(());
-        };
-        if params.overwrite {
-            temp.persist(&installed.path).map_err(|e| e.error)?;
-        } else {
-            if installed.path.exists() {
-                installed.path = free_name(&installed.path).ok_or_else(|| {
-                    CurseForgeError::InvalidArgument(format!(
-                        "could not resolve filename conflict for {}",
-                        installed.path.display()
-                    ))
-                })?;
-            }
-            temp.persist_noclobber(&installed.path)
-                .map_err(|e| e.error)?;
+        match temp {
+            Some(temp) => files.push((installed, Some(temp))),
+            None => result.blocked.push(wanted),
         }
-        result.installed.push(installed);
         Ok(())
     }
 }

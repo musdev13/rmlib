@@ -159,11 +159,11 @@ pub async fn get_data_at(dir: Option<&Path>) -> Result<McProfile, AuthError>
 The high-level entry point. Workflow:
 
 1. `load_tokens_at(dir)` — read `ms.json` if it exists.
-2. If tokens are present, `refresh_at(dir, ..)` them. If the refresh fails (expired / revoked), fall back to `login_at(dir)`.
+2. If tokens are present, `refresh_at(dir, ..)` them. If the refresh fails (expired / revoked), its error is returned.
 3. If no tokens are present, `login_at(dir)`.
 4. `get_profile()` with the resulting Microsoft access token, and return the `McProfile`.
 
-Because the fallback goes through `login_at`, the device-code hint is printed to **stderr**, keeping stdout clean.
+The device-code hint of `login_at` is printed to **stderr**, keeping stdout clean.
 
 ```rust
 use rmlib::core::auth::get_data;

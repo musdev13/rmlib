@@ -5,6 +5,7 @@ use serde_json::Value;
 use super::error::ModError;
 use super::fields::{info_file_fields, mod_info_to_value, scan_fields, select_fields};
 use super::source::Field;
+use crate::core::terminal::sanitize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {
@@ -76,11 +77,7 @@ fn prepare_for_display(value: &Value) -> Value {
 
 fn sanitize_strings(value: &Value) -> Value {
     match value {
-        Value::String(s) => Value::String(
-            s.chars()
-                .map(|c| if c == '\n' || c == '\r' { ' ' } else { c })
-                .collect(),
-        ),
+        Value::String(s) => Value::String(sanitize(&s.replace(['\n', '\r'], " "))),
         Value::Object(map) => Value::Object(
             map.iter()
                 .map(|(k, v)| (k.clone(), sanitize_strings(v)))

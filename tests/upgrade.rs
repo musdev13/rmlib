@@ -909,6 +909,197 @@ fn installing_for_quilt_falls_back_to_fabric() {
 }
 
 #[test]
+fn installing_into_a_folder_takes_all_that_is_needed() {
+    use rmlib::extra::modrinth::dto::InstallParams;
+    use rmlib::extra::modrinth::install::{
+        install_from_hash, install_known, install_project, install_version,
+    };
+    use rmlib::extra::modrinth::project::get_project;
+    use rmlib::extra::modrinth::version::get_version;
+
+    let f = fixture("up_folder");
+    {
+        let mut catalog = f.catalog.lock().unwrap();
+        let needs = json!([
+            {"project_id": "R", "dependency_type": "required"},
+            {"version_id": "l1", "dependency_type": "required"},
+            {"version_id": "gone", "dependency_type": "required"},
+        ]);
+        catalog.version("e1", "E", 1, "e.jar", needs);
+        catalog.version("r1", "R", 1, "r.zip", json!([]));
+        catalog.set("r1", "loaders", json!(["minecraft"]));
+        catalog.types.insert("R".into(), "resourcepack".into());
+    }
+    let game = f.tmp.join("game");
+    let params = InstallParams {
+        game_path: Some(game.clone()),
+        minecraft_version: Some("1.21.1".into()),
+        loader: Some("fabric".into()),
+        install_required_dependencies: true,
+        ..Default::default()
+    };
+    let sha1 = hash::sha1_bytes(b"e.jar");
+    for way in 0..4 {
+        let done = match way {
+            0 => block_on(install_project("E", &params)),
+            1 => block_on(install_version("e1", &params)),
+            2 => {
+                let project = block_on(get_project("E")).unwrap();
+                let version = block_on(get_version("e1")).unwrap();
+                block_on(install_known(&project, &version, &params))
+            }
+            _ => block_on(install_from_hash(&sha1, &params)),
+        }
+        .unwrap();
+        let files: Vec<_> = done.installed.iter().map(|file| &file.filename).collect();
+        assert_eq!(files, ["e.jar", "r.zip", "lib.jar"]);
+        let skipped: Vec<_> = done.skipped.iter().map(|s| &s.project_id).collect();
+        assert_eq!(skipped, ["gone"]);
+        assert!(game.join("resourcepacks/r.zip").is_file());
+        fs::remove_dir_all(&game).unwrap();
+    }
+    let pack = block_on(install_project("R", &params)).unwrap();
+    assert_eq!(pack.installed[0].filename, "r.zip");
+    let shader = |loader: &str, wanted: &str| {
+        let mut catalog = f.catalog.lock().unwrap();
+        catalog.types.insert("R".into(), "shader".into());
+        catalog.set("r1", "loaders", json!([loader]));
+        drop(catalog);
+        let mut params = params.clone();
+        params.loader = Some(wanted.into());
+        block_on(install_project("R", &params)).is_ok()
+    };
+    assert!(shader("iris", "fabric") && shader("iris", "iris"));
+    assert!(!shader("iris", "optifine"));
+    let error = block_on(install_project("typo", &params)).unwrap_err();
+    assert_eq!(error.to_string(), "not found: project/typo");
+}
+
+#[test]
+fn a_mod_is_installed_with_all_that_it_needs_or_not() {
+    use rmlib::extra::modrinth::dto::InstallParams;
+    use rmlib::extra::modrinth::install::install_project;
+
+    let f = fixture("up_whole");
+    {
+        let mut catalog = f.catalog.lock().unwrap();
+        let needs = json!([
+            {"project_id": "L", "version_id": "l2", "dependency_type": "required"},
+            {"project_id": "B", "dependency_type": "required"},
+        ]);
+        catalog.version("e1", "E", 1, "e.jar", needs);
+        catalog.version("l2", "L", 2, "lib-2.jar", json!([]));
+        catalog.files.remove("/files/b-1.jar");
+    }
+    let game = f.tmp.join("game");
+    let params = InstallParams {
+        game_path: Some(game.clone()),
+        minecraft_version: Some("1.21.1".into()),
+        loader: Some("fabric".into()),
+        install_required_dependencies: true,
+        ..Default::default()
+    };
+    let install = || {
+        block_on(install_project("E", &params)).map(|done| {
+            let files = done.installed.into_iter().map(|file| file.filename);
+            files.collect::<Vec<_>>()
+        })
+    };
+    let error = install().unwrap_err().to_string();
+    assert!(error.contains("b-1.jar"), "{error}");
+    assert_eq!(fs::read_dir(game.join("mods")).unwrap().count(), 0);
+
+    let file = ("/files/b-1.jar".to_string(), b"b-1.jar".to_vec());
+    f.catalog.lock().unwrap().files.extend([file]);
+    for part in ["/projects", "/project/B/version"] {
+        f.catalog.lock().unwrap().down = Some(part);
+        assert!(install().is_err(), "{part}");
+        assert_eq!(fs::read_dir(game.join("mods")).unwrap().count(), 0);
+    }
+    f.catalog.lock().unwrap().down = None;
+    f.catalog.lock().unwrap().asked.clear();
+    // Not the version that it names: another mod may need the newest one
+    assert_eq!(install().unwrap(), ["e.jar", "lib.jar", "b-1.jar"]);
+    let asked = &f.catalog.lock().unwrap().asked;
+    let of_projects = asked.iter().filter(|path| path.starts_with("/projects"));
+    assert_eq!(of_projects.count(), 1, "{asked:?}");
+}
+
+#[test]
+fn dependencies_are_asked_about_together() {
+    let f = fixture("up_together");
+    let mut catalog = f.catalog.lock().unwrap();
+    let needs = json!([
+        {"project_id": "G", "dependency_type": "required"},
+        {"project_id": "H", "dependency_type": "required"},
+        {"project_id": "I", "version_id": "i1", "dependency_type": "required"},
+        {"version_id": "k1", "dependency_type": "required"},
+        {"project_id": "L", "version_id": "l1", "dependency_type": "required"},
+    ]);
+    catalog.version("e1", "E", 1, "e.jar", needs);
+    catalog.version("i1", "I", 1, "i.jar", json!([]));
+    catalog.version("k1", "K", 1, "k.jar", json!([]));
+    catalog.asked.clear();
+    drop(catalog);
+    let ids = ["E".to_string()];
+    let plan = f
+        .instances
+        .plan_mods_install("fun", &ids, VersionType::Release);
+    let plan = block_on(plan).unwrap();
+    let mut added: Vec<&str> = plan.added.iter().map(|m| m.file.as_str()).collect();
+    added.sort();
+    assert_eq!(added, ["e.jar", "i.jar", "k.jar", "lib.jar"]);
+    // `G` and `H` are not on Modrinth
+    assert_eq!(plan.problems.len(), 2, "{:?}", plan.problems);
+    let asked = &f.catalog.lock().unwrap().asked;
+    let times = |part: &str| asked.iter().filter(|path| path.starts_with(part)).count();
+    assert_eq!(
+        (times("/versions?"), times("/projects?")),
+        (1, 1),
+        "{asked:?}"
+    );
+    assert_eq!(times("/version/"), 0, "{asked:?}");
+}
+
+#[test]
+fn a_silent_modrinth_is_not_an_unknown_file() {
+    use rmlib::extra::resman::mods::{FallbackPolicy, ModError, Priority, scan_priority_dir};
+
+    let f = fixture("up_silent");
+    let scan = |priority: &str| {
+        let priority = Priority::parse(priority).unwrap();
+        let found = scan_priority_dir(&f.mods, &priority, &FallbackPolicy::Placeholder);
+        block_on(found).map(|mods| mods.into_iter().map(|m| m.id).collect::<Vec<_>>())
+    };
+    let known = || vec![Some("A".to_string()), Some("B".into()), None];
+    assert_eq!(scan("modrinth").unwrap(), known());
+    // One request for all versions, one for all projects
+    assert_eq!(f.catalog.lock().unwrap().asked.len(), 2);
+    f.catalog.lock().unwrap().down = Some("");
+    assert!(matches!(scan("modrinth"), Err(ModError::Modrinth(_))));
+    assert_eq!(scan("modrinth,local").unwrap(), [None, None, None]);
+
+    #[cfg(feature = "resman-resourcepacks")]
+    {
+        use rmlib::extra::resman::resourcepacks::{self as packs, RpError};
+        write_file(&f.tmp.join("packs/a.zip"), b"a");
+        let from = packs::Priority::parse("modrinth").unwrap();
+        let dir = f.tmp.join("packs");
+        let found = packs::scan_priority_dir(&dir, &from, &packs::FallbackPolicy::Placeholder);
+        assert!(matches!(block_on(found), Err(RpError::Modrinth(_))));
+    }
+    #[cfg(feature = "resman-shaders")]
+    {
+        use rmlib::extra::resman::shaders::{self, ShaderError};
+        write_file(&f.tmp.join("shaders/a.zip"), b"a");
+        let from = shaders::Priority::parse("modrinth").unwrap();
+        let dir = f.tmp.join("shaders");
+        let found = shaders::scan_priority_dir(&dir, &from, &shaders::FallbackPolicy::Placeholder);
+        assert!(matches!(block_on(found), Err(ShaderError::Modrinth(_))));
+    }
+}
+
+#[test]
 fn plan_upgrades_checks_every_instance() {
     let tmp = tempfile::tempdir().unwrap();
     let instances = Instances::at(tmp.path().join("instances"));

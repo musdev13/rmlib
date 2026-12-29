@@ -5,7 +5,25 @@ use serde_json::Value;
 use super::dto::ResourcepackInfo;
 use super::error::RpError;
 use super::icon::save_icon;
-use crate::extra::resman::archive::read_entry;
+use crate::core::terminal::without_colours;
+use crate::extra::resman::archive::{parse_json, read_entry};
+
+/// The plain text of a text component: a string, a list of components, or an object
+/// with more of them in `extra`.
+fn component_text(component: &Value) -> String {
+    match component {
+        Value::String(text) => text.clone(),
+        Value::Array(parts) => parts.iter().map(component_text).collect(),
+        Value::Object(map) => {
+            let own = ["text", "fallback", "translate"]
+                .iter()
+                .find_map(|key| map.get(*key)?.as_str());
+            let extra = map.get("extra").map(component_text);
+            own.unwrap_or_default().to_string() + &extra.unwrap_or_default()
+        }
+        _ => String::new(),
+    }
+}
 
 pub(crate) fn analyze_zip(path: &Path) -> Result<ResourcepackInfo, RpError> {
     let file = std::fs::File::open(path)?;
@@ -35,15 +53,20 @@ pub(crate) fn analyze_zip(path: &Path) -> Result<ResourcepackInfo, RpError> {
 
     let bytes = read_entry(&mut zip, "pack.mcmeta")
         .ok_or_else(|| RpError::NotFound("pack.mcmeta".to_string()))?;
-    let mcmeta: Value = serde_json::from_slice(&bytes)?;
+    let mcmeta = parse_json(&bytes)?;
 
     let pack = mcmeta.get("pack");
     let description = pack
         .and_then(|p| p.get("description"))
-        .and_then(|d| d.as_str())
-        .map(str::to_string);
+        .filter(|d| !d.is_null())
+        .map(|d| without_colours(&component_text(d)).into_owned())
+        .filter(|text| !text.is_empty());
 
-    let read_u64 = |key: &str| pack.and_then(|p| p.get(key)).and_then(|v| v.as_u64());
+    let read_u64 = |key: &str| {
+        let format = pack?.get(key)?;
+        // Since 1.21.9 also `[major, minor]`
+        format.get(0).unwrap_or(format).as_u64()
+    };
 
     let pack_format = read_u64("pack_format")
         .or_else(|| read_u64("min_format"))
@@ -70,7 +93,7 @@ pub(crate) fn analyze_zip(path: &Path) -> Result<ResourcepackInfo, RpError> {
     if has("pack.png")
         && let Some(img) = read_entry(&mut zip, "pack.png")
     {
-        icon = Some(save_icon(&stem, &img)?);
+        icon = save_icon(&stem, &img).ok();
     }
 
     Ok(ResourcepackInfo {

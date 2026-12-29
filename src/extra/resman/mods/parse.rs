@@ -6,7 +6,7 @@ use serde_json::Value;
 use super::dto::{ModDependency, ModInfo, ModLoader};
 use super::error::ModError;
 use super::icon::save_icon;
-use crate::extra::resman::archive::read_entry;
+use crate::extra::resman::archive::{jar_version, parse_json, read_entry};
 
 const BUILTIN_FABRIC_DEPS: [&str; 4] = ["minecraft", "fabricloader", "fabric-loader", "java"];
 const BUILTIN_QUILT_DEPS: [&str; 5] = [
@@ -65,7 +65,7 @@ pub(crate) fn analyze_jar(path: &Path) -> Result<ModInfo, ModError> {
     let fabric_is_decoy = if has_fabric {
         let bytes = read_entry(&mut zip, "fabric.mod.json")
             .ok_or_else(|| ModError::NotFound("fabric.mod.json".to_string()))?;
-        let fmj: Value = serde_json::from_slice(&bytes)?;
+        let fmj = parse_json(&bytes)?;
         is_fabric_decoy(&fmj)
     } else {
         false
@@ -93,22 +93,22 @@ pub(crate) fn analyze_jar(path: &Path) -> Result<ModInfo, ModError> {
     if fabric_valid {
         let bytes = read_entry(&mut zip, "fabric.mod.json")
             .ok_or_else(|| ModError::NotFound("fabric.mod.json".to_string()))?;
-        let fmj: Value = serde_json::from_slice(&bytes)?;
-        fill_fabric(&mut info, &fmj, &mut zip, path)?;
+        let fmj = parse_json(&bytes)?;
+        fill_fabric(&mut info, &fmj, &mut zip, path);
         return Ok(info);
     }
 
     if has_quilt {
         let bytes = read_entry(&mut zip, "quilt.mod.json")
             .ok_or_else(|| ModError::NotFound("quilt.mod.json".to_string()))?;
-        let qmj: Value = serde_json::from_slice(&bytes)?;
+        let qmj = parse_json(&bytes)?;
         fill_quilt(&mut info, &qmj, &mut zip)?;
         return Ok(info);
     }
 
     if has("mcmod.info") {
         let bytes = read_entry(&mut zip, "mcmod.info").unwrap_or_default();
-        fill_old_forge(&mut info, &bytes, &mut zip)?;
+        fill_old_forge(&mut info, &bytes, &mut zip);
         return Ok(info);
     }
 
@@ -161,7 +161,7 @@ fn fill_fabric<R: Read + std::io::Seek>(
     fmj: &Value,
     zip: &mut zip::ZipArchive<R>,
     _path: &Path,
-) -> Result<(), ModError> {
+) {
     info.loader = Some(ModLoader::Fabric);
     info.id = fmj.get("id").and_then(|v| v.as_str()).map(str::to_string);
     info.name = fmj.get("name").and_then(|v| v.as_str()).map(str::to_string);
@@ -255,12 +255,11 @@ fn fill_fabric<R: Read + std::io::Seek>(
         }
     }
 
-    fill_icon(info, fmj.get("icon"), zip)?;
+    fill_icon(info, fmj.get("icon"), zip);
 
     if info.minecraft.is_none() {
         info.minecraft = infer_mc(info.version.as_ref(), &info.filename);
     }
-    Ok(())
 }
 
 /// The icon is a path, or paths by size.
@@ -268,7 +267,7 @@ fn fill_icon<R: Read + std::io::Seek>(
     info: &mut ModInfo,
     icon: Option<&Value>,
     zip: &mut zip::ZipArchive<R>,
-) -> Result<(), ModError> {
+) {
     let icon_path = match icon {
         Some(Value::String(s)) => Some(s.as_str()),
         Some(Value::Object(map)) => map.values().next().and_then(|v| v.as_str()),
@@ -278,9 +277,8 @@ fn fill_icon<R: Read + std::io::Seek>(
         && let Some(bytes) = read_entry(zip, p)
     {
         let key = info.id.clone().unwrap_or_else(|| info.filename.clone());
-        info.icon = Some(save_icon(&key, &bytes)?);
+        info.icon = save_icon(&key, &bytes).ok();
     }
-    Ok(())
 }
 
 /// Version ranges: one, a list, or `{"any": […]}` and `{"all": […]}` of them.
@@ -360,7 +358,7 @@ fn fill_quilt<R: Read + std::io::Seek>(
         });
     }
 
-    fill_icon(info, metadata.get("icon"), zip)?;
+    fill_icon(info, metadata.get("icon"), zip);
 
     if info.minecraft.is_none() {
         info.minecraft = infer_mc(info.version.as_ref(), &info.filename);
@@ -383,13 +381,9 @@ fn fill_old_forge<R: Read + std::io::Seek>(
     info: &mut ModInfo,
     bytes: &[u8],
     zip: &mut zip::ZipArchive<R>,
-) -> Result<(), ModError> {
+) {
     info.loader = Some(ModLoader::Forge);
-    let text = String::from_utf8_lossy(bytes);
-    let text = text.trim_start_matches('\u{feff}');
-    // Line breaks inside of texts are accepted
-    let json: Value =
-        serde_json::from_str(&text.replace(|c: char| c < ' ', " ")).unwrap_or_default();
+    let json = parse_json(bytes).unwrap_or_default();
     let list = if json.is_array() {
         &json
     } else {
@@ -417,9 +411,14 @@ fn fill_old_forge<R: Read + std::io::Seek>(
         && let Some(bytes) = read_entry(zip, logo.trim_start_matches('/'))
     {
         let key = info.id.clone().unwrap_or_else(|| info.filename.clone());
-        info.icon = Some(save_icon(&key, &bytes)?);
+        info.icon = save_icon(&key, &bytes).ok();
     }
-    Ok(())
+}
+
+/// A text without a placeholder that the build of the mod left in it.
+fn filled(value: Option<&toml::Value>) -> Option<String> {
+    let text = value?.as_str()?;
+    (!text.contains("${")).then(|| text.to_string())
 }
 
 fn fill_neoforge<R: Read + std::io::Seek>(
@@ -429,10 +428,7 @@ fn fill_neoforge<R: Read + std::io::Seek>(
     _path: &Path,
 ) -> Result<(), ModError> {
     info.loader = Some(ModLoader::NeoForge);
-    info.license = toml
-        .get("license")
-        .and_then(|v| v.as_str())
-        .map(str::to_string);
+    info.license = filled(toml.get("license"));
 
     let mods = toml
         .get("mods")
@@ -443,10 +439,13 @@ fn fill_neoforge<R: Read + std::io::Seek>(
         .and_then(|m| m.as_table())
         .ok_or_else(|| ModError::InvalidArgument("invalid [[mods]] entry".to_string()))?;
 
-    let get = |k: &str| first.get(k).and_then(|v| v.as_str()).map(str::to_string);
+    let get = |k: &str| filled(first.get(k));
     info.id = get("modId");
     info.name = get("displayName");
-    info.version = get("version");
+    info.version = match first.get("version").and_then(|v| v.as_str()) {
+        Some("${file.jarVersion}") => jar_version(zip),
+        _ => get("version"),
+    };
     info.description = get("description");
     let authors = get("authors");
     if let Some(a) = authors {
@@ -479,10 +478,7 @@ fn fill_neoforge<R: Read + std::io::Seek>(
                 .and_then(|v| v.as_str())
                 .unwrap_or(if optional { "optional" } else { "required" })
                 .to_string();
-            let range = table
-                .get("versionRange")
-                .and_then(|v| v.as_str())
-                .map(str::to_string);
+            let range = filled(table.get("versionRange"));
             if id == "minecraft" {
                 if let Some(r) = range {
                     info.minecraft = Some(vec![r]);
@@ -510,7 +506,7 @@ fn fill_neoforge<R: Read + std::io::Seek>(
         && let Some(bytes) = read_entry(zip, p)
     {
         let key = info.id.clone().unwrap_or_else(|| info.filename.clone());
-        info.icon = Some(save_icon(&key, &bytes)?);
+        info.icon = save_icon(&key, &bytes).ok();
     }
 
     if info.minecraft.is_none() {
@@ -520,42 +516,27 @@ fn fill_neoforge<R: Read + std::io::Seek>(
 }
 
 pub(crate) fn infer_mc(version: Option<&String>, filename: &str) -> Option<Vec<String>> {
-    let mut candidates: Vec<&str> = Vec::new();
-    if let Some(v) = version {
-        candidates.push(v.as_str());
-    }
-    candidates.push(filename);
-
-    let mut mark = None;
-    let mut lead = None;
-    for c in &candidates {
-        if mark.is_none() {
-            mark = extract_mc_marker(c);
-        }
-        if lead.is_none() {
-            lead = extract_leading(c);
-        }
-    }
-    mark.or(lead).map(|s| vec![s])
+    version
+        .and_then(|v| extract_mc_marker(v))
+        .or_else(|| extract_mc_marker(filename))
+        // At the start of `version` is that of the mod
+        .or_else(|| extract_leading(filename))
+        .map(|s| vec![s])
 }
 
 fn extract_mc_marker(s: &str) -> Option<String> {
     let idx = s.find("+mc")?;
-    let rest = &s[idx + 3..];
-    let v: String = rest
-        .chars()
-        .take_while(|c| c.is_ascii_digit() || *c == '.')
-        .collect();
-    if v.is_empty() { None } else { Some(v) }
+    let v = version_at_start(&s[idx + 3..]);
+    (!v.is_empty()).then(|| v.to_string())
+}
+
+/// Without the dot of a file extension after it.
+fn version_at_start(s: &str) -> &str {
+    let end = s.find(|c: char| !c.is_ascii_digit() && c != '.');
+    s[..end.unwrap_or(s.len())].trim_end_matches('.')
 }
 
 fn extract_leading(s: &str) -> Option<String> {
-    let v: String = s
-        .chars()
-        .take_while(|c| c.is_ascii_digit() || *c == '.')
-        .collect();
-    if v.is_empty() || !v.contains('.') {
-        return None;
-    }
-    Some(v)
+    let v = version_at_start(s);
+    v.contains('.').then(|| v.to_string())
 }

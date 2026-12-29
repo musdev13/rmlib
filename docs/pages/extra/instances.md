@@ -83,7 +83,7 @@ The chosen icon is stored as `icon` in `rml.json`; the names are those of [`core
 |---|---|
 | `icon(name)` | The name of the chosen icon, `None` if none. Its file may be gone |
 | `icon_path(name)` | The picture: the chosen icon, else `icon.png` of the instance, else `unknown`; `None` if there is none. An invalid stored name counts as none |
-| `set_icon(name, icon)` | Stores the choice (`None` removes it) and gives the icon to the instance's shortcuts. `icon` must exist in `icons_dir()`, else `InvalidSettings` and nothing is saved |
+| `set_icon(name, icon)` | Stores the choice (`None` removes it) and gives the icon to the instance's shortcuts, except on Windows. `icon` must exist in `icons_dir()`, else `InvalidSettings` and nothing is saved |
 
 `set_icon` returns an `IconChange`: `shortcuts` lists the shortcuts whose icon was changed, and `shortcut_error` (a `ShortcutError`) says why one still has the old icon. The choice is stored in that case too.
 

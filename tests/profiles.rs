@@ -685,3 +685,18 @@ fn a_default_account_does_not_override_settings() {
     };
     assert_eq!(apply(&ely, microsoft), (None, None, Some(false)));
 }
+
+#[test]
+fn saving_an_instance_keeps_other_keys() {
+    let home = TempDir::new("inst_keys");
+    let path = home.join("rml.json");
+    std::fs::write(&path, r#"{"ram":"6G","wrapper":"gamemoderun","note":"x"}"#).unwrap();
+    let cfg = InstanceConfig {
+        username: Some("Steve".into()),
+        ..Default::default()
+    };
+    save_instance(&path, &cfg).unwrap();
+    let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let expected = serde_json::json!({"username": "Steve", "wrapper": "gamemoderun", "note": "x"});
+    assert_eq!(saved, expected);
+}

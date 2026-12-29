@@ -36,7 +36,9 @@ let report = instances
 
 ## Shortcuts
 
-`Instances::create_shortcut(name, launcher, desktop)` writes a desktop entry that runs `<launcher> run --instance-name <name>`, with `--instances <root>` added when the root is not the one in `paths.json`; `remove_shortcut(name)` removes it, and `delete` does so too. Files not made for the instance give `ShortcutError::Foreign`. Other systems than Linux and BSD give `ShortcutError::Unsupported`.
+`Instances::create_shortcut(name, launcher, desktop)` writes a desktop entry, on Windows a `.lnk` file, that runs `<launcher> run --instance-name <name>`, with `--instances <root>` added when the root is not the one in `paths.json`; `remove_shortcut(name)` removes it, and `delete` does so too. Files not made for the instance give `ShortcutError::Foreign`. Other systems than Linux, BSD and Windows give `ShortcutError::Unsupported`.
+
+On Windows the file is `<name>.lnk` in the Start menu and on the desktop, and the console of the launcher starts minimized. It always shows the icon of the launcher, not that of the instance. A path that is not absolute, starts with `\\?\` or has more than 259 characters gives `ShortcutError::Launcher`. Windows replaces `%NAME%` in the name of the instance and in the paths of the launcher and of the instances directory if it has such a variable: the shortcut does not work then.
 
 ## Playtime
 

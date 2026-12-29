@@ -54,6 +54,24 @@ fn clean(text: &str, more: bool) -> (String, usize) {
     (out, text.len() - rest.len())
 }
 
+/// Removes the `§x` colour codes of the game's messages.
+#[cfg(any(feature = "instances", feature = "resman-resourcepacks"))]
+pub(crate) fn without_colours(text: &str) -> Cow<'_, str> {
+    if !text.contains('§') {
+        return text.into();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c == '§' {
+            chars.next();
+        } else {
+            out.push(c);
+        }
+    }
+    out.into()
+}
+
 /// [`sanitize`] for errors, paths and other things that print themselves.
 pub(crate) fn printable(value: impl Display) -> String {
     sanitize(&value.to_string())

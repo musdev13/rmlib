@@ -18,6 +18,14 @@ pub enum ModrinthError {
     InvalidArgument(String),
 }
 
+/// `None` for what Modrinth does not know.
+pub(crate) fn known<T>(answer: Result<T, ModrinthError>) -> Result<Option<T>, ModrinthError> {
+    match answer {
+        Err(ModrinthError::NotFound(_)) => Ok(None),
+        answer => answer.map(Some),
+    }
+}
+
 impl fmt::Display for ModrinthError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

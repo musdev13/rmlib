@@ -191,3 +191,48 @@ fn id_is_a_selectable_field() {
     let fields = parse_fields("id,filename,pack_format").unwrap();
     assert!(matches!(fields[0], Field::Id));
 }
+
+#[test]
+fn every_form_of_a_description_is_read() {
+    let home = TempDir::new("rp_components");
+    let _guard = HomeGuard::new(home.path());
+    let forms = [
+        (r#""plain""#, Some("plain")),
+        (r#""§6Gold §lpack""#, Some("Gold pack")),
+        (r#"{"text":"§6Gold"}"#, Some("Gold")),
+        (
+            r#"{"text":"Red ","color":"red","extra":[{"text":"pack"},"!"]}"#,
+            Some("Red pack!"),
+        ),
+        (r#"["One ",{"text":"two"}]"#, Some("One two")),
+        (
+            r#"{"translate":"pack.name","fallback":"My pack"}"#,
+            Some("My pack"),
+        ),
+        (r#"{"translate":"pack.name"}"#, Some("pack.name")),
+        ("{}", None),
+        ("null", None),
+    ];
+    for (form, text) in forms {
+        let path = home.join("p.zip");
+        let meta = format!(r#"{{"pack":{{"pack_format":34,"description":{form}}}}}"#);
+        write_zip(&path, &[("pack.mcmeta", meta.as_bytes())]);
+        let info = info_from_file(&path).unwrap();
+        assert_eq!(info.description.as_deref(), text, "{form}");
+    }
+}
+
+#[test]
+fn a_format_may_have_a_minor_number() {
+    let home = TempDir::new("rp_minor");
+    let _guard = HomeGuard::new(home.path());
+    let path = home.join("p.zip");
+    let meta =
+        "\u{feff}{\"pack\":{\"min_format\":[84,0],\"max_format\":[97,1],\"description\":\"d\"}}";
+    write_zip(&path, &[("pack.mcmeta", meta.as_bytes())]);
+    let info = info_from_file(&path).unwrap();
+    assert_eq!(info.pack_format, Some(84));
+    let supported = info.supported_formats.unwrap();
+    assert_eq!(supported["min_inclusive"], 84);
+    assert_eq!(supported["max_inclusive"], 97);
+}

@@ -9,7 +9,8 @@ use std::path::Path;
 use common::{HomeGuard, TempDir};
 use rmlib::extra::resman::mods::{
     FallbackPolicy, Field, Format, ModError, ModLoader, Priority, Source, disable, enable,
-    info_by_id, info_file_as, info_from_file, is_enabled, parse_fields, scan, scan_dir, toggle,
+    info_by_id, info_file_as, info_from_file, is_enabled, parse_fields, scan, scan_as, scan_dir,
+    toggle,
 };
 
 fn write_zip(path: &Path, entries: &[(&str, &[u8])]) {
@@ -592,4 +593,123 @@ fn a_jar_for_fabric_and_quilt_stays_a_fabric_mod() {
     let empty = tmp.join("empty.jar");
     write_zip(&empty, &[("quilt.mod.json", b"{}")]);
     assert!(info_from_file(&empty).is_err());
+}
+
+#[test]
+fn placeholders_in_mods_toml_are_not_shown() {
+    let home = TempDir::new("rm_placeholders");
+    let _guard = HomeGuard::new(home.path());
+    let toml = |version: &str| {
+        format!(
+            r#"license = "${{license}}"
+            [[mods]]
+            modId = "a"
+            version = "{version}"
+            description = "${{about}}"
+            [[dependencies.a]]
+            modId = "minecraft"
+            versionRange = "${{minecraft}}""#
+        )
+    };
+    let info = |version: &str, manifest: &str| {
+        let path = home.join("a.jar");
+        write_zip(
+            &path,
+            &[
+                ("META-INF/neoforge.mods.toml", toml(version).as_bytes()),
+                ("META-INF/MANIFEST.MF", manifest.as_bytes()),
+            ],
+        );
+        info_from_file(&path).unwrap()
+    };
+    let manifest = "Manifest-Version: 1.0\r\nImplementation-Version: 3.4.5\r\n";
+    let known = info("${file.jarVersion}", manifest);
+    assert_eq!(known.version.as_deref(), Some("3.4.5"));
+    assert_eq!((known.minecraft, known.description), (None, None));
+    assert_eq!(known.license, None);
+    let long = "Implementation-Version: 3.4.5+a-very-long-name-of-a-branch-and-a-num\r\n ber\r\n";
+    let long = info("${file.jarVersion}", long).version.unwrap();
+    assert!(long.ends_with("-and-a-number"), "{long}");
+    let unknown = [
+        ("${file.jarVersion}", ""),
+        ("${file.jarVersion}", "Implementation-Version: ${version}"),
+        ("${file.jarVersion}", "Implementation-Version: "),
+        ("${version}", manifest),
+    ];
+    for (version, manifest) in unknown {
+        assert_eq!(info(version, manifest).version, None);
+    }
+}
+
+#[test]
+fn the_version_of_a_mod_is_not_that_of_minecraft() {
+    let home = TempDir::new("rm_guess");
+    let _guard = HomeGuard::new(home.path());
+    for (file, version, minecraft) in [
+        ("own.jar", "1.2.3", None),
+        ("own.jar", "1.2.3+mc1.21.1", Some("1.21.1")),
+        ("own-1.0+mc1.20.jar", "1.2.3", Some("1.20")),
+        ("1.21.1-0.6.0.jar", "0.6.0", Some("1.21.1")),
+        ("1.21.jar", "0.6.0", Some("1.21")),
+    ] {
+        let path = home.join(file);
+        let json = format!(r#"{{"id":"own","version":"{version}"}}"#);
+        write_zip(&path, &[("fabric.mod.json", json.as_bytes())]);
+        let found = info_from_file(&path).unwrap().minecraft;
+        let expected = minecraft.map(|version| vec![version.to_string()]);
+        assert_eq!(found, expected, "{file} {version}");
+    }
+}
+
+#[test]
+fn json_that_fabric_accepts_is_read() {
+    let home = TempDir::new("rm_lenient");
+    let _guard = HomeGuard::new(home.path());
+    let json = "{\"id\":\"a\",\"name\":\"A\",\"version\":\"1.0\",\"description\":\"two\nlines\"}";
+    for text in [json.to_string(), format!("\u{feff}{json}")] {
+        let path = home.join("a.jar");
+        write_zip(&path, &[("fabric.mod.json", text.as_bytes())]);
+        let info = info_from_file(&path).unwrap();
+        assert_eq!(info.name.as_deref(), Some("A"));
+        assert_eq!(info.description.as_deref(), Some("two lines"));
+    }
+}
+
+#[test]
+fn a_mod_is_shown_without_an_icon_that_cannot_be_saved() {
+    let home = TempDir::new("rm_no_icon");
+    let _guard = HomeGuard::new(home.path());
+    let path = home.join("a.jar");
+    // Too long for the name of a file
+    let id = "a".repeat(300);
+    let json = format!(r#"{{"id":"{id}","name":"A","version":"1.0","icon":"i.png"}}"#);
+    write_zip(
+        &path,
+        &[("fabric.mod.json", json.as_bytes()), ("i.png", b"png")],
+    );
+    let info = info_from_file(&path).unwrap();
+    assert_eq!((info.name.as_deref(), info.icon), (Some("A"), None));
+}
+
+#[test]
+fn escape_sequences_do_not_move_the_columns() {
+    let home = TempDir::new("rm_escapes");
+    let _guard = HomeGuard::new(home.path());
+    let game = home.join("game");
+    for (file, name) in [("a.jar", "\\u001b[31mRed"), ("b.jar", "Plain name")] {
+        let json = format!(r#"{{"id":"a","name":"{name}","version":"1.0"}}"#);
+        write_zip(
+            &game.join("mods").join(file),
+            &[("fabric.mod.json", json.as_bytes())],
+        );
+    }
+    let fields = [Field::Name, Field::Version];
+    let table = scan_as(&game.join("mods"), Some(&fields), Format::Table).unwrap();
+    let columns: Vec<_> = table
+        .lines()
+        .filter_map(|line| line.find('|').or(line.find("1.0")))
+        .collect();
+    assert!(!table.contains('\u{1b}'), "{table:?}");
+    assert_eq!(columns.len(), 3, "{table}");
+    assert!(columns.iter().all(|at| *at == columns[0]), "{table}");
 }

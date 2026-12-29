@@ -480,6 +480,8 @@ impl Instances {
         let ids: Vec<u32> = wanted.iter().map(|(id, _)| *id).collect();
         let projects = client.projects(&ids).await?;
         let newest = client.newest_files(&projects, &asked.filters).await?;
+        let chosen: Vec<u32> = wanted.iter().filter_map(|(_, file)| *file).collect();
+        let files = client.files(&chosen).await?;
         let mut any_channel = asked.filters.clone();
         any_channel.channel = ReleaseType::Alpha;
         let (mut upgrades, mut new) = (Vec::new(), Vec::new());
@@ -504,7 +506,13 @@ impl Instances {
                 continue;
             }
             let file = match chosen {
-                Some(file) => Some(client.file(*id, *file).await?).filter(|f| any_channel.fits(f)),
+                Some(file) => {
+                    let found = files.iter().find(|f| f.id == *file && f.mod_id == *id);
+                    let found = found.ok_or_else(|| {
+                        CurseForgeError::NotFound(format!("mods/{id}/files/{file}"))
+                    })?;
+                    Some(found.clone()).filter(|f| any_channel.fits(f))
+                }
                 None => newest.get(id).cloned(),
             };
             let none = format!("{} for {}", project.name, asked.filters.wanted());

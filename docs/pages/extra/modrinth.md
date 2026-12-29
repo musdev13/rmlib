@@ -106,6 +106,7 @@ pub async fn get_project_members(project_id: &str) -> Result<Vec<ProjectMember>,
 
 ```rust
 pub async fn get_version(version_id: &str) -> Result<Version, ModrinthError>
+pub async fn get_versions(ids: &[String]) -> Result<Vec<Version>, ModrinthError>
 pub async fn get_version_by_hash(hash: &str) -> Result<Version, ModrinthError>
 pub async fn get_project_versions(project_id: &str, filters: &VersionFilters) -> Result<Vec<Version>, ModrinthError>
 
@@ -163,6 +164,8 @@ pub async fn get_game_versions() -> Result<Vec<GameVersion>, ModrinthError>
 pub async fn get_project_types() -> Result<Vec<String>, ModrinthError>
 ```
 
+`email`, `auth_providers`, `email_verified`, `has_password` and `has_totp` of `User` are `None`: Modrinth tells them only to the user themselves.
+
 ## Hashes
 
 ```rust
@@ -181,6 +184,7 @@ A mismatch returns `ModrinthError::HashMismatch { expected, actual }`.
 ```rust
 pub async fn install_project(id_or_slug: &str, params: &InstallParams) -> Result<InstallResult, ModrinthError>
 pub async fn install_version(version_id: &str, params: &InstallParams) -> Result<InstallResult, ModrinthError>
+pub async fn install_known(project: &Project, version: &Version, params: &InstallParams) -> Result<InstallResult, ModrinthError>
 pub async fn install_from_hash(hash: &str, params: &InstallParams) -> Result<InstallResult, ModrinthError>
 pub async fn install_datapack(id_or_slug: &str, world_name: &str, game_path: &Path, params: &InstallParams) -> Result<InstallResult, ModrinthError>
 pub async fn install_datapack_into(id_or_slug: &str, world_dir: &Path, params: &InstallParams) -> Result<InstallResult, ModrinthError>
@@ -214,7 +218,7 @@ With `game_path` and no `install_dir`:
 
 ### Version selection
 
-If `install_project` is used, the version is chosen by `minecraft_version` + `loader` + `version_type`. When no compatible version exists, the call fails with `ModrinthError::NoCompatibleVersion` — a random version is never installed.
+If `install_project` is used, the version is chosen by `minecraft_version` + `loader` + `version_type`. When no compatible version exists, the call fails with `ModrinthError::NoCompatibleVersion` — a random version is never installed. `loader` is ignored for resource packs, which do not depend on one, and for shaders if it is `fabric`, `quilt`, `neoforge` or `forge`: theirs are others, such as `iris` and `optifine`.
 
 ### Filename conflicts
 
@@ -224,7 +228,7 @@ If the target file exists:
 - otherwise, if the existing file's SHA-1 matches the expected one, keep it;
 - otherwise, a numbered name is chosen (`name (1).jar`, `name (2).jar`, …).
 
-Downloads are verified against SHA-1 and SHA-512 from the API, then written atomically — a failed download never leaves a partial file.
+Downloads are verified against SHA-1 and SHA-512 from the API, then written atomically — a failed download never leaves a partial file. The files of one call, with those of the dependencies, get their names only when all of them are downloaded: if one fails, the call fails and nothing is installed.
 
 ### Timeouts and retries
 
@@ -292,7 +296,7 @@ pub enum SkipReason {
 }
 ```
 
-- `ProjectUnresolved` — the dependency project or its versions could not be fetched.
+- `ProjectUnresolved` — Modrinth does not know the dependency project. If it does not answer, the call fails. If the dependency names only a version, `project_id` is the id of that version.
 - `NoCompatibleVersion` — no version matches `minecraft_version` / `loader` / `version_type`.
 - `UnsupportedContentType` — the content type cannot be installed automatically (e.g. modpack/world) or differs from the parent.
 
@@ -334,7 +338,7 @@ pub enum ModrinthError {
 }
 ```
 
-HTTP 4xx/5xx are converted from Modrinth's JSON error body into `Api { code, description }`; `404` also surfaces as `NotFound` for direct lookups; `429` maps to `RateLimited`.
+HTTP 4xx/5xx are converted from Modrinth's JSON error body into `Api { code, description }`; `404` also surfaces as `NotFound` for direct lookups, with what was asked for if the answer is empty; `429` maps to `RateLimited`.
 
 ## Limitations
 

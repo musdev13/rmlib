@@ -12,21 +12,8 @@ pub fn downloads_dir() -> PathBuf {
 
 #[cfg(windows)]
 fn system_dir() -> Option<PathBuf> {
-    use std::os::windows::ffi::OsStringExt;
-    use windows_sys::Win32::System::Com::CoTaskMemFree;
-    use windows_sys::Win32::UI::Shell::{FOLDERID_Downloads, SHGetKnownFolderPath};
-
-    let mut path = std::ptr::null_mut();
-    // SAFETY: on success `path` is a string that ends with a zero; it is freed in any case
-    unsafe {
-        let done = SHGetKnownFolderPath(&FOLDERID_Downloads, 0, std::ptr::null_mut(), &mut path);
-        let found = (done >= 0 && !path.is_null()).then(|| {
-            let length = (0..).take_while(|at| *path.add(*at) != 0).count();
-            std::ffi::OsString::from_wide(std::slice::from_raw_parts(path, length)).into()
-        });
-        CoTaskMemFree(path.cast());
-        found
-    }
+    use windows_sys::Win32::UI::Shell::FOLDERID_Downloads;
+    crate::extra::known_folder::known_folder(&FOLDERID_Downloads)
 }
 
 #[cfg(not(windows))]

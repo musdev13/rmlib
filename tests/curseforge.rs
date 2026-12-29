@@ -279,6 +279,18 @@ fn a_mod_is_installed_with_what_it_needs() {
 }
 
 #[test]
+fn a_mod_is_not_installed_without_what_it_needs() {
+    let f = fixture("cf_whole");
+    let lib = f.site.lock().contents.remove("/files/21/lib.jar").unwrap();
+    assert!(f.install("one", &f.params()).is_err());
+    assert!(f.mods().is_empty());
+    let file = ("/files/21/lib.jar".to_string(), lib);
+    f.site.lock().contents.extend([file]);
+    f.install("one", &f.params()).unwrap();
+    assert_eq!(f.mods(), ["lib.jar", "one-2.jar"]);
+}
+
+#[test]
 fn what_a_mod_needs_is_asked_about_at_once() {
     let f = fixture("cf_level");
     f.site.project(3, 6, "more").project(4, 12, "look");
@@ -290,8 +302,8 @@ fn what_a_mod_needs_is_asked_about_at_once() {
     assert_eq!(f.mods(), ["lib.jar", "more.jar", "one-2.jar"]);
     let requests = f.site.requests();
     let files = requests.iter().filter(|r| *r == "POST /v1/mods/files");
-    // The mod, the mods that it needs and the pack, which has no loader
-    assert_eq!(files.count(), 3);
+    // The mod, then all that it needs
+    assert_eq!(files.count(), 2);
 }
 
 #[test]

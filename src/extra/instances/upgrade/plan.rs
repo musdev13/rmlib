@@ -11,10 +11,13 @@ use super::dto::{
 };
 use super::error::UpgradeError;
 use crate::extra::instances::{Instance, InstanceError, Instances};
-use crate::extra::modrinth::dto::VersionDependency;
+use crate::extra::modrinth::dto::{Project, VersionDependency};
+use crate::extra::modrinth::error::known;
 use crate::extra::modrinth::loaders::{FABRIC_API, QUILT};
-use crate::extra::modrinth::project::get_project;
-use crate::extra::modrinth::version::{get_project_versions, get_version, versions_from_hashes};
+use crate::extra::modrinth::project::projects_by_id;
+use crate::extra::modrinth::version::{
+    get_project_versions, get_version, get_versions, versions_from_hashes,
+};
 use crate::extra::modrinth::{
     ModrinthError, Version, VersionFilters, VersionType, compatible_loaders, hash,
     latest_versions_from_hashes, prefer_loader, replaces,
@@ -102,13 +105,13 @@ pub(crate) fn channel_of(version: &Version) -> VersionType {
     }
 }
 
-/// The title of a project that has nothing for a server.
-async fn client_only(project_id: &str) -> Result<Option<String>, ModrinthError> {
-    match get_project(project_id).await {
-        Ok(project) => Ok((project.server_side == "unsupported").then_some(project.title)),
-        Err(ModrinthError::NotFound(_)) => Ok(None),
-        Err(e) => Err(e),
-    }
+/// Those of the projects that have nothing for a server, with their titles.
+async fn client_only(
+    project_ids: impl IntoIterator<Item = String>,
+) -> Result<HashMap<String, String>, ModrinthError> {
+    let mut projects = projects_by_id(project_ids).await?;
+    projects.retain(|_, project| project.server_side == "unsupported");
+    Ok(projects.into_iter().map(|(id, p)| (id, p.title)).collect())
 }
 
 impl Target {
@@ -121,6 +124,10 @@ impl Target {
     fn compatible(&self, version: &Version) -> bool {
         version.supports_game_version(&self.game_version)
             && self.loaders.iter().any(|l| version.supports_loader(l))
+    }
+
+    fn takes(&self, version: &Version) -> bool {
+        self.compatible(version) && self.allows(version)
     }
 
     /// What a newer version of `old` has to fit. Shaders have loaders of their
@@ -413,43 +420,68 @@ pub(super) fn incompatibilities(target: &Target, mods: &[Final]) -> Vec<Problem>
     problems
 }
 
-/// The version that satisfies a required dependency, if one can be installed.
-async fn dependency_version(
-    target: &Target,
-    project_id: Option<&str>,
-    version_id: Option<&str>,
-) -> Result<Option<Version>, ModrinthError> {
-    match (version_id, project_id) {
-        (Some(id), _) => match get_version(id).await {
-            Ok(v) => Ok((target.compatible(&v) && target.allows(&v)).then_some(v)),
-            Err(ModrinthError::NotFound(_)) => Ok(None),
-            Err(e) => Err(e),
-        },
-        (None, Some(project)) => match target.newest(project).await {
-            Err(ModrinthError::NotFound(_)) => Ok(None),
-            other => other,
-        },
-        (None, None) => Ok(None),
+/// What Modrinth told about dependencies. Asked about one, it is asked about all that
+/// wait as well.
+#[derive(Default)]
+struct Answers {
+    projects: HashMap<String, Option<Project>>,
+    versions: HashMap<String, Option<Version>>,
+}
+
+impl Answers {
+    async fn project<'a>(
+        &mut self,
+        id: &str,
+        waiting: impl Iterator<Item = &'a VersionDependency>,
+    ) -> Result<Option<&Project>, ModrinthError> {
+        if !self.projects.contains_key(id) {
+            let ids = waiting.filter_map(|d| d.project_id.clone());
+            let mut ids: HashSet<String> = ids.collect();
+            ids.retain(|id| !self.projects.contains_key(id));
+            ids.insert(id.to_string());
+            let mut found = projects_by_id(ids.iter().cloned()).await?;
+            let answers = ids.into_iter().map(|id| (found.remove(&id), id));
+            self.projects.extend(answers.map(|(found, id)| (id, found)));
+        }
+        Ok(self.projects[id].as_ref())
+    }
+
+    async fn version<'a>(
+        &mut self,
+        id: &str,
+        waiting: impl Iterator<Item = &'a VersionDependency>,
+    ) -> Result<Option<&Version>, ModrinthError> {
+        if !self.versions.contains_key(id) {
+            let ids = waiting.filter_map(|d| d.version_id.clone());
+            let mut ids: HashSet<String> = ids.collect();
+            ids.retain(|id| !self.versions.contains_key(id));
+            ids.insert(id.to_string());
+            let ids: Vec<String> = ids.into_iter().collect();
+            let found = get_versions(&ids).await?;
+            self.versions.extend(ids.into_iter().map(|id| (id, None)));
+            let found = found.into_iter().map(|v| (v.id.clone(), Some(v)));
+            self.versions.extend(found);
+        }
+        Ok(self.versions[id].as_ref())
     }
 }
 
 /// Why a required project has no version that fits: `file` needs it only on another
 /// loader, or it is missing.
-async fn unmet(
+fn unmet(
     target: &Target,
     file: &str,
     file_loaders: &[String],
     project_id: String,
-) -> Result<Result<OtherLoaderDependency, Problem>, ModrinthError> {
-    let (title, loaders) = match get_project(&project_id).await {
-        Ok(project) => (project.title, project.loaders),
-        Err(ModrinthError::NotFound(_)) => Default::default(),
-        Err(e) => return Err(e),
-    };
+    project: Option<&Project>,
+) -> Result<OtherLoaderDependency, Problem> {
+    let (title, loaders) = project
+        .map(|project| (project.title.clone(), project.loaders.clone()))
+        .unwrap_or_default();
     let file = file.to_string();
     let other = loaders.iter().any(|l| file_loaders.contains(l))
         && !loaders.iter().any(|l| target.loaders.contains(l));
-    Ok(if other {
+    if other {
         Ok(OtherLoaderDependency {
             file,
             project_id,
@@ -462,7 +494,7 @@ async fn unmet(
             project_id,
             title,
         })
-    })
+    }
 }
 
 /// Follows the required dependencies of the changed mods, adding what is missing.
@@ -483,6 +515,7 @@ async fn add_dependencies(
     // What another mod may replace, which a later dependency may bring
     let mut last = VecDeque::new();
     let mut failed = HashSet::new();
+    let mut answers = Answers::default();
     loop {
         let (item, postponed) = match queue.pop_front() {
             Some(item) => (item, false),
@@ -492,12 +525,22 @@ async fn add_dependencies(
             },
         };
         let (file, mut dependency) = item;
+        // Of those that wait, what is installed already is not asked about
+        let is_there = |id: &String| {
+            let mut mods = mods.iter();
+            mods.any(|m| target.replaces(&m.version.project_id, id))
+        };
+        let waiting = || {
+            let waiting = queue.iter().chain(&last).map(|(_, d)| d);
+            waiting.filter(|d| !d.project_id.as_ref().is_some_and(is_there))
+        };
         let mut project = dependency.project_id.clone();
         let pinned = dependency.version_id.as_deref();
         // A dependency may name only a version
         let mut found = None;
-        if project.is_none() {
-            found = dependency_version(target, None, pinned).await?;
+        if let (None, Some(id)) = (&project, pinned) {
+            let version = answers.version(id, waiting()).await?;
+            found = version.filter(|v| target.takes(v)).cloned();
             project = found.as_ref().map(|v| v.project_id.clone());
         }
         let Some(project) = project else {
@@ -530,8 +573,10 @@ async fn add_dependencies(
         }
         if target.server_only
             && !failed.contains(&project)
-            && let Some(title) = client_only(&project).await?
+            && let Some(known) = answers.project(&project, waiting()).await?
+            && known.server_side == "unsupported"
         {
+            let title = known.title.clone();
             failed.insert(project.clone());
             problems.push(Problem::ClientOnlyDependency {
                 file,
@@ -544,7 +589,13 @@ async fn add_dependencies(
             continue;
         }
         if found.is_none() {
-            found = dependency_version(target, Some(&project), pinned).await?;
+            found = match pinned {
+                Some(id) => {
+                    let version = answers.version(id, waiting()).await?;
+                    version.filter(|v| target.takes(v)).cloned()
+                }
+                None => known(target.newest(&project).await)?.flatten(),
+            };
         }
         let download = found.as_ref().and_then(|v| download_of(v, target.kind));
         match (found, download) {
@@ -572,7 +623,8 @@ async fn add_dependencies(
                 }
                 let of = mods.iter().find(|m| m.file == file);
                 let loaders = of.map_or(&[][..], |m| &m.version.loaders);
-                match unmet(target, &file, loaders, project.clone()).await? {
+                let known = answers.project(&project, waiting()).await?;
+                match unmet(target, &file, loaders, project.clone(), known) {
                     Ok(other) => {
                         if !other_loaders.iter().any(|o| o.project_id == project) {
                             other_loaders.push(other);
@@ -1058,10 +1110,12 @@ pub(crate) async fn install_plan(
     let several = wanted.len() > 1;
     let mut upgrades = Vec::new();
     let mut new = Vec::new();
+    let mut of_client = match target.server_only {
+        true => client_only(wanted.iter().map(|(id, _)| id.clone())).await?,
+        false => HashMap::new(),
+    };
     for (project_id, chosen) in wanted {
-        if target.server_only
-            && let Some(title) = client_only(&project_id).await?
-        {
+        if let Some(title) = of_client.remove(&project_id) {
             return Err(UpgradeError::ClientOnly { project_id, title });
         }
         let known = |jar: &Jar| current.get(&jar.sha1);

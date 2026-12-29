@@ -17,6 +17,12 @@ pub struct Catalog {
     pub files: HashMap<String, Vec<u8>>,
     /// Projects that do not run on servers.
     pub client_only: HashSet<String>,
+    /// Those that are not mods.
+    pub types: HashMap<String, String>,
+    /// Requests with this in their path get an error.
+    pub down: Option<&'static str>,
+    /// The paths of all requests.
+    pub asked: Vec<String>,
 }
 
 impl Catalog {
@@ -48,8 +54,17 @@ impl Catalog {
         self.versions.iter().find(|v| v["id"] == id)
     }
 
+    fn project(&self, id: &str) -> Option<Value> {
+        let known = |v: &&Value| v["project_id"] == id;
+        let loaders = &self.versions.iter().find(known)?["loaders"];
+        let kind = self.types.get(id).map_or("mod", String::as_str);
+        Some(json!({"id": id, "slug": id, "project_type": kind,
+            "title": format!("Mod {id}"), "loaders": loaders,
+            "server_side": if self.client_only.contains(id) { "unsupported" } else { "optional" }}))
+    }
+
     fn answer(&self, path: &str, body: &Value) -> Option<Vec<u8>> {
-        let path = path.split('?').next().unwrap();
+        let (path, query) = path.split_once('?').unwrap_or((path, ""));
         if let Some(file) = self.files.get(path) {
             return Some(file.clone());
         }
@@ -83,18 +98,23 @@ impl Catalog {
             }
             Some(Value::Object(found))
         };
+        // `ids=["A","B"]` in percent-encoding
+        let ids = || query.split("%22").skip(1).step_by(2);
         let value = if path == "/version_files" {
             by_hashes(false)?
         } else if path == "/version_files/update" {
             by_hashes(true)?
         } else if let Some(id) = path.strip_prefix("/version/") {
             self.by_id(id)?.clone()
+        } else if let Some(sha1) = path.strip_prefix("/version_file/") {
+            let has = |v: &&Value| v["files"][0]["hashes"]["sha1"] == sha1;
+            self.versions.iter().find(has)?.clone()
+        } else if path == "/projects" {
+            Value::Array(ids().filter_map(|id| self.project(id)).collect())
+        } else if path == "/versions" {
+            Value::Array(ids().filter_map(|id| self.by_id(id).cloned()).collect())
         } else if let Some(project) = path.strip_prefix("/project/").filter(|p| !p.contains('/')) {
-            let known = |v: &&Value| v["project_id"] == project;
-            let loaders = &self.versions.iter().find(known)?["loaders"];
-            json!({"id": project, "slug": project, "project_type": "mod",
-                "title": format!("Mod {project}"), "loaders": loaders,
-                "server_side": if self.client_only.contains(project) { "unsupported" } else { "optional" }})
+            self.project(project)?
         } else {
             let project = path.strip_prefix("/project/")?.strip_suffix("/version")?;
             let all = self.versions.iter().filter(|v| v["project_id"] == project);
@@ -132,8 +152,16 @@ pub fn serve(catalog: Arc<Mutex<Catalog>>) -> String {
                 reader.read_exact(&mut body).unwrap();
                 let body = serde_json::from_slice(&body).unwrap_or(Value::Null);
                 let path = request.split(' ').nth(1).unwrap_or_default();
-                let found = catalog.lock().unwrap().answer(path, &body);
-                let status = if found.is_some() { 200 } else { 404 };
+                let mut catalog = catalog.lock().unwrap();
+                catalog.asked.push(path.to_string());
+                let down = catalog.down.is_some_and(|part| path.contains(part));
+                let found = catalog.answer(path, &body).filter(|_| !down);
+                let status = match found {
+                    _ if down => 503,
+                    Some(_) => 200,
+                    None => 404,
+                };
+                drop(catalog);
                 let mut data = found.unwrap_or_default();
                 if data.first() == Some(&b'{') || data.first() == Some(&b'[') {
                     data = String::from_utf8(data)

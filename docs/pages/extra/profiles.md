@@ -266,7 +266,7 @@ pub fn load_instance(path: &Path) -> Result<InstanceConfig, ProfileError>
 ```
 
 - `instance_default_path(game_path)` returns `<game_path>/rml.json`.
-- `save_instance` writes the file atomically, creating parent directories.
+- `save_instance` writes the file atomically, creating parent directories. Keys of the file that are not in `InstanceConfig`, such as `wrapper` or `env`, are kept.
 - `load_instance` errors with `ProfileError::Io` (`NotFound`) if the file is absent, and `ProfileError::Json` if it cannot be parsed.
 
 ```rust

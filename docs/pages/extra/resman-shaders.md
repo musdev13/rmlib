@@ -14,7 +14,7 @@ let info = shaders::info_priority(&entries[0].path, &priority, &Default::default
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
-`Priority` accepts `local` and `modrinth`; the default is local only. Modrinth lookup uses the ZIP file hash. Folder entries use local information. `FallbackPolicy::Skip` omits entries that no source resolves; the default returns local file information.
+`Priority` accepts `local` and `modrinth`; the default is local only. Modrinth lookup uses the ZIP file hash. Folder entries use local information. `FallbackPolicy::Skip` omits entries that no source resolves; the default returns local file information. If Modrinth is the only source and does not answer, `ShaderError::Modrinth` is returned.
 
 `ShaderInfo` contains `path`, `filename`, `enabled`, `size`, and optional Modrinth `id` and `description`.
 

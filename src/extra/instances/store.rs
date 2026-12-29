@@ -2,39 +2,18 @@ use std::fmt;
 use std::path::{Component, Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 use super::clean::size_of;
 use super::error::InstanceError;
 use super::name::validate_name;
+use super::shortcut::folders;
 use crate::core::disk::check_copy;
 use crate::extra::profiles::{DEFAULT_INSTANCE_FILE, InstanceConfig};
 
 const STAGING_PREFIX: &str = ".rml-tmp-";
 const TRASH_PREFIX: &str = ".rml-del-";
 const PACK_KEY: &str = "pack";
-/// Every key of [`InstanceConfig`]: other keys of `rml.json` are kept on save.
-const CONFIG_KEYS: [&str; 19] = [
-    "version_id",
-    "ram",
-    "username",
-    "ely",
-    "betafix",
-    "profile",
-    "jvm_args",
-    "game_args",
-    "versions",
-    "assets",
-    "libs",
-    "game_path",
-    "spawn_path",
-    "java",
-    "fabric",
-    "quilt",
-    "neoforge",
-    "forge",
-    "auth_path",
-];
 
 /// The modpack an instance was made from, stored under `pack` in `rml.json`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -227,16 +206,7 @@ pub(super) fn write_config(
         path: path.clone(),
         source,
     };
-    let mut object: Map<String, Value> = std::fs::read(&path)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default();
-    for key in CONFIG_KEYS {
-        object.remove(key);
-    }
-    if let Value::Object(fields) = serde_json::to_value(config).map_err(json_error)? {
-        object.extend(fields);
-    }
+    let mut object = config.merged_into(&path).map_err(json_error)?;
     if let Some(pack) = pack {
         object.insert(
             PACK_KEY.to_string(),
@@ -544,7 +514,7 @@ impl Instances {
             std::fs::remove_file(&dir)
                 .or_else(|_| std::fs::remove_dir(&dir))
                 .map_err(InstanceError::io(&dir))?;
-            super::shortcut::forget(name, &dir);
+            super::shortcut::forget(&folders(), name, &dir);
             return Ok(());
         }
         // Renamed first, so that a failure part way leaves no half instance behind
@@ -554,7 +524,7 @@ impl Instances {
             .map_err(InstanceError::io(&self.root))?;
         let doomed = trash.path().join("instance");
         crate::core::rename::rename_dir(&dir, &doomed).map_err(InstanceError::io(&dir))?;
-        super::shortcut::forget(name, &dir);
+        super::shortcut::forget(&folders(), name, &dir);
         std::fs::remove_dir_all(&doomed).map_err(InstanceError::io(&doomed))
     }
 }

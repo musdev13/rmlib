@@ -1,7 +1,7 @@
 use super::{
     dto::ShaderInfo,
     error::ShaderError,
-    info_priority::info_priority,
+    info_priority::infos_priority,
     source::{FallbackPolicy, Priority},
 };
 use std::path::Path;
@@ -11,13 +11,9 @@ pub async fn scan_priority_dir(
     fallback: &FallbackPolicy,
 ) -> Result<Vec<ShaderInfo>, ShaderError> {
     let local = super::scan::scan_dir(dir)?;
-    let mut out = Vec::new();
-    for i in local {
-        if let Some(x) = info_priority(&i.path, priority, fallback).await? {
-            out.push(x);
-        }
-    }
-    Ok(out)
+    let paths: Vec<&Path> = local.iter().map(|i| i.path.as_path()).collect();
+    let found = infos_priority(&paths, priority, fallback).await?;
+    Ok(found.into_iter().flatten().collect())
 }
 pub async fn scan_priority(
     game_path: &Path,

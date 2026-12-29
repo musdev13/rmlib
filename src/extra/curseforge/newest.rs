@@ -45,15 +45,26 @@ impl CurseForge {
         projects: &[Project],
         filters: &FileFilters,
     ) -> Result<HashMap<u32, ProjectFile>, CurseForgeError> {
-        let (mut ids, mut ask) = (Vec::new(), Vec::new());
+        let wanted: Vec<_> = projects.iter().map(|project| (project, filters)).collect();
+        let newest = self.newest_of_each(&wanted).await?.into_iter().flatten();
+        Ok(newest.map(|file| (file.mod_id, file)).collect())
+    }
+
+    /// The same with filters for each project, in their order.
+    pub(crate) async fn newest_of_each(
+        &self,
+        projects: &[(&Project, &FileFilters)],
+    ) -> Result<Vec<Option<ProjectFile>>, CurseForgeError> {
+        let mut ids = vec![None; projects.len()];
+        let mut ask = Vec::new();
         let mut wanted = Vec::new();
-        let mut first = filters.clone();
-        first.loaders.truncate(1);
-        for project in projects {
+        for (at, (project, filters)) in projects.iter().enumerate() {
+            let mut first = (*filters).clone();
+            first.loaders.truncate(1);
             match (listed(project, filters), listed(project, &first)) {
-                (Listed::File(_), Listed::Ask) | (Listed::Ask, _) => ask.push(project.id),
+                (Listed::File(_), Listed::Ask) | (Listed::Ask, _) => ask.push(at),
                 (Listed::File(id), build) => {
-                    ids.push((project.id, id));
+                    ids[at] = Some(id);
                     wanted.push(id);
                     if let Listed::File(build) = build
                         && build != id
@@ -64,22 +75,27 @@ impl CurseForge {
                 (Listed::No, _) => {}
             }
         }
+        wanted.sort_unstable();
+        wanted.dedup();
         let files = self.files(&wanted).await?;
-        let mut newest = HashMap::new();
-        for (project, id) in ids {
+        let mut newest = vec![None; projects.len()];
+        for (at, id) in ids.into_iter().enumerate() {
+            let Some(id) = id else {
+                continue;
+            };
+            let (project, filters) = projects[at];
             // The answer is checked, and asked again the long way if it does not fit
-            let fits = |f: &&ProjectFile| f.id == id && f.mod_id == project && filters.fits(f);
+            let fits = |f: &&ProjectFile| f.id == id && f.mod_id == project.id && filters.fits(f);
             match files.iter().find(fits) {
-                Some(file) => {
-                    newest.insert(project, filters.preferred(&files, file).clone());
-                }
-                None => ask.push(project),
+                Some(file) => newest[at] = Some(filters.preferred(&files, file).clone()),
+                None => ask.push(at),
             }
         }
-        for project in ask {
-            let found = self.project_files(project, filters).await?;
+        for at in ask {
+            let (project, filters) = projects[at];
+            let found = self.project_files(project.id, filters).await?;
             let file = found.first().map(|file| filters.preferred(&found, file));
-            newest.extend(file.map(|file| (project, file.clone())));
+            newest[at] = file.cloned();
         }
         Ok(newest)
     }

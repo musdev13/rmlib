@@ -5,6 +5,12 @@ pub mod error;
 pub mod facets;
 pub mod hash;
 pub mod install;
+#[cfg(any(
+    feature = "resman-mods",
+    feature = "resman-resourcepacks",
+    feature = "resman-shaders"
+))]
+mod lookup;
 pub mod project;
 pub mod search;
 pub mod tag;
@@ -33,5 +39,11 @@ pub(crate) use install::{Pack, PackJob, PackSide, download_pack, skip_files, wit
 #[cfg(all(feature = "instances", feature = "curseforge"))]
 pub(crate) use install::{install_pack, open_pack, safe_path};
 pub use loaders::{compatible_loaders, fallback_loaders, prefer_loader, replaces};
+#[cfg(any(
+    feature = "resman-mods",
+    feature = "resman-resourcepacks",
+    feature = "resman-shaders"
+))]
+pub(crate) use lookup::identify;
 pub use search::{SearchOptions, search};
 pub use update::latest_versions_from_hashes;

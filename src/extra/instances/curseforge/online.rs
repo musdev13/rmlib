@@ -133,6 +133,7 @@ impl Instances {
             return Ok(all);
         }
         let projects = client.projects(&ids).await?;
+        let mut packs = Vec::new();
         for (instance, sha1) in instances {
             let known = found.get(&sha1);
             let project = known.and_then(|known| projects.iter().find(|p| p.id == known.id));
@@ -141,27 +142,43 @@ impl Instances {
             };
             let current = &known.file;
             let minecraft = instance.config.version_id.unwrap_or_default();
-            let mut filters = FileFilters {
+            let filters = FileFilters {
                 game_version: Some(minecraft.clone()),
                 loaders: current.loaders().iter().map(|l| l.to_string()).collect(),
                 channel,
             };
-            let one = std::slice::from_ref(project);
-            let update = client.newest_files(one, &filters).await?;
-            filters.game_version = None;
-            let later = client.newest_files(one, &filters).await?;
+            let of_any_game = FileFilters {
+                game_version: None,
+                ..filters.clone()
+            };
+            packs.push((
+                instance.name,
+                current,
+                minecraft,
+                project,
+                [filters, of_any_game],
+            ));
+        }
+        let wanted = packs.iter().flat_map(|(_, _, _, project, filters)| {
+            let project: &Project = project;
+            filters.iter().map(move |filters| (project, filters))
+        });
+        let wanted: Vec<_> = wanted.collect();
+        let mut newest = client.newest_of_each(&wanted).await?.into_iter();
+        for (name, current, minecraft, project, _) in packs {
+            let mut next = || newest.next().flatten();
+            let (update, later) = (next(), next());
             // The newest of a more stable channel can be the older one
             let newer = |file: &ProjectFile| file.file_date > current.file_date;
             let updates = CurseForgePackUpdates {
                 project: project.clone(),
                 current: current.clone(),
-                update: update.into_values().find(|file| newer(file)),
+                update: update.filter(newer),
                 later_minecraft: later
-                    .into_values()
-                    .find(|file| is_later(&file.minecraft_versions(), &minecraft)),
+                    .filter(|file| is_later(&file.minecraft_versions(), &minecraft)),
                 minecraft,
             };
-            all.insert(instance.name, updates);
+            all.insert(name, updates);
         }
         Ok(all)
     }

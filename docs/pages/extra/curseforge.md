@@ -99,7 +99,7 @@ params.install_required_dependencies = true;
 let result = client.install(&project, None, &params).await?;
 ```
 
-The second argument is the number of a file; `None` takes the newest that fits.
+The second argument is the number of a file; `None` takes the newest that fits. `install_file(&project, file, &params)` takes a `ProjectFile` that you have already, and does not ask for it again.
 
 | `InstallParams` field | Meaning |
 |---|---|
@@ -110,7 +110,7 @@ The second argument is the number of a file; `None` takes the newest that fits.
 | `overwrite` | Replace another file with the same name. Off, the new one gets a number: `name (1).jar` |
 | `downloads` | Where to look for [files for a browser](#files-for-a-browser) |
 
-`InstallResult` has `installed`, `blocked` and `skipped` dependencies with a reason. Each file is checked by its SHA-1 and appears in the directory only when it is complete. A file name from the site that is not a plain name is an error.
+`InstallResult` has `installed`, `blocked` and `skipped` dependencies with a reason. Each file is checked by its SHA-1 and appears in the directory only when all of them are downloaded: if one fails, nothing is installed. The `blocked` ones do not stop the others. A file name from the site that is not a plain name is an error.
 
 For an instance use [`plan_curseforge_install`](instances-snapshots.md#mods-of-curseforge): it shows a plan and can be undone.
 

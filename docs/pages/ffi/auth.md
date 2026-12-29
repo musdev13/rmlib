@@ -122,9 +122,9 @@ char *rmlib_ms_auth_get_data(void);
 char *rmlib_ms_auth_get_data_at(const char *dir);
 ```
 
-High-level entry point (`core::auth::get_data` / `get_data_at`): loads `ms.json` from the target directory, refreshes the tokens, falls back to the device-code login if refreshing fails or no tokens exist, then runs the Xbox Live → XSTS → Minecraft profile chain.
+High-level entry point (`core::auth::get_data` / `get_data_at`): loads `ms.json` from the target directory, refreshes the tokens or, if there are none, runs the device-code login, then runs the Xbox Live → XSTS → Minecraft profile chain.
 
-**This call can block** on the device-code login if no valid tokens are available.
+**This call can block** on the device-code login if there are no tokens. If refreshing them fails, its error is returned.
 
 ### Returns
 

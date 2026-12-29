@@ -396,3 +396,14 @@ fn install_result_roundtrip_with_skipped() {
     let back: InstallResult = serde_json::from_value(json).unwrap();
     assert_eq!(back, r);
 }
+
+// What only the user themselves may see is there, but `null`
+#[test]
+fn another_user_is_read() {
+    let json = r#"{"id":"u","username":"user","name":null,"email":null,"badges":0,
+        "role":"developer","auth_providers":null,"email_verified":null,
+        "has_password":null,"has_totp":null}"#;
+    let user: rmlib::extra::modrinth::dto::User = serde_json::from_str(json).unwrap();
+    assert_eq!(user.username, "user");
+    assert!(user.auth_providers.is_none() && user.email_verified.is_none());
+}
