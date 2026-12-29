@@ -1,97 +1,186 @@
 package rml.ingame;
 
 import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
+import java.util.ArrayList;
+import java.util.List;
 
-/** The window: state and layout, in framebuffer pixels with the origin at the top left. */
-final class Ui {
-    /** Texture coordinates, RGBA bytes, position: the layout of GL_T2F_C4UB_V3F. */
-    static final int STRIDE = 24;
-    private static final int W = 460, H = 260;
-    private static final String[] TABS = {"Главная", "Settings"};
-    Font font;
-    private final StringBuilder text = new StringBuilder();
-    private boolean focus = true;
-    private int tab, clicks;
-    private double mx, my;
-    private int left, top, scale = 1, sw, sh;
-    private ByteBuffer out = ByteBuffer.allocateDirect(6 * STRIDE * 1024).order(ByteOrder.nativeOrder());
+/** The menu in the look of the game's containers: a panel with creative tabs, a sunken dirt field and a button strip. */
+final class Ui extends Canvas {
+    private static final int W = 384, H = 228, EDGE = 8, STRIP = 32, TAB = 28;
+    private static final String[][] SECTIONS = {{"Item NBT", "tag"}, {"Plugin config", "config"}, {"Files", "files"}, {"Guides", "guides"}};
 
-    void mouse(double x, double y) { mx = x; my = y; }
-    void type(int cp) { if (focus && font != null && width(text) + font.glyph(cp).advance < W - 56) text.appendCodePoint(cp); debug(); }
-    void backspace() { if (focus && text.length() > 0) text.setLength(text.offsetByCodePoints(text.length(), -1)); debug(); }
-
-    void click() {
-        clicks++;
-        for (int i = 0; i < TABS.length; i++) if (over(20 + i * 130, 54, 120, 32)) tab = i;
-        focus = over(20, 136, W - 40, 34);
-        debug();
+    private static final class Zone {
+        double x, y, w, h;
+        Runnable click;
+        String[][] tip;
     }
 
-    private void debug() { Hooks.debug("ui tab=" + tab + " focus=" + focus + " text=" + text + " mouse=" + (int) mx + "," + (int) my); }
+    private List<Zone> zones = new ArrayList<>();
+    private final Nbt nbt = new Nbt();
+    private int section;
+    private double mx = -1, my = -1;
+    private String note;
+    private long noteUntil;
+    /** Set by the Cancel button; the input side closes the menu. */
+    boolean close;
 
-    private boolean over(int x, int y, int w, int h) {
-        double px = (mx - left) / scale, py = (my - top) / scale;
-        return px >= x && py >= y && px < x + w && py < y + h;
+    void mouse(double x, double y) {
+        mx = x / scale;
+        my = y / scale;
+    }
+
+    void click() {
+        for (int i = zones.size() - 1; i >= 0; i--) {
+            Zone z = zones.get(i);
+            if (!over(z.x, z.y, z.w, z.h)) continue;
+            if (z.click != null) z.click.run();
+            break;
+        }
+        Hooks.debug("ui click " + (int) mx + "," + (int) my + " section=" + section);
+    }
+
+    /** @param notches positive is away from the user */
+    void wheel(int notches) { if (section == 0) nbt.wheel(-2 * notches); }
+
+    void select(int i) {
+        section = i;
+        note = null;
+    }
+
+    /** Nothing takes text yet; the input side already delivers it. */
+    void type(int cp) { Hooks.debug("ui text " + new String(Character.toChars(cp))); }
+
+    void backspace() {}
+
+    boolean over(double x, double y, double w, double h) { return mx >= x && my >= y && mx < x + w && my < y + h; }
+
+    void zone(double x, double y, double w, double h, Runnable click, String[]... tip) {
+        Zone z = new Zone();
+        z.x = x;
+        z.y = y;
+        z.w = w;
+        z.h = h;
+        z.click = click;
+        z.tip = tip;
+        zones.add(z);
     }
 
     ByteBuffer build(int sw, int sh) {
-        this.sw = sw;
-        this.sh = sh;
-        scale = Math.max(1, Math.min(sw / 640, sh / 480));
-        left = (sw - W * scale) / 2;
-        top = (sh - H * scale) / 2;
-        out.clear();
-        rect(-1, -1, W + 2, H + 2, 0x4A4F5CFF);
-        rect(0, 0, W, H, 0x16181DF2);
-        rect(0, 0, W, 40, 0x20232BFF);
-        text(16, 10, "RML — внутриигровое меню", 0xF2F4F8FF);
-        for (int i = 0; i < TABS.length; i++) {
-            int x = 20 + i * 130;
-            rect(x, 54, 120, 32, i == tab ? 0x3D6FE0FF : over(x, 54, 120, 32) ? 0x343946FF : 0x282C36FF);
-            text(x + (120 - width(TABS[i])) / 2, 60, TABS[i], 0xFFFFFFFF);
+        // The largest scale at which everything fits; on small windows rather a smaller field than tiny letters.
+        int extraW = 2 * (7 + EDGE), extraH = 17 + EDGE + STRIP + 7;
+        int fit = Math.min(sw / (W + extraW + 8), sh / (H + extraH + TAB + 8));
+        int s = Math.max(1, Math.max(fit, Math.min(2, Math.min(sw / 320, sh / 200))));
+        if (s != scale) {
+            mx = mx * scale / s;
+            my = my * scale / s;
+            scale = s;
         }
-        text(20, 106, tab == 0 ? "Поле ввода / text field:" : "Second tab, вторая вкладка:", 0xAEB4C2FF);
-        rect(20, 136, W - 40, 34, focus ? 0x3D6FE0FF : 0x3A3F4BFF);
-        rect(21, 137, W - 42, 32, 0x0E1014FF);
-        int end = text(28, 143, text, 0xFFFFFFFF);
-        if (focus && System.currentTimeMillis() / 500 % 2 == 0) rect(end + 1, 143, 1, 20, 0xFFFFFFFF);
-        text(20, 186, "Clicks: " + clicks + "   Ёё Щщ Ъъ Її", 0xAEB4C2FF);
-        text(20, 218, "Right Shift / Esc — закрыть", 0x7C8496FF);
-        out.flip();
-        return out;
-    }
+        small = (2 * scale + 2) / 3;
+        begin(sw, sh);
+        zones = new ArrayList<>();
+        int gw = sw / scale, gh = sh / scale;
+        int ww = Math.max(60, Math.min(W, gw - extraW - 8)), wh = Math.max(40, Math.min(H, gh - extraH - TAB - 8));
+        int pw = ww + extraW, ph = wh + extraH, x = (gw - pw) / 2, y = Math.max(TAB + 4, (gh - ph) / 2);
 
-    private int width(CharSequence s) {
-        int w = 0;
-        for (int i = 0; i < s.length(); i++) w += font.glyph(s.charAt(i)).advance;
-        return w;
-    }
+        tabs(x, y, pw, false);
+        panel(x, y, pw, ph);
+        tabs(x, y, pw, true);
+        text(SECTIONS[section][0], x + 8, y + 6, 0x404040, scale);
+        String info = note != null && System.currentTimeMillis() < noteUntil ? note : section == 0 ? "sample data / пример данных" : null;
+        if (info != null) text(info, x + pw - 8 - wide(info, small), y + 6 + Math.floor((7 - 7.0 * small / scale) / 2), 0x606060, small);
 
-    private int text(int x, int y, CharSequence s, int rgba) {
-        for (int i = 0; i < s.length(); i++) {
-            Font.Glyph g = font.glyph(s.charAt(i));
-            quad(x + g.dx, y + g.dy, g.w, g.h, g.x, g.y, g.x + g.w, g.y + g.h, rgba);
-            x += g.advance;
+        int dx = x + 7, dy = y + 17, dw = pw - 14, dh = ph - 24;
+        rect(dx, dy, dw, dh, 0x373737);
+        rect(dx + 1, dy + 1, dw - 1, dh - 1, 0xFFFFFF);
+        clip(dx + 1, dy + 1, dw - 2, dh - 2);
+        for (int ty = dy + 1; ty < dy + dh; ty += 32) for (int tx = dx + 1; tx < dx + dw; tx += 32) tile("dirt", tx, ty, 16, 16, 2);
+        rect(dx, dy, dw, dh, 0, 191);
+        unclip();
+
+        int wx = dx + EDGE, wy = dy + EDGE;
+        if (section == 0) {
+            nbt.draw(this, wx, wy, ww, wh);
+            strip(wx + (ww - 178) / 2, wy + wh + 5);
+        } else {
+            String t = "Not ready yet / Раздел ещё не готов";
+            int size = wide(t, scale) <= ww ? scale : small;
+            text(t, x + (pw - wide(t, size)) / 2, wy + wh / 2, 0xD8D8D8, size);
         }
-        return x;
+
+        for (int i = zones.size() - 1; i >= 0; i--) {
+            Zone z = zones.get(i);
+            if (!over(z.x, z.y, z.w, z.h)) continue;
+            if (z.tip.length > 0) tooltip(z.tip, gw, gh);
+            break;
+        }
+        return end();
     }
 
-    private void rect(int x, int y, int w, int h, int rgba) { quad(x, y, w, h, 1.5f, 1.5f, 1.5f, 1.5f, rgba); }
-
-    private void quad(int x, int y, int w, int h, float u0, float v0, float u1, float v1, int rgba) {
-        if (out.remaining() < 6 * STRIDE) return;
-        vertex(x, y, u0, v0, rgba);
-        vertex(x, y + h, u0, v1, rgba);
-        vertex(x + w, y + h, u1, v1, rgba);
-        vertex(x, y, u0, v0, rgba);
-        vertex(x + w, y + h, u1, v1, rgba);
-        vertex(x + w, y, u1, v0, rgba);
+    private void tabs(int x, int y, int w, boolean front) {
+        int left = x + (w - SECTIONS.length * 27 + 1) / 2;
+        for (int i = 0; i < SECTIONS.length; i++) {
+            if (i == section != front) continue;
+            final int id = i;
+            int tx = left + i * 27, ty = y - TAB;
+            image(front ? "tab_on" : "tab_off", tx, ty, 255);
+            image(SECTIONS[i][1], tx + 5, ty + 9, 255);
+            zone(tx, ty, 26, TAB, () -> select(id), new String[][] {{SECTIONS[i][0], "FFFFFF"}, {"Ctrl+" + (i + 1), "AAAAAA"}});
+        }
     }
 
-    private void vertex(int x, int y, float u, float v, int c) {
-        out.putFloat(u / font.width).putFloat(v / font.height);
-        out.put((byte) (c >> 24)).put((byte) (c >> 16)).put((byte) (c >> 8)).put((byte) c);
-        out.putFloat((left + x * scale) * 2f / sw - 1).putFloat(1 - (top + y * scale) * 2f / sh).putFloat(0);
+    private void panel(int x, int y, int w, int h) {
+        int[][] r = {
+            {2, 0, w - 5, 1, 0}, {0, 2, 1, h - 5, 0}, {3, h - 1, w - 5, 1, 0}, {w - 1, 3, 1, h - 5, 0}, {1, 1, 1, 1, 0}, {w - 3, 1, 1, 1, 0},
+            {w - 2, 2, 1, 1, 0}, {1, h - 3, 1, 1, 0}, {2, h - 2, 1, 1, 0}, {w - 2, h - 2, 1, 1, 0},
+            {1, 2, w - 3, h - 5, 0xC6C6C6}, {2, 1, w - 5, h - 3, 0xC6C6C6}, {3, 3, w - 4, h - 5, 0xC6C6C6}, {3, h - 3, w - 5, 1, 0xC6C6C6},
+            {2, 1, w - 5, 2, 0xFFFFFF}, {1, 2, 2, h - 5, 0xFFFFFF}, {3, 3, 1, 1, 0xFFFFFF},
+            {3, h - 3, w - 5, 2, 0x555555}, {w - 3, 3, 2, h - 5, 0x555555}, {w - 4, h - 4, 1, 1, 0x555555}};
+        for (int[] q : r) rect(x + q[0], y + q[1], q[2], q[3], q[4]);
+    }
+
+    private void strip(int x, int y) {
+        Runnable later = () -> say("Not ready yet / Ещё не готово");
+        button("copy", x, y, later, "Copy as...", "SNBT, /give, Paper or Skript");
+        button("search", x + 26, y, later, "Search", null);
+        button("back", x + 52, y, null, "Undo", "Nothing to undo");
+        button("forward", x + 78, y, null, "Redo", "Nothing to redo");
+        button("cancel", x + 130, y, () -> close = true, "Close", "Esc");
+        button("apply", x + 156, y, null, "Apply", "Sample data cannot be applied");
+    }
+
+    private void button(String icon, int x, int y, Runnable click, String tip, String more) {
+        boolean on = click != null;
+        image(!on ? "button_disabled" : over(x, y, 22, 22) ? "button_highlighted" : "button", x, y, 255);
+        Art.Sprite s = art.get(icon);
+        image(on ? icon : icon + "_off", x + (22 - s.w) / 2.0, y + (22 - s.h) / 2.0, on ? 255 : 89);
+        String[] first = {tip, "FFFFFF"};
+        zone(x, y, 22, 22, click, more == null ? new String[][] {first} : new String[][] {first, {more, "AAAAAA"}});
+    }
+
+    private void say(String s) {
+        note = s;
+        noteUntil = System.currentTimeMillis() + 5000;
+    }
+
+    private void tooltip(String[][] rows, int gw, int gh) {
+        double w = 0;
+        for (String[] r : rows) w = Math.max(w, wide(r[0], scale));
+        int h = rows.length * 10 + (rows.length > 1 ? 0 : -2);
+        double x = Math.floor(mx) + 12, y = Math.floor(my) - 12;
+        if (x + w + 5 > gw) x = Math.max(5, Math.floor(mx) - w - 12);
+        y = Math.max(5, Math.min(y, gh - h - 5));
+        rect(x - 3, y - 4, w + 6, h + 8, 0x100010, 240);
+        rect(x - 4, y - 3, 1, h + 6, 0x100010, 240);
+        rect(x + w + 3, y - 3, 1, h + 6, 0x100010, 240);
+        rect(x - 3, y - 3, w + 6, 1, 0x2D0A63);
+        rect(x - 3, y + h + 2, w + 6, 1, 0x1C0A3F);
+        rect(x - 3, y - 2, 1, h + 4, 0x25094F);
+        rect(x + w + 2, y - 2, 1, h + 4, 0x25094F);
+        for (int i = 0; i < rows.length; i++) {
+            int c = Integer.parseInt(rows[i][1], 16);
+            double ty = y + i * 10 + (i > 0 ? 2 : 0);
+            text(rows[i][0], x + 1, ty + 1, c >> 2 & 0x3F3F3F, scale);
+            text(rows[i][0], x, ty, c, scale);
+        }
     }
 }

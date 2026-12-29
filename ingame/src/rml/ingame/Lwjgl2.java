@@ -39,6 +39,7 @@ final class Lwjgl2 extends Input {
 
         @Override boolean swallow(int[] e) throws Throwable {
             if (Hooks.open) ui.mouse(e[5], Lw.num(D, "getHeight") - 1 - e[6]);
+            if (Hooks.open && e[4] != 0) ui.wheel(Integer.signum(e[4]));
             if (e[0] < 0) return Hooks.open;
             return press(Keys.MOUSE + e[0], 0, e[1] != 0, false);
         }

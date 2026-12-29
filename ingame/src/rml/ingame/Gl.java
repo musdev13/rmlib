@@ -19,7 +19,7 @@ final class Gl {
 
     static void draw(Ui ui, int w, int h) throws Throwable {
         if (w <= 0 || h <= 0) return;
-        if (ui.font == null) ui.font = new Font();
+        if (ui.art == null) ui.art = new Art();
         if (version == 0) {
             String[] v = ((String) Lw.call(G11, "glGetString", 0x1F02)).split("[ .]");
             version = Integer.parseInt(v[0]) * 10 + Integer.parseInt(v[1]);
@@ -59,7 +59,7 @@ final class Gl {
         }
         Lw.call(G11, "glTexParameteri", TEX, 0x2800, 0x2600);
         Lw.call(G11, "glTexParameteri", TEX, 0x2801, 0x2600);
-        Lw.call(G11, "glTexImage2D", TEX, 0, 0x8058, ui.font.width, ui.font.height, 0, 0x1908, 0x1401, ui.font.rgba());
+        Lw.call(G11, "glTexImage2D", TEX, 0, 0x8058, Art.SIZE, Art.SIZE, 0, 0x1908, 0x1401, ui.art.rgba());
         for (int i = 0; i < old.length; i++) Lw.call(G11, "glPixelStorei", PIXEL_STORE[i], old[i]);
         if (pbo != 0) Lw.call(G15, "glBindBuffer", UNPACK, pbo);
     }

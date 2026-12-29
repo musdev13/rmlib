@@ -46,6 +46,11 @@ final class Glfw extends Input {
         return true;
     }
 
+    boolean scroll(double y) {
+        if (Hooks.open) ui.wheel((int) Math.signum(y));
+        return Hooks.open;
+    }
+
     private void point(double x, double y) throws Throwable {
         Lw.call(G, "glfwGetWindowSize", win, w, h);
         Lw.call(G, "glfwGetFramebufferSize", win, fw, fh);

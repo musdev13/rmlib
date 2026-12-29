@@ -49,7 +49,14 @@ abstract class Input {
                 typing = own.contains(id);
                 if (id == Keys.ESC[kind]) toggle = true;
                 else if (id == Keys.BACK[kind] && typing) ui.backspace();
-                else if (id == Keys.MOUSE) ui.click();
+                else if (id == Keys.MOUSE) {
+                    ui.click();
+                    if (ui.close) toggle = true;
+                    ui.close = false;
+                } else if (id >= Keys.ONE[kind] && id < Keys.ONE[kind] + 4 && (own.contains(Keys.CTRL[kind][0]) || own.contains(Keys.CTRL[kind][1]))) {
+                    ui.select(id - Keys.ONE[kind]);
+                    typing = false;
+                }
             }
         } else {
             swallow = eaten.remove(id);

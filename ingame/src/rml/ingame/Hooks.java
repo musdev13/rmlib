@@ -137,7 +137,7 @@ public final class Hooks {
 
     public static boolean chr(Object cb, long win, int cp) { return !skip() && guard("char", false, () -> L3.chr(1, cp)); }
     public static boolean chrMods(Object cb, long win, int cp, int mods) { return !skip() && guard("char", false, () -> L3.chr(2, cp)); }
-    public static boolean scroll(Object cb, long win, double x, double y) { return open && !skip(); }
+    public static boolean scroll(Object cb, long win, double x, double y) { return !skip() && guard("scroll", false, () -> L3.scroll(y)); }
 
     public static boolean cursor(Object cb, long win, double x, double y) {
         return !skip() && guard("cursor", false, () -> L3.cursor(cb, win, x, y));

@@ -4,6 +4,9 @@ package rml.ingame;
 final class Keys {
     static final int LWJGL2 = 0, GLFW = 1, SDL = 2;
     static final int[] ESC = {1, 256, 41}, BACK = {14, 259, 42};
+    static final int[][] CTRL = {{29, 157}, {341, 345}, {224, 228}};
+    /** The key "1"; "2" to "4" follow it. */
+    static final int[] ONE = {2, 49, 30};
     static final int MOUSE = 1000;
     static volatile int[] hotkey = {54, 344, 229};
 

@@ -47,8 +47,10 @@ final class Sdl extends Input {
             case TEXT:
                 if (Hooks.open && typing) ((String) Lw.on(Lw.on(e, "text"), "textString")).codePoints().forEach(ui::type);
                 return Hooks.open;
-            case EDITING:
             case WHEEL:
+                if (Hooks.open) ui.wheel((int) Math.signum(((Number) Lw.on(Lw.on(e, "wheel"), "y")).doubleValue()));
+                return Hooks.open;
+            case EDITING:
                 return Hooks.open;
             default:
                 return false;
