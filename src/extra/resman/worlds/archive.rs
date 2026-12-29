@@ -83,8 +83,10 @@ pub(super) struct Tree {
 }
 
 impl Tree {
-    /// With `siblings` also the folders beside it, as far as there are any.
-    pub(super) fn read(world: &Path, siblings: bool) -> Result<Self, WorldError> {
+    /// With `siblings` also the folders beside it, as far as there are any. With `exact`
+    /// every file is asked, which takes longer: on Windows a folder has old sizes and
+    /// times of files that are open.
+    pub(super) fn read(world: &Path, siblings: bool, exact: bool) -> Result<Self, WorldError> {
         let found = |(suffix, _): &(&str, &str)| sibling(world, suffix).is_dir();
         let beside: Vec<_> = SIBLINGS
             .into_iter()
@@ -97,16 +99,22 @@ impl Tree {
         };
         // What is beside it can be left when the world itself is gone
         if beside.is_empty() || world.is_dir() {
-            tree.walk(world, PREFIX, 0)?;
+            tree.walk(world, PREFIX, 0, exact)?;
         }
         for (suffix, prefix) in beside {
-            tree.walk(&sibling(world, suffix), prefix, 0)?;
+            tree.walk(&sibling(world, suffix), prefix, 0, exact)?;
         }
         tree.entries.sort_by(|a, b| a.name.cmp(&b.name));
         Ok(tree)
     }
 
-    fn walk(&mut self, dir: &Path, prefix: &str, depth: usize) -> Result<(), WorldError> {
+    fn walk(
+        &mut self,
+        dir: &Path,
+        prefix: &str,
+        depth: usize,
+        exact: bool,
+    ) -> Result<(), WorldError> {
         if depth > MAX_DEPTH {
             return Err(WorldError::Io {
                 path: dir.to_path_buf(),
@@ -126,10 +134,14 @@ impl Tree {
             if depth == 0 && file_name == SESSION_LOCK {
                 continue;
             }
-            let metadata = entry.metadata().map_err(WorldError::io(&path))?;
+            let metadata = match exact {
+                true => path.symlink_metadata(),
+                false => entry.metadata(),
+            }
+            .map_err(WorldError::io(&path))?;
             let name = format!("{prefix}{file_name}");
             if metadata.is_dir() {
-                self.walk(&path, &format!("{name}/"), depth + 1)?;
+                self.walk(&path, &format!("{name}/"), depth + 1, exact)?;
                 self.entries.push(Entry {
                     name,
                     path,
@@ -242,10 +254,13 @@ pub(super) fn write(
         let mut file = File::open(source).map_err(WorldError::io(source))?;
         zip.start_file(name, options.large_file(entry.size >= 0xF000_0000))
             .map_err(zip_error)?;
-        copy(&mut file, &mut zip, work).map_err(|e| match e {
+        let read = copy(&mut file, &mut zip, work).map_err(|e| match e {
             CopyError::Read(e) | CopyError::Write(e) => WorldError::io(source)(e),
             CopyError::Cancelled(e) => e,
         })?;
+        if read != entry.size {
+            return Err(WorldError::Changed(manifest.world.clone()));
+        }
     }
     zip.finish()
         .map_err(zip_error)?

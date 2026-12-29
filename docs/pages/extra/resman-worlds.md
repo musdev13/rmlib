@@ -32,7 +32,7 @@ Archives are `<game dir>/rml-backups/worlds/<world>/<id>.zip`, with the world un
 | `find_backup(world, id)`, `restore(world, &RestoreOptions)` | See below |
 | `backup_with_cancel`, `backup_if_changed_with_cancel`, `restore_with_cancel` | The same with a `CancellationToken` and a function that gets a `WorldProgress`. See below |
 
-`BackupReason` is `Manual`, `Launch` (before a launch or a server start), `Restore` (made by a restore) or `Update` (before a server changed its version or an instance its modpack). `BackupOptions::force` allows a world that is open or changing.
+`BackupReason` is `Manual`, `Launch` (before a launch or a server start), `Restore` (made by a restore) or `Update` (before a server changed its version or an instance its modpack). `BackupOptions::force` allows a world that is open or changing. It still fails with `Changed` if a file disappears or gets another size while it is copied.
 
 **In use.** `session.lock` is tested for the lock Java takes (`fcntl` on Unix, `LockFileEx` on Windows). Game versions that do not lock it cannot be detected.
 

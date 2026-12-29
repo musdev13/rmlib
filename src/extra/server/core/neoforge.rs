@@ -6,6 +6,7 @@ use std::process::Command;
 
 use super::net::{self, Failure, RemoteFile, Sources, Stage};
 use super::{CoreBuild, Launch, Order};
+use crate::core::rename::rename_dir;
 use crate::extra::installer::{InstallerOutput, run_and_collect};
 use crate::extra::neoforge_meta::{artifact, installer_url, list_url, parse_list};
 use crate::extra::server::ServerEvent;
@@ -68,7 +69,7 @@ pub(super) async fn stage(
 
     // The rest are scripts, which are not used
     let libraries = stage.path("libraries");
-    std::fs::rename(made.join("libraries"), &libraries).map_err(failed(&libraries))?;
+    rename_dir(&made.join("libraries"), &libraries).map_err(failed(&libraries))?;
     let arguments = format!("libraries/net/neoforged/{}/{build}", artifact(build));
     if !stage.path(&arguments).join(arguments_file()).is_file() {
         return Err(format!("its installer did not write {}", arguments_file()));

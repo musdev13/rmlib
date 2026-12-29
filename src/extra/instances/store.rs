@@ -141,7 +141,8 @@ impl Staging {
         if self.target.symlink_metadata().is_ok() {
             return Err(InstanceError::AlreadyExists(self.name));
         }
-        std::fs::rename(self.dir.path(), &self.target).map_err(InstanceError::io(&self.target))?;
+        crate::core::rename::rename_dir(self.dir.path(), &self.target)
+            .map_err(InstanceError::io(&self.target))?;
         // The path no longer exists: nothing left to remove
         let _ = self.dir.keep();
         Ok(())
