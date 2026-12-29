@@ -169,17 +169,28 @@ final class Live {
             // Since 1.13 the current language is a subclass of the type that holds it.
             if (!Modifier.isAbstract(c.getModifiers()) && !has(c, Map.class)) continue;
             if (methods(c, false, String.class).isEmpty() && methods(c, false, String.class, String.class).isEmpty()) continue;
-            Map<?, ?> m = game.run(() -> {
-                Object o = single(c);
-                if (o == null) return null;
-                for (Field f : all(o.getClass())) {
-                    if (!Map.class.isAssignableFrom(f.getType())) continue;
-                    Map<?, ?> t = (Map<?, ?>) f.get(o);
-                    if (t != null && Recipes.stone(t) != null) return t;
-                }
-                return null;
-            });
-            if (m != null) return m;
+            Map<?, ?> m = game.run(() -> translations(single(c)));
+            if (m == null) continue;
+            languageAt = singletons.get(c);
+            return m;
+        }
+        return null;
+    }
+
+    /** Where the language was found; 1.13 and later put a new object there when it changes. */
+    private static volatile Field languageAt;
+
+    /** The current translations without another search, or null if they were not found before. */
+    static Map<?, ?> languageAgain() throws ReflectiveOperationException {
+        return languageAt == null ? null : translations(languageAt.get(null));
+    }
+
+    private static Map<?, ?> translations(Object o) throws ReflectiveOperationException {
+        for (Class<?> c = o == null ? null : o.getClass(); c != null; c = c.getSuperclass()) for (Field f : c.getDeclaredFields()) {
+            if (Modifier.isStatic(f.getModifiers()) || !Map.class.isAssignableFrom(f.getType())) continue;
+            f.setAccessible(true);
+            Map<?, ?> t = (Map<?, ?>) f.get(o);
+            if (t != null && Recipes.stone(t) != null) return t;
         }
         return null;
     }

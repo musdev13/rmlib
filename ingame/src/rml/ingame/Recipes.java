@@ -50,7 +50,6 @@ final class Recipes {
     });
     private final ArrayDeque<Runnable> frame = new ArrayDeque<>();
     private final Icons icons = new Icons();
-    private Map<?, ?> language;
     private String stone;
     private boolean busy, logged;
 
@@ -130,9 +129,8 @@ final class Recipes {
     private Live live() { return new Live(this::onGame); }
 
     private boolean changed() throws Exception {
-        if (language == null) return false;
-        // 1.13 and later replace the whole object, so it is looked up again.
-        Map<?, ?> now = fromFiles && stone(language).equals(stone) ? live().language() : language;
+        if (stone == null) return false;
+        Map<?, ?> now = onGame(Live::languageAgain);
         return now != null && !stone.equals(stone(now));
     }
 
@@ -140,13 +138,13 @@ final class Recipes {
         long start = System.nanoTime();
         if (state != State.READY) state = State.LOADING;
         Live live = live();
-        language = live.language();
+        Map<?, ?> language = live.language();
         Map<String, String> english = english();
         stone = language == null ? null : stone(language);
         russian = stone != null && stone.codePoints().anyMatch(c -> c >= 0x400 && c < 0x460);
         Book b = new Book();
         boolean files = JsonRecipes.read(new GameFiles(), b);
-        if (files && english.containsKey(STONE[0])) modern(b, english);
+        if (files && english.containsKey(STONE[0])) modern(b, language, english);
         else if (files) live.complete(b, language, english);
         else live.read(b, language, english);
         b.finish();
@@ -159,7 +157,7 @@ final class Recipes {
                 + b.search("").size() + " items, stone is " + stone + ", " + (System.nanoTime() - start) / 1000000 + " ms");
     }
 
-    private void modern(Book b, Map<String, String> english) {
+    private void modern(Book b, Map<?, ?> language, Map<String, String> english) {
         for (Book.Item i : b.items.values()) {
             String key = i.id.replace(':', '.').replace('/', '.');
             String en = null, now = null;
