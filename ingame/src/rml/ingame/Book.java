@@ -44,6 +44,8 @@ final class Book {
         /** crafting, shapeless, smelting, blasting, smoking, campfire_cooking, stonecutting, smithing */
         final String kind;
         int w, h, count = 1;
+        /** Not among the game's own files: a data pack, a mod or the server added or changed it. */
+        boolean added;
         /** Row by row; each cell lists what may lie there, or is null when empty. */
         Item[][] cells;
         /** The tag a cell was written as, or null. */
@@ -63,6 +65,8 @@ final class Book {
 
     final Map<String, Item> items = new HashMap<>();
     final List<Recipe> recipes = new ArrayList<>();
+    /** Said under the book where it may lack or differ from what the world has; null if nothing is to be said. */
+    String noteEn, noteRu;
     /** Recipes that exist but have no fixed ingredients and result, such as dyeing or repairing. */
     int skipped;
     private List<Item> craftable, all;

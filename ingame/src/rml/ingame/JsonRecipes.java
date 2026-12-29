@@ -55,6 +55,18 @@ final class JsonRecipes {
         return false;
     }
 
+    /** Reads recipes written as the files are, into {@code book}. */
+    static void parse(Files files, Book book, List<Object> recipes) throws IOException {
+        JsonRecipes r = new JsonRecipes(files, book);
+        for (Object o : recipes) {
+            try {
+                r.recipe(o);
+            } catch (RuntimeException e) {
+                book.skipped++;
+            }
+        }
+    }
+
     private void recipe(Object o) throws IOException {
         String type = Json.str(Json.get(o, "type"));
         type = type == null ? "" : type.substring(type.indexOf(':') + 1);

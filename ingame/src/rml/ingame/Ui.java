@@ -171,7 +171,9 @@ final class Ui extends Canvas {
 
     /** @param k one of the meanings in {@link Keys} */
     void key(int k, boolean ctrl, boolean shift) {
-        if (section == 0 && k == Keys.BACKSPACE) recipes.backspace();
+        if (section == 0) {
+            if (k == Keys.BACKSPACE) recipes.backspace();
+        }
         else if (section == 1) inventory.key(k, ctrl, shift);
         else if (section == 2) item.key(k, ctrl, shift);
         else if (section == CONFIG) config.key(k, ctrl, shift);

@@ -111,7 +111,7 @@ final class Tags {
             Map<?, ?> from = (Map<?, ?>) v;
             // The game's map has no order; the parts of a stack come first, the rest by name.
             Set<String> keys = new java.util.LinkedHashSet<>();
-            for (String k : new String[] {"id", "Count", "Damage", "tag"}) if (from.containsKey(k)) keys.add(k);
+            for (String k : new String[] {"id", "Count", "count", "Damage", "tag", "components"}) if (from.containsKey(k)) keys.add(k);
             for (Object k : from.keySet()) if (!(k instanceof String)) throw new ReflectiveOperationException("a tag without a name");
             for (Object k : new TreeSet<Object>(from.keySet())) keys.add((String) k);
             for (String k : keys) m.put(k, read(from.get(k)));

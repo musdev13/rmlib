@@ -21,7 +21,7 @@ final class Slots {
     static String command(ItemData.Kind kind, int slot) {
         String n = slot < 9 ? "hotbar." + slot : slot < ARMOUR ? "inventory." + (slot - 9) : slot == OFFHAND ? "weapon.offhand"
                 : "armor." + new String[] {"feet", "legs", "chest", "head"}[slot - ARMOUR];
-        return kind == ItemData.Kind.MODERN ? n : "slot." + n;
+        return kind.flat() ? n : "slot." + n;
     }
 
     static String label(int slot, boolean ru) {
@@ -40,7 +40,7 @@ final class Slots {
         if (local) return Way.DIRECT;
         if (kind == ItemData.Kind.OLD) return Way.NONE;
         if (creative) return Way.DIRECT;
-        if (kind == ItemData.Kind.MODERN) return Boolean.FALSE.equals(replace) ? Way.NONE : Way.COMMAND;
+        if (kind.flat()) return Boolean.FALSE.equals(replace) ? Way.NONE : Way.COMMAND;
         return textIds ? Way.COMMAND : Way.NONE;
     }
 
