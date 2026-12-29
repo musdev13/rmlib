@@ -743,13 +743,21 @@ abstract class Adapter implements GameState {
                 if (!Live.isGame(f.getType()) || control != null) continue;
                 Method m = method(f.getType(), void.class, stack, int.class);
                 if (m == null) continue;
-                for (Field g : fields(f.getType())) if (g.getType().isEnum() && mode == null) mode = g;
+                for (Field g : fields(f.getType())) if (mode == null && isGameType(g.getType())) mode = g;
                 if (mode == null) continue;
                 control = f;
                 creative = m;
             }
             if (control == null) throw new IOException("the game mode was not found");
             may = method(player.getType(), boolean.class, int.class, String.class);
+        }
+
+        /** The enum of game modes; 26.x keeps other methods of this shape on objects with other enums. */
+        private static boolean isGameType(Class<?> c) {
+            if (!c.isEnum()) return false;
+            int found = 0;
+            for (Object e : c.getEnumConstants()) if (((Enum<?>) e).name().equals("SURVIVAL") || ((Enum<?>) e).name().equals("CREATIVE")) found++;
+            return found == 2;
         }
 
         @Override public ItemData.Kind kind() { return ItemData.Kind.MIDDLE; }
@@ -968,6 +976,9 @@ abstract class Adapter implements GameState {
             if (root == null || ((java.util.Collection<?>) root.getClass().getMethod("getChildren").invoke(root)).isEmpty()) return null;
             return root.getClass().getMethod("getChild", String.class).invoke(root, command) != null;
         }
+
+        /** 1.13 and later show the server's answer themselves. */
+        @Override public List<String> chat() throws Exception { return Collections.emptyList(); }
 
         @Override public Object session() throws Exception { return local() ? null : connection.get(me()); }
 
