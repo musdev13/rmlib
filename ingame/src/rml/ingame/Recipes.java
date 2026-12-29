@@ -56,8 +56,26 @@ final class Recipes {
         return null;
     }
 
+    /** Whether options.txt asks for Russian; null if it names no language, as in the versions before there was a choice. */
+    static Boolean russian(List<String> options) {
+        for (String line : options) if (line.startsWith("lang:")) return line.substring(5).trim().toLowerCase(java.util.Locale.ROOT).startsWith("ru");
+        return null;
+    }
+
+    private static Boolean spoken() {
+        try {
+            java.nio.file.Path dir = Disk.gameDir(System.getProperty("sun.java.command"), System.getProperty("user.dir", "."));
+            byte[] all = java.nio.file.Files.readAllBytes(dir.resolve("options.txt"));
+            return russian(java.util.Arrays.asList(new String(all, java.nio.charset.StandardCharsets.UTF_8).split("\\R")));
+        } catch (IOException | RuntimeException e) {
+            return null;
+        }
+    }
+
     /** Called when the menu opens: loads what is missing, and again if the game's language changed. */
     synchronized void open() {
+        Boolean said = spoken();
+        if (said != null) russian = said;
         if (busy || state == State.FAILED) return;
         busy = true;
         worker.execute(() -> {
@@ -130,9 +148,8 @@ final class Recipes {
     private Live live() { return new Live(this::onGame); }
 
     private boolean changed() throws Exception {
-        if (stone == null) return false;
         Map<?, ?> now = onGame(Live::languageAgain);
-        return now != null && !stone.equals(stone(now));
+        return now != null && !java.util.Objects.equals(stone(now), stone);
     }
 
     private void load() throws Throwable {
@@ -142,7 +159,7 @@ final class Recipes {
         Map<?, ?> language = live.language();
         Map<String, String> english = english();
         stone = language == null ? null : stone(language);
-        russian = stone != null && stone.codePoints().anyMatch(c -> c >= 0x400 && c < 0x460);
+        if (spoken() == null) russian = stone != null && stone.codePoints().anyMatch(c -> c >= 0x400 && c < 0x460);
         Book b = new Book();
         boolean files = JsonRecipes.read(new GameFiles(), b);
         if (files && english.containsKey(STONE[0])) modern(b, language, english);

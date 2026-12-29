@@ -65,6 +65,10 @@ public final class RecipeTest {
         json();
         formats();
         searching();
+        same("Russian", true, Recipes.russian(java.util.Arrays.asList("fov:0.0", "lang:ru_ru")));
+        same("Russian before 1.11", true, Recipes.russian(java.util.Arrays.asList("lang:ru_RU")));
+        same("another language", false, Recipes.russian(java.util.Arrays.asList("lang:en_us", "x:ru")));
+        same("no language", null, Recipes.russian(java.util.Arrays.asList("fov:0.0")));
         ItemTest.run();
         FilesTest.run();
         for (String jar : args) jar(jar);
