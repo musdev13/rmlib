@@ -24,7 +24,7 @@ final class ItemData {
     }
 
     /** Names by the number they have up to 1.12; those without a number came later. */
-    private static final Map<String, Integer> ENCHANTMENTS = new LinkedHashMap<>();
+    static final Map<String, Integer> ENCHANTMENTS = new LinkedHashMap<>();
 
     static {
         String t = "protection 0 fire_protection 1 feather_falling 2 blast_protection 3 projectile_protection 4 respiration 5 aqua_affinity 6 thorns 7 depth_strider 8 frost_walker 9 "

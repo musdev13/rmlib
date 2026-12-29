@@ -63,6 +63,15 @@ interface GameState {
     /** The longest command, with its slash. */
     int longest() throws Exception;
 
+    /** Where the player's feet are; null if that cannot be read. */
+    double[] position() throws Exception;
+
+    /** A name for the world or server, to keep things per place. */
+    String place() throws Exception;
+
+    /** The game's own main object. */
+    Object game() throws Exception;
+
     /** Sends a command as if the player had typed it. */
     void command(String line) throws Exception;
 }

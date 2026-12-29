@@ -369,6 +369,19 @@ abstract class Adapter implements GameState {
 
     @Override public List<String> chat() throws Exception { return Collections.emptyList(); }
 
+    @Override public double[] position() throws Exception {
+        Object me = me();
+        return me == null ? null : Probe.position(me);
+    }
+
+    @Override public Object game() throws Exception { return mc(); }
+
+    @Override public String place() throws Exception {
+        if (local()) return Points.world(Disk.gameDir(System.getProperty("sun.java.command"), System.getProperty("user.dir", ".")));
+        String a = Probe.address(session());
+        return "server:" + (a == null ? "" : a);
+    }
+
     // Making
 
     /** A new stack, checked: a stack of an item the game does not have would crash it. */

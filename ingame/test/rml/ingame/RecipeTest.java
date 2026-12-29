@@ -62,6 +62,7 @@ public final class RecipeTest {
     }
 
     public static void main(String[] args) throws Exception {
+        MenuTest.run();
         json();
         formats();
         searching();

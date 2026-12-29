@@ -178,6 +178,7 @@ final class ItemView {
         }
         rights = r;
         held = h;
+        heed(now);
         if (pending != null) finish(now);
         if (wanted != null) await(now);
         if (wanted != null) return;
@@ -619,8 +620,8 @@ final class ItemView {
 
     // Drawing
 
-    /** Reads the game for either section. @return false if it has drawn why there is nothing to show */
-    boolean tick(Ui g, int x, int y, int w, int h) {
+    /** Takes up the adapter once it is found and reads the game's state, a few times a second. */
+    void poll() {
         Object f = found.get();
         if (game == null && f instanceof GameState) {
             game = (GameState) f;
@@ -633,6 +634,103 @@ final class ItemView {
                 fail(t);
             }
         }
+    }
+
+    // Commands of the other sections
+
+    private int version = -2;
+
+    /** The running version: as told by the game or its launch, else as near as the game's classes show it; -1 unknown. */
+    int version() {
+        if (version >= 0) return version;
+        int v = Version.running();
+        if (v < 0 && game != null) {
+            if (game.kind() == ItemData.Kind.MODERN) v = Commands.FLAT;
+            else if (game.kind() == ItemData.Kind.OLD) v = has("379") ? Version.of(1, 0, 0) : 0;
+            // Since 1.8 a stack is saved with the text id.
+            else if (has("minecraft:stone")) v = stoneByName() ? Commands.V8 : Version.of(1, 7, 2);
+        }
+        return version = v;
+    }
+
+    private boolean has(String id) {
+        try {
+            return game.normal(ItemData.create(game.kind(), id)) != null;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private boolean stoneByName() {
+        try {
+            return game.normal(ItemData.create(game.kind(), "minecraft:stone")).get("id") instanceof String;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** The player's name, or null. */
+    String name() {
+        try {
+            return game != null && inWorld ? game.player() : null;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** Until when the chat is watched for a refusal of the last command. */
+    private long watched;
+
+    /** Why the command cannot be sent now; null if it can. */
+    String blocked(String name) {
+        if (game == null) return tr("Commands cannot be sent in this version: copy it", "В этой версии команду отсюда не отправить: скопируйте");
+        if (!inWorld) return tr("Enter a world first", "Сначала войдите в мир");
+        if (local && game.kind() == ItemData.Kind.OLD) return tr("Singleplayer of this version has no commands", "В одиночной игре этой версии команд нет");
+        try {
+            if (Rights.of(local, false, local ? null : game.may(name), refused) == Rights.NO) return tr("No rights for /", "Нет прав на /") + name;
+        } catch (Exception e) {
+            return tr("That did not work in this version", "В этой версии это не получилось");
+        }
+        return null;
+    }
+
+    /** Sends a command (without its slash) as the player; false if it was not sent. */
+    boolean order(String line) {
+        String name = line.split(" ")[0];
+        String why = blocked(name);
+        if (why != null) {
+            say(BAD, why);
+            return false;
+        }
+        try {
+            ItemData.sendable(line, game.longest());
+            send(line);
+            watched = System.currentTimeMillis() + WAIT;
+            say(GOOD, tr("Sent, the answer is in the chat: /", "Отправлено, ответ в чате: /") + line);
+            return true;
+        } catch (Throwable t) {
+            problem(t);
+            return false;
+        }
+    }
+
+    private void heed(long now) throws Exception {
+        if (now >= watched) return;
+        for (String line : game.chat()) {
+            if (line.equals(lastChat)) break;
+            if (!Rights.refusal(line)) continue;
+            watched = 0;
+            // In the player's own world a refusal is of cheats being off, which the next command may not meet.
+            if (local) say(BAD, line.replaceAll("§.", ""));
+            else refuse(line.replaceAll("§.", ""));
+            return;
+        }
+    }
+
+    /** Reads the game for either section. @return false if it has drawn why there is nothing to show */
+    boolean tick(Ui g, int x, int y, int w, int h) {
+        poll();
+        Object f;
         if (game == null) {
             f = found.get();
             if (f instanceof Throwable && !reported) fail((Throwable) f);

@@ -60,8 +60,8 @@ abstract class Input {
                     ui.click();
                     if (ui.close) toggle = true;
                     ui.close = false;
-                } else if (id >= Keys.ONE[kind] && id < Keys.ONE[kind] + Ui.SECTIONS.length && owns(Keys.CTRL[kind])) {
-                    ui.select(id - Keys.ONE[kind]);
+                } else if (id >= Keys.ONE[kind] && id < Keys.ONE[kind] + 9 && owns(Keys.CTRL[kind])) {
+                    ui.shortcut(id - Keys.ONE[kind]);
                     typing = false;
                 } else if (typing && !hot && Keys.edit(kind, id) >= 0) {
                     ui.key(Keys.edit(kind, id), owns(Keys.CTRL[kind]), owns(Keys.SHIFT[kind]));
