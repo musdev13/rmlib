@@ -87,6 +87,7 @@ final class Art {
         item("brewing", own.get("paper"), items, 12, 4, "brewing_stand");
         item("kits", own.get("folder"), items, 10, 1, "chest_minecart", "minecart_chest", "diamond_chestplate", "chestplate_diamond", "diamondChestplate");
         item("world", own.get("reload"), items, 6, 4, "clock_00", "clock");
+        item("points", own.get("path"), items, 12, 2, "filled_map", "map_filled", "map");
     }
 
     Sprite get(String name) { return sprites.get(name); }
