@@ -852,7 +852,7 @@ final class ItemView {
             t = forbidden();
         } else if (rights == Rights.UNKNOWN) {
             color = WARN;
-            t = tr("The server does not say if you have rights; the usual /give is sent and its answer shown", "Сервер не сообщает о правах; уйдёт обычная /give, ответ появится здесь");
+            t = tr("Rights unknown: the usual /give is sent, the answer shows here", "Права неизвестны: уйдёт обычная /give, ответ будет здесь");
         } else if (!local && "CREATIVE".equals(mode)) {
             t = tr("Server, creative mode: changes go through the creative inventory", "Сервер, творческий режим: изменения идут через творческий инвентарь");
         } else if (!local) {
