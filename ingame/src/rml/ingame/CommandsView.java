@@ -15,7 +15,7 @@ final class CommandsView extends Page {
 
     private int which = Commands.GIVE;
     private final Editor search = editor(""), id = editor(""), count = editor("1"), name = editor(""), enchantments = editor(""), x = editor("~"), y = editor("~1"), z = editor("~"),
-            seconds = editor("30"), level = editor("1"), spread = editor("0.5"), data = editor("0");
+            seconds = editor("30"), level = editor("1"), spread = editor("0.5"), data = editor("0"), amount = editor("20");
     private final Set<String> flags = new LinkedHashSet<>();
     private boolean hide;
     private final Banner banner = new Banner();
@@ -62,17 +62,17 @@ final class CommandsView extends Page {
             problem = tr(p.en, p.ru);
         }
         int cy = py + h - 38;
-        RecipesView.pane(g, px, cy, w - 124, 24);
+        RecipesView.pane(g, px, cy, w - 140, 24);
         String shown = line != null ? "/" + line : problem;
         int color = line != null ? 0xE0E0E0 : WARN;
         int cut = shown.length();
-        while (cut > 1 && g.wide(shown.substring(0, cut), g.small) > w - 132) cut--;
+        while (cut > 1 && g.wide(shown.substring(0, cut), g.small) > w - 148) cut--;
         g.text(shown.substring(0, cut), px + 4, cy + 4, color, g.small);
-        if (cut < shown.length()) g.text(RecipesView.fit(g, shown.substring(cut), w - 132), px + 4, cy + 13, color, g.small);
+        if (cut < shown.length()) g.text(RecipesView.fit(g, shown.substring(cut), w - 148), px + 4, cy + 13, color, g.small);
         final String send = line;
-        button(g, tr("Copy", "Копировать"), px + w - 120, cy + 5, 58, false, send == null ? null : () -> copy("/" + send));
+        button(g, tr("Copy", "Копировать"), px + w - 136, cy + 5, 66, false, send == null ? null : () -> copy("/" + send));
         String why = send == null ? "" : item.blocked(Commands.NAMES[which]);
-        button(g, which == Commands.PARTICLE ? tr("Preview", "Показать") : tr("Run", "Выполнить"), px + w - 60, cy + 5, 60, false, why == null ? () -> item.order(send) : null,
+        button(g, which == Commands.PARTICLE ? tr("Preview", "Показать") : tr("Run", "Выполнить"), px + w - 68, cy + 5, 68, false, why == null ? () -> item.order(send) : null,
                 why == null || why.isEmpty() ? new String[0] : new String[] {why});
         status(g, px, py + h - 12, w, send == null ? null : why, PLAIN);
     }
@@ -92,7 +92,7 @@ final class CommandsView extends Page {
             case Commands.SUMMON: return Commands.summon(v, id.text(), x.text(), y.text(), z.text(), name.text(), flags);
             case Commands.EFFECT: return Commands.effect(v, to, id.text(), seconds.text(), level.text(), hide);
             case Commands.ENCHANT: return Commands.enchant(v, to, id.text(), level.text());
-            case Commands.PARTICLE: return Commands.particle(v, id.text(), x.text(), y.text(), z.text(), spread.text(), count.text());
+            case Commands.PARTICLE: return Commands.particle(v, id.text(), x.text(), y.text(), z.text(), spread.text(), amount.text());
             case Commands.SETBLOCK: return Commands.setblock(v, x.text(), y.text(), z.text(), id.text(), data.text());
             default: return banner.command(v, to);
         }
@@ -134,7 +134,7 @@ final class CommandsView extends Page {
             ry += 16;
             if (which == Commands.PARTICLE) {
                 ry = row(g, tr("Spread", "Разброс"), spread, rx, ry, rw);
-                row(g, tr("Count", "Кол-во"), count, rx, ry, rw);
+                row(g, tr("Count", "Кол-во"), amount, rx, ry, rw);
             } else if (which == Commands.SETBLOCK) {
                 if (v < Commands.FLAT) row(g, tr("Data", "Данные"), data, rx, ry, rw);
             } else {
@@ -143,7 +143,7 @@ final class CommandsView extends Page {
                 for (int i = 0; i < FLAGS.length; i++) {
                     final String f = FLAGS[i];
                     if (!Commands.flag(f, v)) continue;
-                    button(g, tr(FLAG_NAMES[i][0], FLAG_NAMES[i][1]), rx + n % 2 * (rw / 2), ry + n / 2 * 15, rw / 2 - 2, flags.contains(f), () -> {
+                    button(g, tr(FLAG_NAMES[i][0], FLAG_NAMES[i][1]), rx + n % 3 * (rw / 3), ry + n / 3 * 14, rw / 3 - 2, flags.contains(f), () -> {
                         if (!flags.remove(f)) flags.add(f);
                     });
                     n++;
@@ -186,21 +186,24 @@ final class CommandsView extends Page {
                 banner.layers.get(layer)[0] = n;
             }
         });
-        int mx = px + 136;
-        button(g, tr("Base", "Основа"), mx, py, 100, layer < 0, () -> layer = -1);
-        for (int i = 0; i < banner.layers.size(); i++) {
-            final int n = i;
-            button(g, i + 1 + ". " + Banner.PATTERNS[banner.layers.get(i)[0]][1].replace('_', ' '), mx, py + 14 + i * 14, 100, layer == i, () -> layer = n);
+        int mx = px + 134;
+        for (int i = 0; i <= Banner.LAYERS; i++) {
+            final int n = i - 1;
+            String label = n < 0 ? tr("Base", "Основа") : n < banner.layers.size() ? i + ". " + Banner.PATTERNS[banner.layers.get(n)[0]][1].replace('_', ' ') : i + ". -";
+            button(g, label, mx + i % 2 * 70, py + i / 2 * 14, 68, layer == n && n < banner.layers.size(), n < banner.layers.size() ? () -> layer = n : null);
         }
-        button(g, tr("+ Layer", "+ Слой"), mx, py + 100, 49, false, banner.layers.size() < Banner.LAYERS ? () -> layer = -1 : null);
-        button(g, tr("Remove", "Убрать"), mx + 51, py + 100, 49, false, layer >= 0 ? () -> {
+        button(g, tr("+ Layer", "+ Слой"), mx, py + 56, 68, false, banner.layers.size() < Banner.LAYERS ? () -> {
+            banner.layers.add(new int[] {0, banner.base == 15 ? 0 : 15});
+            layer = banner.layers.size() - 1;
+        } : null);
+        button(g, tr("Remove", "Убрать"), mx + 70, py + 56, 68, false, layer >= 0 ? () -> {
             banner.layers.remove(layer);
             layer--;
         } : null);
         int chosen = layer < 0 ? banner.base : banner.layers.get(layer)[1];
         for (int i = 0; i < 16; i++) {
             final int n = i;
-            double sx = mx + i % 8 * 12.5, sy = py + 118 + i / 8 * 13;
+            double sx = mx + 144 + i % 4 * 13, sy = py + i / 4 * 13;
             g.rect(sx, sy, 12, 12, i == chosen ? 0xFFFFFF : 0);
             g.rect(sx + 1.5, sy + 1.5, 9, 9, Banner.RGB[i]);
             g.zone(sx, sy, 12, 12, () -> {
@@ -208,11 +211,10 @@ final class CommandsView extends Page {
                 else banner.layers.get(layer)[1] = n;
             }, new String[][] {{Banner.COLORS[i].replace('_', ' '), "FFFFFF"}});
         }
-        double point = Math.min(3, (h - 22) / (double) Banner.HEIGHT);
-        cloth(g, px + w - 70, py + 2, point);
+        cloth(g, px + w - 42, py + 2, Math.max(1, Math.min(3, Math.floor((h - 4) / (double) Banner.HEIGHT))));
         if (v < Commands.COMPONENTS && item.game != null && item.inWorld) {
             boolean can = item.local || item.creative();
-            button(g, tr("To inventory", "В инвентарь"), px + w - 76, py + h - 14, 76, false, can && !item.busy() ? () -> give(v) : null);
+            button(g, tr("To inventory", "В инвентарь"), mx, py + 70, 138, false, can && !item.busy() ? () -> give(v) : null);
         }
     }
 

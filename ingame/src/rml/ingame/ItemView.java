@@ -706,7 +706,7 @@ final class ItemView {
             ItemData.sendable(line, game.longest());
             send(line);
             watched = System.currentTimeMillis() + WAIT;
-            say(GOOD, tr("Sent: /", "Отправлено: /") + line);
+            say(GOOD, tr("Sent, the answer is in the chat: /", "Отправлено, ответ в чате: /") + line);
             return true;
         } catch (Throwable t) {
             problem(t);

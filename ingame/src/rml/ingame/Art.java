@@ -84,10 +84,10 @@ final class Art {
         item("config", own.get("paper"), items, 10, 3, "writable_book", "book_writable", "writingBook");
         item("files", own.get("folder"), items, 7, 9, "bundle", "chest_minecart", "minecart_chest", "minecartChest");
         item("commands", own.get("edit"), items, 14, 2, "writable_book", "paper");
-        item("brewing", own.get("paper"), items, 12, 4, "brewing_stand");
-        item("kits", own.get("folder"), items, 10, 1, "chest_minecart", "minecart_chest", "diamond_chestplate", "chestplate_diamond", "diamondChestplate");
+        item("brewing", own.get("paper"), items, 12, 10, "brewing_stand");
+        item("kits", own.get("folder"), items, 3, 1, "chest_minecart", "minecart_chest", "diamond_chestplate", "chestplate_diamond", "diamondChestplate");
         item("world", own.get("reload"), items, 6, 4, "clock_00", "clock");
-        item("points", own.get("path"), items, 12, 2, "filled_map", "map_filled", "map");
+        item("points", own.get("path"), items, 12, 3, "filled_map", "map_filled", "map");
     }
 
     Sprite get(String name) { return sprites.get(name); }

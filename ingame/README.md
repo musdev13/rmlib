@@ -35,6 +35,13 @@ The inventory section writes slots through `Change`: only if they still hold wha
 read-back. What was done can be taken back until the player leaves the world. On a server without the creative
 inventory one slot command makes one change, so moving is not offered there.
 
+## Commands, Brewing, Kits, World, Points
+
+`Version` tells the running version; `Commands` and `Banner` write the syntax of each range, `Brewing` is our own table.
+Kits and points are kept in `.rml-menu` in the game's folder (`Store`). A kit goes only into empty slots. `Probe` finds
+by shape the player's position, a server's address and, before 1.3, the world's clock. A tab that cannot work in the
+running version is not shown.
+
 ## Files and Config
 
 `Disk` and `TextFile` hold every write to the disk: nothing is deleted for good (it goes to `.rml-trash` in the game's

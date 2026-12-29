@@ -31,17 +31,26 @@ final class BrewingView extends Page {
         int px = x + 146;
         RecipesView.pane(g, px, y, w - 146, h);
         if (pick == null) return;
-        int ty = line(g, pick.name, px, y + 6, w - 146, 0xFFFF55);
-        ty = line(g, pick.effect, px, ty, w - 146, PLAIN) + 6;
-        ty = line(g, tr("Water bottle", "Колба с водой"), px, ty, w - 146, 0x9CC8FF);
-        for (String s : pick.steps) ty = line(g, "+ " + s, px, ty, w - 146, 0xFFFFFF);
-        ty = line(g, "= " + pick.name, px, ty, w - 146, GOOD) + 6;
+        int ty = line(g, pick.name, px, y + 5, w - 146, 0xFFFF55);
+        ty = line(g, pick.effect, px, ty, w - 146, PLAIN) + 4;
+        ty = line(g, tr("Water bottle", "Колба с водой") + " + " + String.join(" + ", pick.steps) + " = " + pick.name, px, ty, w - 146, 0xFFFFFF) + 4;
         for (String s : pick.extra) ty = line(g, s, px, ty, w - 146, 0xD0D0D0);
-        if (v >= Version.of(1, 9, 0)) line(g, tr("Fuel of the stand: blaze powder", "Топливо стойки: огненный порошок"), px, ty + 6, w - 146, 0x808080);
+        if (v >= Version.of(1, 9, 0)) line(g, tr("Fuel of the stand: blaze powder", "Топливо стойки: огненный порошок"), px, ty + 3, w - 146, 0x808080);
     }
 
+    /** A text wrapped at spaces. @return where the next one starts */
     private int line(Ui g, String t, int x, int y, int w, int color) {
-        g.text(RecipesView.fit(g, t, w - 12), x + 6, y, color, g.small);
-        return y + 10;
+        String row = "";
+        for (String word : t.split(" ")) {
+            if (!row.isEmpty() && g.wide(row + " " + word, g.small) > w - 12) {
+                g.text(row, x + 6, y, color, g.small);
+                y += 9;
+                row = word;
+            } else {
+                row = row.isEmpty() ? word : row + " " + word;
+            }
+        }
+        g.text(row, x + 6, y, color, g.small);
+        return y + 9;
     }
 }
