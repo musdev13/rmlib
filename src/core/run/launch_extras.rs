@@ -98,6 +98,10 @@ pub struct LaunchExtras {
     pub wrapper: Option<Vec<String>>,
     /// Variables added to the environment of the game; a later one wins.
     pub env: Vec<(String, String)>,
+    /// The in-game menu; off unless enabled here.
+    /// [`complete`](crate::extra::ingame::complete) adds the stored settings.
+    #[cfg(feature = "ingame")]
+    pub menu: crate::extra::ingame::MenuSettings,
 }
 
 /// Whether `name` can be set as a variable and written in a shell command.

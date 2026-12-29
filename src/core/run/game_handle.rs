@@ -8,7 +8,7 @@ use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 use tokio::process::Command;
 use tokio::sync::{Mutex, Notify, mpsc, watch};
 
-use crate::core::run::build_command::build_argv_with;
+use crate::core::run::build_command::build;
 use crate::core::run::legacy_assets::prepare_resources;
 use crate::core::run::log_config::prepare_log_config;
 use crate::core::run::{LaunchExtras, LaunchOptions};
@@ -115,7 +115,9 @@ pub(super) async fn spawn_client_to(
 ) -> Result<GameHandle, String> {
     prepare_log_config(opts).await?;
     // Prints nothing: the messages of the command builder are for `run_client`
-    let argv = build_argv_with(opts, extras, true)?;
+    let built = build(opts, extras, true)?;
+    built.warn();
+    let argv = built.argv;
     let spawn_dir = musutils::fs::expand(opts.spawn_dir());
     #[cfg(feature = "ely")]
     let keep_alive: Option<Box<dyn Send>> = if opts.ely && opts.betafix {
@@ -131,6 +133,17 @@ pub(super) async fn spawn_client_to(
     #[cfg(not(feature = "ely"))]
     let keep_alive: Option<Box<dyn Send>> = None;
     prepare_resources(opts).await?;
+    #[cfg(feature = "ingame")]
+    if let Some(client_jar) = &built.opengl_for {
+        let game_dir = musutils::fs::expand(&opts.game_path);
+        // The game starts all the same, and draws as it did
+        if let Err(why) = crate::extra::ingame::prefer_opengl(&game_dir, client_jar) {
+            eprintln!(
+                "{}: OpenGL could not be chosen for the game: {why}",
+                musutils::types::Status::Warn.as_colored_str()
+            );
+        }
+    }
     let wrapped = extras.wrapper.as_ref().is_some_and(|w| !w.is_empty());
     spawn_argv_with_keepalive(&argv, &spawn_dir, &extras.env, wrapped, output, keep_alive)
 }

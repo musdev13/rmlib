@@ -22,7 +22,8 @@ pub mod core;
     feature = "profiles",
     feature = "modrinth",
     feature = "curseforge",
-    feature = "resman"
+    feature = "resman",
+    feature = "ingame"
 ))]
 pub mod extra;
 #[cfg(feature = "ffi")]
@@ -115,6 +116,9 @@ pub fn available_modules() -> Vec<ModuleInfo> {
 
     #[cfg(feature = "discord")]
     out.push(ModuleInfo { name: "discord" });
+
+    #[cfg(feature = "ingame")]
+    out.push(ModuleInfo { name: "ingame" });
 
     out
 }

@@ -37,6 +37,7 @@ pub fn build_arguments(
         custom_game_args,
         &[],
         &[],
+        None,
         logs,
     )
 }
@@ -56,6 +57,8 @@ pub(crate) fn build_arguments_with(
     custom_game_args: &[String],
     features: &[&str],
     extra_game_args: &[String],
+    // Another `-javaagent`, beside the one of authlib-injector
+    agent: Option<&str>,
     logs: bool,
 ) -> LaunchArguments {
     let mut jvm_args = Vec::new();
@@ -98,6 +101,8 @@ pub(crate) fn build_arguments_with(
     } else if betafix {
         jvm_args.push("-Dhttp.proxyHost=betacraft.uk".to_string());
     }
+
+    jvm_args.extend(agent.map(str::to_string));
 
     let mut game_args = Vec::new();
 

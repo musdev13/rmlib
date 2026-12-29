@@ -9,6 +9,8 @@ use serde_json::{Map, Value, json};
 use super::error::InstanceError;
 use super::store::Instances;
 use crate::core::run::{LaunchExtras, Resolution, is_env_name, split_args};
+#[cfg(feature = "ingame")]
+use crate::extra::ingame::{MenuSettings, load_instance_settings, save_instance_settings};
 use crate::extra::profiles::DEFAULT_INSTANCE_FILE;
 
 const WRAPPER: &str = "wrapper";
@@ -160,5 +162,22 @@ impl Instances {
         settings: &LaunchSettings,
     ) -> Result<(), InstanceError> {
         write_settings(&self.get(name)?.dir, settings)
+    }
+
+    /// The settings of the in-game menu stored for this instance alone.
+    #[cfg(feature = "ingame")]
+    pub fn menu_settings(&self, name: &str) -> Result<MenuSettings, InstanceError> {
+        let file = self.get(name)?.dir.join(DEFAULT_INSTANCE_FILE);
+        load_instance_settings(&file).map_err(InstanceError::InvalidSettings)
+    }
+
+    #[cfg(feature = "ingame")]
+    pub fn set_menu_settings(
+        &self,
+        name: &str,
+        settings: &MenuSettings,
+    ) -> Result<(), InstanceError> {
+        let file = self.get(name)?.dir.join(DEFAULT_INSTANCE_FILE);
+        save_instance_settings(&file, settings).map_err(InstanceError::InvalidSettings)
     }
 }

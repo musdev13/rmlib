@@ -19,7 +19,7 @@ core
 ffi           (independent of area features)
 ```
 
-`default = ["core", "ely", "fabric", "quilt", "neoforge", "forge", "profiles", "modrinth", "curseforge", "instances", "resman", "resman-mods", "resman-resourcepacks", "resman-plugins", "resman-shaders", "resman-worlds", "resman-screenshots", "resman-servers", "server", "discord"]`.
+`default = ["core", "ely", "fabric", "quilt", "neoforge", "forge", "profiles", "modrinth", "curseforge", "instances", "resman", "resman-mods", "resman-resourcepacks", "resman-plugins", "resman-shaders", "resman-worlds", "resman-screenshots", "resman-servers", "server", "discord", "ingame"]`.
 
 ## `core`
 
@@ -70,6 +70,10 @@ Minecraft servers of one's own, vanilla or with a core (Fabric, Quilt, NeoForge,
 ### `discord`
 
 Shows in the Discord profile what a player is doing: installing, in a world or on a server, with pictures and buttons. Implies `instances` and `resman-worlds`. See [discord](../extra/discord.md).
+
+### `ingame`
+
+The [menu inside the game](../extra/ingame.md): the prebuilt Java agent, its settings and the launch argument. Implies `core`.
 
 ### `modrinth`
 
@@ -136,7 +140,7 @@ The crate always sets `crate-type = ["rlib", "cdylib"]`, so `librmlib.so` / `.dy
 ## Cross-feature interaction
 
 - The launch flags `ely: bool` and `betafix: bool` in `core::run` are **runtime flags**, not a compile-time dependency on `extra::ely`. You can build with only `core` and still pass `ely: true` — the launcher will inject `-javaagent:authlib-injector.jar=ely.by` if the JAR exists.
-- `available_modules()` reports the enabled areas (`core`, `ely`, `fabric`, `quilt`, `neoforge`, `forge`, `profiles`, `modrinth`, `curseforge`, `instances`, `resman`, `resman-mods`, `resman-resourcepacks`, `resman-plugins`, `resman-shaders`, `resman-worlds`, `resman-screenshots`, `resman-servers`, `server`, `discord`) — see [Core API](../lib.md).
+- `available_modules()` reports the enabled areas (`core`, `ely`, `fabric`, `quilt`, `neoforge`, `forge`, `profiles`, `modrinth`, `curseforge`, `instances`, `resman`, `resman-mods`, `resman-resourcepacks`, `resman-plugins`, `resman-shaders`, `resman-worlds`, `resman-screenshots`, `resman-servers`, `server`, `discord`, `ingame`) — see [Core API](../lib.md).
 - `ffi` exports for an area are gated with that area's feature. Building `--features "core ffi"` produces a `.so` without `rmlib_fabric_*` / `rmlib_quilt_*` / `rmlib_neoforge_*` / `rmlib_forge_*` / `rmlib_ely_*`.
 
 ## Inter-feature conflicts
@@ -151,9 +155,9 @@ There are none: area features are additive, and `ffi` can be combined with any s
 | Launcher with mod loaders | `core`, `fabric`, `quilt`, `neoforge`, `forge` |
 | Launcher with Ely.by auth | `core`, `ely` |
 | Launcher with saved account profiles | `core`, `profiles` |
-| Full featured launcher | `core`, `ely`, `fabric`, `quilt`, `neoforge`, `forge`, `profiles`, `modrinth`, `curseforge`, `instances`, `resman`, `resman-mods`, `resman-resourcepacks`, `resman-plugins`, `resman-shaders`, `resman-worlds`, `resman-screenshots`, `resman-servers`, `server`, `discord` (default) |
+| Full featured launcher | `core`, `ely`, `fabric`, `quilt`, `neoforge`, `forge`, `profiles`, `modrinth`, `curseforge`, `instances`, `resman`, `resman-mods`, `resman-resourcepacks`, `resman-plugins`, `resman-shaders`, `resman-worlds`, `resman-screenshots`, `resman-servers`, `server`, `discord`, `ingame` (default) |
 | Shared library for other languages (vanilla only) | `core`, `ffi` |
-| Shared library for other languages (full) | `core`, `ely`, `fabric`, `quilt`, `neoforge`, `forge`, `profiles`, `modrinth`, `curseforge`, `instances`, `resman`, `resman-mods`, `resman-resourcepacks`, `resman-plugins`, `resman-shaders`, `resman-worlds`, `resman-screenshots`, `resman-servers`, `server`, `discord`, `ffi` |
+| Shared library for other languages (full) | `core`, `ely`, `fabric`, `quilt`, `neoforge`, `forge`, `profiles`, `modrinth`, `curseforge`, `instances`, `resman`, `resman-mods`, `resman-resourcepacks`, `resman-plugins`, `resman-shaders`, `resman-worlds`, `resman-screenshots`, `resman-servers`, `server`, `discord`, `ingame`, `ffi` |
 
 ## See also
 

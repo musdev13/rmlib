@@ -8,9 +8,32 @@ use crate::core::run::{build_classpath, build_launch_context, resolve_environmen
 
 pub struct BuiltCommand {
     pub argv: Vec<String>,
+    /// The client JAR of a game whose `options.txt` should ask for OpenGL.
+    #[cfg(feature = "ingame")]
+    pub(super) opengl_for: Option<std::path::PathBuf>,
+    /// Why the menu is left out or differs from what was asked for.
+    #[cfg(feature = "ingame")]
+    menu_warning: Option<String>,
 }
 
-fn build(opts: &LaunchOptions, extras: &LaunchExtras, logs: bool) -> Result<BuiltCommand, String> {
+impl BuiltCommand {
+    /// Tells on stderr what the command could not take along.
+    pub(super) fn warn(&self) {
+        #[cfg(feature = "ingame")]
+        if let Some(warning) = &self.menu_warning {
+            eprintln!(
+                "{}: {warning}",
+                musutils::types::Status::Warn.as_colored_str()
+            );
+        }
+    }
+}
+
+pub(super) fn build(
+    opts: &LaunchOptions,
+    extras: &LaunchExtras,
+    logs: bool,
+) -> Result<BuiltCommand, String> {
     let (paths, version_data) = load_launch(opts, logs)?;
     check_log_config(&version_data, &paths)?;
     let environment = resolve_environment();
@@ -25,6 +48,8 @@ fn build(opts: &LaunchOptions, extras: &LaunchExtras, logs: bool) -> Result<Buil
     .map_err(|e| format!("invalid library metadata: {e}"))?;
 
     let wrapper = extras.command_prefix()?;
+    #[cfg(feature = "ingame")]
+    let menu = &extras.menu;
     let extras = extras.resolve(&version_data)?;
     let mut context = build_launch_context(
         &opts.version_id,
@@ -42,22 +67,6 @@ fn build(opts: &LaunchOptions, extras: &LaunchExtras, logs: bool) -> Result<Buil
     for (key, value) in extras.placeholders {
         context.placeholders.insert(key.to_string(), value);
     }
-
-    let arguments = build_arguments_with(
-        &opts.ram_count,
-        opts.ely,
-        opts.betafix,
-        opts.neoforge_version.as_deref(),
-        &paths,
-        &version_data,
-        &context,
-        &classpath,
-        &opts.custom_jvm_args,
-        &opts.custom_game_args,
-        &extras.features,
-        &extras.game_args,
-        logs,
-    );
 
     let custom_java = opts
         .java_path
@@ -80,12 +89,51 @@ fn build(opts: &LaunchOptions, extras: &LaunchExtras, logs: bool) -> Result<Buil
                 .map(|p| p.to_string_lossy().into_owned())
         });
 
+    #[cfg(feature = "ingame")]
+    let (agent, menu_warning) = match menu.enabled {
+        Some(true) => {
+            let java = resolve_java_executable(custom_java.as_deref(), "java");
+            let spawn_dir = musutils::fs::expand(opts.spawn_dir());
+            let hotkey = menu.hotkey.as_deref();
+            match crate::extra::ingame::argument(java, &spawn_dir, &paths.libs, hotkey) {
+                Ok((agent, warning)) => (Some(agent), warning),
+                Err(why) => (None, Some(format!("the in-game menu is left out: {why}"))),
+            }
+        }
+        _ => (None, None),
+    };
+    #[cfg(not(feature = "ingame"))]
+    let agent: Option<String> = None;
+
+    let arguments = build_arguments_with(
+        &opts.ram_count,
+        opts.ely,
+        opts.betafix,
+        opts.neoforge_version.as_deref(),
+        &paths,
+        &version_data,
+        &context,
+        &classpath,
+        &opts.custom_jvm_args,
+        &opts.custom_game_args,
+        &extras.features,
+        &extras.game_args,
+        agent.as_deref(),
+        logs,
+    );
+
     let mut argv = assemble_argv(&version_data.main_class, arguments, &context);
     if let Some(first) = argv.first_mut() {
         *first = resolve_java_executable(custom_java.as_deref(), first).to_string();
     }
     argv.splice(0..0, wrapper);
-    Ok(BuiltCommand { argv })
+    Ok(BuiltCommand {
+        argv,
+        #[cfg(feature = "ingame")]
+        opengl_for: (agent.is_some() && menu.opengl.unwrap_or(false)).then_some(paths.client_jar),
+        #[cfg(feature = "ingame")]
+        menu_warning,
+    })
 }
 
 pub fn build_argv(opts: &LaunchOptions, logs: bool) -> Result<Vec<String>, String> {
@@ -112,6 +160,7 @@ pub fn build_command_with(
     logs: bool,
 ) -> Result<String, String> {
     build(opts, extras, logs).map(|c| {
+        c.warn();
         let env = extras.env.iter().map(|(name, value)| {
             format!("{name}={}", super::assemble_command::quote(value.clone()))
         });

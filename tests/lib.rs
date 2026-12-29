@@ -38,6 +38,7 @@ fn available_modules_reflect_features() {
     assert_eq!(has("quilt"), cfg!(feature = "quilt"));
     assert_eq!(has("neoforge"), cfg!(feature = "neoforge"));
     assert_eq!(has("discord"), cfg!(feature = "discord"));
+    assert_eq!(has("ingame"), cfg!(feature = "ingame"));
     assert_eq!(has("forge"), cfg!(feature = "forge"));
 }
 

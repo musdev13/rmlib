@@ -61,6 +61,7 @@ nav:
       - instances::crash: pages/extra/instances-crash.md
       - Server: pages/extra/server.md
       - Discord: pages/extra/discord.md
+      - In-game menu: pages/extra/ingame.md
       - Modrinth: pages/extra/modrinth.md
       - CurseForge: pages/extra/curseforge.md
       - resman: pages/extra/resman.md

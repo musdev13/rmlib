@@ -202,3 +202,32 @@ fn a_wrapper_stands_before_java_and_variables_before_the_command() {
         assert!(build_argv_with(&options, &extras, false).is_err(), "{name}");
     }
 }
+
+#[test]
+#[cfg(all(unix, feature = "ingame"))]
+fn the_menu_agent_joins_the_one_of_authlib_injector() {
+    let tmp = TempDir::new("extras_menu");
+    tmp.write("jdk/bin/java", b"");
+    tmp.write("jdk/release", b"JAVA_VERSION=\"17.0.1\"\n");
+    tmp.write("libs/authlib-injector.jar", b"x");
+    let mut options = options(&tmp, OLD);
+    options.java_path = Some(tmp.join("jdk/bin/java").to_string_lossy().into_owned());
+    options.ely = true;
+    let agents = |extras: &LaunchExtras, options: &LaunchOptions| {
+        let argv = build_argv_with(options, extras, false).unwrap();
+        argv.into_iter()
+            .filter(|a| a.starts_with("-javaagent:"))
+            .collect::<Vec<_>>()
+    };
+    let mut extras = LaunchExtras::default();
+    assert_eq!(agents(&extras, &options).len(), 1);
+    extras.menu.enabled = Some(true);
+    extras.menu.hotkey = Some("f8".into());
+    let both = agents(&extras, &options);
+    assert_eq!(both.len(), 2);
+    assert!(both[0].ends_with("authlib-injector.jar=ely.by"), "{both:?}");
+    assert!(both[1].ends_with("rml-ingame.jar=hotkey=f8"), "{both:?}");
+
+    tmp.write("jdk/release", b"JAVA_VERSION=\"1.7.0_80\"\n");
+    assert_eq!(agents(&extras, &options).len(), 1);
+}
