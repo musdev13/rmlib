@@ -48,6 +48,7 @@ abstract class Adapter implements GameState {
             int n = 0;
             List<Field> mine = new ArrayList<>();
             for (Field f : declared(c)) {
+                f.setAccessible(true);
                 if (!Modifier.isStatic(f.getModifiers())) mine.add(f);
                 else if (f.getType() == c) own = f;
             }

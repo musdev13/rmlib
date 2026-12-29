@@ -360,10 +360,13 @@ final class Live {
 
     /** The constructor (item, count, damage) for the item type that the stack also keeps in a field. */
     private Constructor<?> itemCounted(Class<?> c) {
-        for (Constructor<?> k : c.getDeclaredConstructors()) {
-            Class<?>[] p = k.getParameterTypes();
-            if (p.length != 3 || !isGame(p[0]) || p[1] != int.class || p[2] != int.class) continue;
-            for (Field f : fields(c)) if (!Modifier.isStatic(f.getModifiers()) && f.getType() == p[0]) return k;
+        // By field first: a stack also remembers a block, and Java lists constructors in no fixed order.
+        for (Field f : fields(c)) {
+            if (Modifier.isStatic(f.getModifiers()) || !isGame(f.getType())) continue;
+            for (Constructor<?> k : c.getDeclaredConstructors()) {
+                Class<?>[] p = k.getParameterTypes();
+                if (p.length == 3 && p[0] == f.getType() && p[1] == int.class && p[2] == int.class) return k;
+            }
         }
         return null;
     }

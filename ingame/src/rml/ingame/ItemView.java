@@ -505,7 +505,7 @@ final class ItemView {
         if (conflict) {
             String keep = tr("Keep my edits", "Оставить правки"), take = tr("Show the held item", "Показать предмет в руке");
             double tw = g.wide(take, g.small) + 10, kw = g.wide(keep, g.small) + 10, bx = x + w - tw - kw - 2;
-            g.text(RecipesView.fit(g, tr("You hold another item; edits are kept", "В руке другой предмет, правки целы"), bx - x - 6), x + 2, y + 4, WARN, g.small);
+            g.text(RecipesView.fit(g, tr("Your hand has changed", "В руке уже другое"), bx - x - 6), x + 2, y + 4, WARN, g.small);
             textButton(g, keep, bx, y, kw, false, () -> {
                 base = held;
                 baseSlot = slot;

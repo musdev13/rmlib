@@ -31,7 +31,7 @@ final class Recipes {
     }
 
     private static final long FRAME_NANOS = 3_000_000;
-    private static final String[] STONE = {"block.minecraft.stone", "tile.stone.name"};
+    private static final String[] STONE = {"block.minecraft.stone", "tile.stone.name", "tile.stone.stone.name"};
 
     volatile State state = State.LOADING;
     volatile Book book;
