@@ -13,6 +13,26 @@ final class MenuTest {
         commands();
         brewing();
         kits();
+        points();
+    }
+
+    private static void points() throws Exception {
+        java.util.Map<String, Object> p = Points.make("world:a", "Дом", new double[] {1.25, 64, -3.04});
+        same("point", "1.3 64.0 -3.0", Points.where(p));
+        same("no teleport before 1.3", null, Points.teleport(0, "Me", p));
+        same("teleport 1.12", "tp Me 1.3 64.0 -3.0", Points.teleport(v("1.12.2"), "Me", p));
+        same("teleport 1.13", "tp @s 1.3 64.0 -3.0", Points.teleport(v("1.13"), "Me", p));
+        same("points of a place only", "[0]", Points.of(Arrays.asList(p, Points.make("server:x", "b", new double[3])), "world:a"));
+        java.nio.file.Path dir = java.nio.file.Files.createTempDirectory("points");
+        for (String[] w : new String[][] {{"old", "1000"}, {"new", "2000"}}) {
+            java.nio.file.Path lock = java.nio.file.Files.createDirectories(dir.resolve("saves").resolve(w[0])).resolve("session.lock");
+            java.nio.file.Files.write(lock, new byte[0]);
+            java.nio.file.Files.setLastModifiedTime(lock, java.nio.file.attribute.FileTime.fromMillis(Long.parseLong(w[1]) * 1000));
+        }
+        same("the world played", "world:new", Points.world(dir));
+        same("only time in an old own world", "[time]", Commands.world(0, true).stream().map(c -> c[0]).distinct().collect(java.util.stream.Collectors.toList()));
+        same("world 1.3", "[time, weather, mode]", Commands.world(v("1.3.2"), false).stream().map(c -> c[0]).distinct().collect(java.util.stream.Collectors.toList()));
+        same("spectator since 1.8", false, Commands.world(v("1.7.10"), false).stream().anyMatch(c -> c[1].endsWith("spectator")));
     }
 
     @SuppressWarnings("unchecked")

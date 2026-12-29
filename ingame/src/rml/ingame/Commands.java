@@ -73,6 +73,21 @@ final class Commands {
         return l;
     }
 
+    /** The buttons of the World section: {group, command, English, Russian, group in English, in Russian}. */
+    static List<String[]> world(int v, boolean bare) {
+        List<String[]> l = new ArrayList<>();
+        String[][] time = {{"1000", "Day", "День"}, {"6000", "Noon", "Полдень"}, {"13000", "Night", "Ночь"}, {"18000", "Midnight", "Полночь"}};
+        for (String[] t : time) l.add(new String[] {"time", "time set " + t[0], t[1], t[2], "Time", "Время"});
+        if (bare || v < V13) return l;
+        String[][] sky = {{"clear", "Clear", "Ясно"}, {"rain", "Rain", "Дождь"}, {"thunder", "Thunder", "Гроза"}};
+        for (String[] s : sky) l.add(new String[] {"weather", "weather " + s[0], s[1], s[2], "Weather", "Погода"});
+        String[][] modes = {{"survival", "Survival", "Выживание"}, {"creative", "Creative", "Творческий"}, {"adventure", "Adventure", "Приключение"}, {"spectator", "Spectator", "Наблюдатель"}};
+        for (String[] m : modes) if (v >= V8 || !m[0].equals("spectator")) l.add(new String[] {"mode", "gamemode " + m[0], m[1], m[2], "Game mode", "Режим игры"});
+        String[][] hard = {{"peaceful", "Peaceful", "Мирный"}, {"easy", "Easy", "Лёгкий"}, {"normal", "Normal", "Обычный"}, {"hard", "Hard", "Сложный"}};
+        if (v >= Version.of(1, 4, 2)) for (String[] d : hard) l.add(new String[] {"difficulty", "difficulty " + d[0], d[1], d[2], "Difficulty", "Сложность"});
+        return l;
+    }
+
     static int number(String s, int min, int max) throws ItemData.Problem {
         try {
             int n = Integer.parseInt(s.trim());

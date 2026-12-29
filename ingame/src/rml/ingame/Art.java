@@ -86,6 +86,7 @@ final class Art {
         item("commands", own.get("edit"), items, 14, 2, "writable_book", "paper");
         item("brewing", own.get("paper"), items, 12, 4, "brewing_stand");
         item("kits", own.get("folder"), items, 10, 1, "chest_minecart", "minecart_chest", "diamond_chestplate", "chestplate_diamond", "diamondChestplate");
+        item("world", own.get("reload"), items, 6, 4, "clock_00", "clock");
     }
 
     Sprite get(String name) { return sprites.get(name); }
