@@ -11,6 +11,16 @@ final class MenuTest {
 
     static void run() throws Exception {
         commands();
+        brewing();
+    }
+
+    private static void brewing() {
+        same("no brewing in beta", 0, Brewing.of(0, false).size());
+        Brewing.Potion p = Brewing.of(v("1.12.2"), false).stream().filter(x -> x.name.equals("Invisibility")).findFirst().get();
+        same("chain", "[Nether Wart, Golden Carrot, Fermented Spider Eye]", p.steps);
+        same("lingering since 1.9", "false true", Brewing.of(v("1.8.9"), false).get(3).extra.toString().contains("lingering") + " " + p.extra.toString().contains("lingering"));
+        same("no rabbit foot before 1.8", false, Brewing.of(v("1.7.10"), false).stream().anyMatch(x -> x.name.equals("Leaping")));
+        same("year versions have all", 22, Brewing.of(v("26.4.1"), false).size());
     }
 
     private static int v(String s) { return Version.parse(s); }
