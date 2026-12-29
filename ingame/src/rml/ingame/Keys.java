@@ -13,11 +13,20 @@ final class Keys {
     private Keys() {}
 
     static void setHotkey(String name) {
-        switch (name.toLowerCase()) {
+        switch (name.toLowerCase(java.util.Locale.ROOT)) {
             case "rshift": hotkey = new int[] {54, 344, 229}; break;
+            case "rctrl": hotkey = new int[] {157, 345, 228}; break;
+            case "ralt": hotkey = new int[] {184, 346, 230}; break;
             case "insert": hotkey = new int[] {210, 260, 73}; break;
+            case "home": hotkey = new int[] {199, 268, 74}; break;
+            case "end": hotkey = new int[] {207, 269, 77}; break;
+            case "pageup": hotkey = new int[] {201, 266, 75}; break;
+            case "pagedown": hotkey = new int[] {209, 267, 78}; break;
+            case "f6": hotkey = new int[] {64, 295, 63}; break;
             case "f7": hotkey = new int[] {65, 296, 64}; break;
             case "f8": hotkey = new int[] {66, 297, 65}; break;
+            case "f9": hotkey = new int[] {67, 298, 66}; break;
+            case "f10": hotkey = new int[] {68, 299, 67}; break;
             default: System.err.println("[rml-ingame] unknown hotkey " + name + ", using rshift");
         }
     }

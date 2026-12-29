@@ -1,5 +1,7 @@
 #!/bin/sh
-# Builds build/rml-ingame.jar. Needs a JDK (9 or newer), curl and sha256sum. The same JDK gives the same bytes.
+# Builds build/rml-ingame.jar and copies it to prebuilt/, which is what the launcher embeds. Needs a JDK (9 or
+# newer), curl and sha256sum. The same JDK gives the same bytes; the committed jar is made with OpenJDK 17:
+#   JAVA_HOME=/usr/lib/jvm/java-17-openjdk ingame/build.sh
 set -eu
 cd "$(dirname "$0")"
 ASM=9.11.1
@@ -17,4 +19,6 @@ rm -rf build/classes build/tools
 "${JAVA_HOME:+$JAVA_HOME/bin/}javac" -Xlint:-options --release 8 -encoding UTF-8 -cp build/asm.jar -d build/classes src/rml/ingame/*.java
 "${JAVA_HOME:+$JAVA_HOME/bin/}javac" -encoding UTF-8 -cp "$CP" -d build/tools tools/Pack.java
 "${JAVA_HOME:+$JAVA_HOME/bin/}java" -cp "build/tools:$CP" Pack build/classes build/asm.jar res build/rml-ingame.jar
-sha256sum build/rml-ingame.jar
+mkdir -p prebuilt
+cp build/rml-ingame.jar prebuilt/rml-ingame.jar
+sha256sum prebuilt/rml-ingame.jar

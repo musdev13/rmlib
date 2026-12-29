@@ -70,6 +70,8 @@ final class Transformer implements ClassFileTransformer, Opcodes {
         if (name == null || !name.startsWith("org/lwjgl/")) return null;
         Map<String, Object[]> patches = PATCHES.get(name);
         if (patches == null || Hooks.dead) return null;
+        // A call into a class that the loader cannot see would end the game
+        if (!sees(loader)) return null;
         try {
             Hooks.lwjgl = loader;
             byte[] out = patch(name, bytes, patches);
@@ -78,6 +80,16 @@ final class Transformer implements ClassFileTransformer, Opcodes {
         } catch (Throwable t) {
             Hooks.fail("patching " + name, t);
             return null;
+        }
+    }
+
+    private static boolean sees(ClassLoader loader) {
+        try {
+            Class.forName("rml.ingame.Hooks", false, loader);
+            return true;
+        } catch (Throwable t) {
+            Hooks.fail("this mod loader hides the menu from the game", t);
+            return false;
         }
     }
 

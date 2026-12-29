@@ -15,9 +15,18 @@ public final class Agent {
         try {
             File jar = new File(Agent.class.getProtectionDomain().getCodeSource().getLocation().toURI());
             inst.appendToBootstrapClassLoaderSearch(new JarFile(jar));
+            expose(jar, "fabric.systemLibraries");
+            expose(jar, "loader.systemLibraries");
             Boot.start(args, inst);
         } catch (Throwable t) {
             System.err.println("[rml-ingame] disabled: " + t);
         }
+    }
+
+    /** Fabric and Quilt hide from the game whatever on the class path they were not told to share. */
+    private static void expose(File jar, String property) {
+        String before = System.getProperty(property);
+        String path = jar.getAbsolutePath();
+        System.setProperty(property, before == null ? path : before + File.pathSeparator + path);
     }
 }
