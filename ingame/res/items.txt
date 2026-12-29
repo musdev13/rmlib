@@ -1,0 +1,173 @@
+1 Stone|Камень
+2 Grass Block|Дёрн
+3 Dirt|Земля
+4 Cobblestone|Булыжник
+5 Wooden Planks|Доски
+6 Sapling|Саженец
+7 Bedrock|Коренная порода
+8 Water|Вода
+9 Still Water|Стоячая вода
+10 Lava|Лава
+11 Still Lava|Стоячая лава
+12 Sand|Песок
+13 Gravel|Гравий
+14 Gold Ore|Золотая руда
+15 Iron Ore|Железная руда
+16 Coal Ore|Угольная руда
+17 Wood|Древесина
+18 Leaves|Листва
+19 Sponge|Губка
+20 Glass|Стекло
+35 Wool|Шерсть
+37 Yellow Flower|Жёлтый цветок
+38 Rose|Роза
+39 Brown Mushroom|Коричневый гриб
+40 Red Mushroom|Красный гриб
+41 Block of Gold|Золотой блок
+42 Block of Iron|Железный блок
+43 Double Stone Slab|Двойная каменная плита
+44 Stone Slab|Каменная плита
+45 Bricks|Кирпичи
+46 TNT|Динамит
+47 Bookshelf|Книжная полка
+48 Mossy Cobblestone|Замшелый булыжник
+49 Obsidian|Обсидиан
+50 Torch|Факел
+51 Fire|Огонь
+52 Monster Spawner|Рассадник монстров
+53 Wooden Stairs|Деревянные ступеньки
+54 Chest|Сундук
+55 Redstone Dust (placed)|Красная пыль (на земле)
+56 Diamond Ore|Алмазная руда
+57 Block of Diamond|Алмазный блок
+58 Crafting Table|Верстак
+59 Crops|Посевы
+60 Farmland|Грядка
+61 Furnace|Печь
+62 Burning Furnace|Горящая печь
+63 Sign (standing)|Табличка (стоячая)
+64 Wooden Door (block)|Деревянная дверь (блок)
+65 Ladder|Лестница
+66 Rail|Рельсы
+67 Cobblestone Stairs|Булыжные ступеньки
+68 Sign (on a wall)|Табличка (на стене)
+69 Lever|Рычаг
+70 Stone Pressure Plate|Каменная нажимная плита
+71 Iron Door (block)|Железная дверь (блок)
+72 Wooden Pressure Plate|Деревянная нажимная плита
+73 Redstone Ore|Красная руда
+74 Glowing Redstone Ore|Светящаяся красная руда
+75 Redstone Torch (off)|Красный факел (выключен)
+76 Redstone Torch|Красный факел
+77 Stone Button|Каменная кнопка
+78 Snow|Снег
+79 Ice|Лёд
+80 Snow Block|Снежный блок
+81 Cactus|Кактус
+82 Clay|Глина
+83 Sugar Canes (block)|Тростник (блок)
+84 Jukebox|Проигрыватель
+85 Fence|Забор
+86 Pumpkin|Тыква
+87 Netherrack|Адский камень
+88 Soul Sand|Песок душ
+89 Glowstone|Светящийся камень
+90 Portal|Портал
+91 Jack o'Lantern|Светильник Джека
+256 Iron Shovel|Железная лопата
+257 Iron Pickaxe|Железная кирка
+258 Iron Axe|Железный топор
+259 Flint and Steel|Огниво
+260 Apple|Яблоко
+261 Bow|Лук
+262 Arrow|Стрела
+263 Coal|Уголь
+264 Diamond|Алмаз
+265 Iron Ingot|Железный слиток
+266 Gold Ingot|Золотой слиток
+267 Iron Sword|Железный меч
+268 Wooden Sword|Деревянный меч
+269 Wooden Shovel|Деревянная лопата
+270 Wooden Pickaxe|Деревянная кирка
+271 Wooden Axe|Деревянный топор
+272 Stone Sword|Каменный меч
+273 Stone Shovel|Каменная лопата
+274 Stone Pickaxe|Каменная кирка
+275 Stone Axe|Каменный топор
+276 Diamond Sword|Алмазный меч
+277 Diamond Shovel|Алмазная лопата
+278 Diamond Pickaxe|Алмазная кирка
+279 Diamond Axe|Алмазный топор
+280 Stick|Палка
+281 Bowl|Миска
+282 Mushroom Stew|Тушёные грибы
+283 Golden Sword|Золотой меч
+284 Golden Shovel|Золотая лопата
+285 Golden Pickaxe|Золотая кирка
+286 Golden Axe|Золотой топор
+287 String|Нить
+288 Feather|Перо
+289 Gunpowder|Порох
+290 Wooden Hoe|Деревянная мотыга
+291 Stone Hoe|Каменная мотыга
+292 Iron Hoe|Железная мотыга
+293 Diamond Hoe|Алмазная мотыга
+294 Golden Hoe|Золотая мотыга
+295 Seeds|Семена
+296 Wheat|Пшеница
+297 Bread|Хлеб
+298 Leather Cap|Кожаный шлем
+299 Leather Tunic|Кожаная куртка
+300 Leather Pants|Кожаные штаны
+301 Leather Boots|Кожаные ботинки
+302 Chain Helmet|Кольчужный шлем
+303 Chain Chestplate|Кольчужный нагрудник
+304 Chain Leggings|Кольчужные поножи
+305 Chain Boots|Кольчужные ботинки
+306 Iron Helmet|Железный шлем
+307 Iron Chestplate|Железный нагрудник
+308 Iron Leggings|Железные поножи
+309 Iron Boots|Железные ботинки
+310 Diamond Helmet|Алмазный шлем
+311 Diamond Chestplate|Алмазный нагрудник
+312 Diamond Leggings|Алмазные поножи
+313 Diamond Boots|Алмазные ботинки
+314 Golden Helmet|Золотой шлем
+315 Golden Chestplate|Золотой нагрудник
+316 Golden Leggings|Золотые поножи
+317 Golden Boots|Золотые ботинки
+318 Flint|Кремень
+319 Raw Porkchop|Сырая свинина
+320 Cooked Porkchop|Жареная свинина
+321 Painting|Картина
+322 Golden Apple|Золотое яблоко
+323 Sign|Табличка
+324 Wooden Door|Деревянная дверь
+325 Bucket|Ведро
+326 Water Bucket|Ведро воды
+327 Lava Bucket|Ведро лавы
+328 Minecart|Вагонетка
+329 Saddle|Седло
+330 Iron Door|Железная дверь
+331 Redstone Dust|Красная пыль
+332 Snowball|Снежок
+333 Boat|Лодка
+334 Leather|Кожа
+335 Milk Bucket|Ведро молока
+336 Brick|Кирпич
+337 Clay Ball|Комок глины
+338 Sugar Canes|Сахарный тростник
+339 Paper|Бумага
+340 Book|Книга
+341 Slimeball|Слизь
+342 Minecart with Chest|Вагонетка с сундуком
+343 Minecart with Furnace|Вагонетка с печью
+344 Egg|Яйцо
+345 Compass|Компас
+346 Fishing Rod|Удочка
+347 Clock|Часы
+348 Glowstone Dust|Светящаяся пыль
+349 Raw Fish|Сырая рыба
+350 Cooked Fish|Жареная рыба
+2256 Music Disc 13|Пластинка 13
+2257 Music Disc Cat|Пластинка Cat

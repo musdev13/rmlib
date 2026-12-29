@@ -433,6 +433,7 @@ One line of the game's output. Derives `Debug`, `Clone`, `PartialEq`, `Eq`, `Ser
 | `quick_play_log` | `quickPlayPath` for versions that record quick play sessions |
 | `wrapper` | `Option<Vec<String>>`: a command put before Java, such as `gamemoderun`; `None` or empty for none |
 | `env` | Variables added to the environment of the game |
+| `menu` | [The in-game menu](../../extra/ingame.md), feature `ingame`; off unless enabled |
 
 ```rust
 use rmlib::core::run::{LaunchExtras, LaunchOptions, QuickPlay, build_argv_with};

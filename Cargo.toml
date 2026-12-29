@@ -61,7 +61,7 @@ harness = false
 required-features = ["server"]
 
 [features]
-default = ["core", "ely", "fabric", "quilt", "neoforge", "profiles", "modrinth", "instances", "resman", "resman-mods", "resman-resourcepacks", "resman-shaders", "resman-worlds", "resman-screenshots", "resman-servers", "resman-plugins", "server", "discord", "forge", "curseforge"]
+default = ["core", "ely", "fabric", "quilt", "neoforge", "profiles", "modrinth", "instances", "resman", "resman-mods", "resman-resourcepacks", "resman-shaders", "resman-worlds", "resman-screenshots", "resman-servers", "resman-plugins", "server", "discord", "forge", "curseforge", "ingame"]
 core = ["dep:libc", "dep:windows-sys", "dep:secret-service", "dep:base64"]
 ely = [
     "core",
@@ -93,4 +93,6 @@ resman-servers = ["resman", "dep:base64"]
 resman-plugins = ["resman"]
 server = ["instances", "resman-worlds", "tokio/net", "tokio/signal", "dep:libc", "dep:windows-sys", "dep:md-5"]
 discord = ["instances", "resman-worlds", "tokio/net", "dep:discord-rich-presence"]
+# The in-game menu, carried as a prebuilt JAR
+ingame = ["core"]
 ffi = ["core"]

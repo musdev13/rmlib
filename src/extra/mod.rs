@@ -18,6 +18,8 @@ mod fabric_meta;
 pub mod forge;
 #[cfg(any(feature = "forge", feature = "server"))]
 mod forge_meta;
+#[cfg(feature = "ingame")]
+pub mod ingame;
 #[cfg(any(feature = "neoforge", feature = "forge", feature = "server"))]
 mod installer;
 #[cfg(feature = "instances")]

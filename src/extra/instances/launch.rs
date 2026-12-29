@@ -188,6 +188,11 @@ impl Instances {
         let game_args = split("game_args", &config.game_args)?;
         let mut extras = play.extras.clone();
         load_launch_settings(&instance.dir.join(DEFAULT_INSTANCE_FILE))?.apply(&mut extras)?;
+        #[cfg(feature = "ingame")]
+        {
+            let file = instance.dir.join(DEFAULT_INSTANCE_FILE);
+            extras.menu = crate::extra::ingame::complete(&extras.menu, Some(&file));
+        }
         // Before anything is downloaded: a missing wrapper stops the launch
         extras.command_prefix().map_err(InstanceError::Launch)?;
 
