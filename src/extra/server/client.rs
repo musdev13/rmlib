@@ -108,8 +108,10 @@ impl ServerClient {
             if !HostLock::held(&self.server)? {
                 return Err(ServerError::NotRunning(self.name.clone()));
             }
-            // Asked again only if it did not get the first request
-            if matches!(answer, Err(Failure::Silent)) || Instant::now() >= until {
+            // Asked again only if it did not get the first request, or may get it twice
+            let twice = matches!(op, Op::Status | Op::Lines { .. } | Op::Stop);
+            let silent = matches!(answer, Err(Failure::Silent));
+            if (silent && !twice) || Instant::now() >= until {
                 return Err(ServerError::NoAnswer(self.name.clone()));
             }
             std::thread::sleep(Duration::from_millis(50));
@@ -327,5 +329,63 @@ impl Server {
         first.map_or(Ok(()), |at| {
             TcpListener::bind(at).map(drop).map_err(unusable)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::state::{STATE_DIR, write_json};
+    use super::*;
+
+    /// A client of a background process that takes one request and closes the
+    /// connection, and then ends if `ends`.
+    fn silent_host(ends: bool) -> (tempfile::TempDir, ServerClient, TcpListener) {
+        let temp = tempfile::tempdir().unwrap();
+        let lock = HostLock::try_take(temp.path()).unwrap().unwrap();
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let client = ServerClient {
+            name: "s".into(),
+            control: temp.path().join(STATE_DIR).join(CONTROL),
+            server: temp.path().to_path_buf(),
+        };
+        let access = Access {
+            port: listener.local_addr().unwrap().port(),
+            key: "key".into(),
+        };
+        write_json(&client.control, &access).unwrap();
+        let host = listener.try_clone().unwrap();
+        std::thread::spawn(move || {
+            let (stream, _) = host.accept().unwrap();
+            BufReader::new(stream)
+                .read_line(&mut String::new())
+                .unwrap();
+            if ends {
+                std::thread::sleep(Duration::from_millis(100));
+                drop(lock);
+            } else {
+                std::mem::forget(lock);
+            }
+        });
+        (temp, client, listener)
+    }
+
+    #[test]
+    fn a_question_in_the_last_moment_is_asked_again() {
+        let (_temp, client, listener) = silent_host(true);
+        drop(listener);
+        let status = client.status();
+        assert!(
+            matches!(status, Err(ServerError::NotRunning(_))),
+            "{status:?}"
+        );
+    }
+
+    #[test]
+    fn a_command_is_never_typed_twice() {
+        let (_temp, client, listener) = silent_host(false);
+        let sent = client.send("give @a diamond");
+        assert!(matches!(sent, Err(ServerError::NoAnswer(_))), "{sent:?}");
+        listener.set_nonblocking(true).unwrap();
+        assert!(listener.accept().is_err());
     }
 }

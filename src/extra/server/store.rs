@@ -389,7 +389,8 @@ impl Servers {
         if target.symlink_metadata().is_ok() {
             return Err(ServerError::AlreadyExists(name.to_string()));
         }
-        std::fs::rename(staging.path(), &target).map_err(ServerError::io(&target))?;
+        crate::core::rename::rename_dir(staging.path(), &target)
+            .map_err(ServerError::io(&target))?;
         // The path no longer exists: nothing left to remove
         let _ = staging.keep();
         self.get(name)

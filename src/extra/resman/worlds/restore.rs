@@ -12,6 +12,7 @@ use super::progress::{Work, WorldProgress};
 use super::recover::{ASIDE, JOURNAL, Journal, Part, SAVES_LOCK, STAGING, busy, discard};
 use crate::core::cancellation::CancellationToken;
 use crate::core::disk::check_space;
+use crate::core::rename::rename_dir;
 use crate::extra::dir_name;
 
 #[derive(Debug, Clone, Default)]
@@ -44,7 +45,7 @@ pub struct Restored {
 pub(super) type Rename<'a> = &'a dyn Fn(&Path, &Path) -> io::Result<()>;
 
 pub(super) fn rename(from: &Path, to: &Path) -> io::Result<()> {
-    std::fs::rename(from, to)
+    rename_dir(from, to)
 }
 
 impl Worlds {

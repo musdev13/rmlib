@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use super::archive;
 use super::backup::{Worlds, check_name};
 use super::progress::Work;
+use crate::core::rename::rename_dir;
 
 /// A backup being written, in the folder of its world.
 pub(super) const PARTIAL: &str = ".partial-";
@@ -138,7 +139,7 @@ impl Worlds {
     /// Whether an intact backup of `name` holds exactly the files in `world`, maybe
     /// beside those of folders that a restore of an older backup left in place.
     fn has_backup_of(&self, name: &str, world: &Path) -> bool {
-        let Ok(tree) = self.tree(world) else {
+        let Ok(tree) = self.exact_tree(world) else {
             return false;
         };
         // Links are not in backups
@@ -181,7 +182,7 @@ impl Worlds {
             let new = part.new && (is_there(&old) || !part.old);
             // Unpacked from an archive that is still there
             (!new || !is_there(&target) || std::fs::remove_dir_all(&target).is_ok())
-                && (!is_there(&old) || std::fs::rename(&old, &target).is_ok())
+                && (!is_there(&old) || rename_dir(&old, &target).is_ok())
         });
         if !undone {
             recovery.kept.push(aside.to_path_buf());
@@ -225,7 +226,7 @@ impl Worlds {
         match target.symlink_metadata() {
             // Killed between the renames: this is the only copy in `saves`
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                if std::fs::rename(&world, &target).is_ok() {
+                if rename_dir(&world, &target).is_ok() {
                     let _ = std::fs::remove_dir(aside);
                     recovery.restored.push(name);
                 } else {

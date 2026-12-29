@@ -12,6 +12,7 @@ use super::install::ServerEvent;
 use super::properties::Properties;
 use super::store::{PROPERTIES_FILE, Server, ServerConfig, Servers, write_new};
 use super::{ServerCore, custom};
+use crate::core::rename::rename_dir;
 use crate::extra::instances::{Instance, Loader, running};
 use crate::extra::resman::worlds::{WorldError, Worlds};
 
@@ -254,7 +255,7 @@ impl Servers {
         let staged = server_worlds.stage_import(&source)?;
         staged.merge_dimensions()?;
         let target = dir.join("world");
-        std::fs::rename(staged.world(), &target).map_err(ServerError::io(&target))?;
+        rename_dir(&staged.world(), &target).map_err(ServerError::io(&target))?;
         drop(staged);
         // What the staging left is not for the server
         let _ = std::fs::remove_file(dir.join(".rml-lock"));

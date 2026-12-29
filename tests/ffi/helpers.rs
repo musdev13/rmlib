@@ -30,6 +30,7 @@ pub unsafe fn clear_error() {
     let _ = unsafe { take_error() };
 }
 
+#[cfg(feature = "profiles")]
 pub fn profile_json() -> std::ffi::CString {
     std::ffi::CString::new(
         r#"{"username":"Musek","uuid":"u","access_token":"tok","client_token":"ct"}"#,

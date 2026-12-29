@@ -575,3 +575,57 @@ fn backups_and_restores_have_progress_and_can_be_cancelled() {
     assert_eq!(entries(&tmp.join("saves")), ["w"]);
     assert_eq!(entries(&tmp.join("rml-backups/worlds/w")), before);
 }
+
+#[test]
+fn a_file_that_is_being_written_is_backed_up_whole() {
+    let tmp = TempDir::new("w_open");
+    world(&tmp, "w");
+    let worlds = Worlds::at(tmp.path());
+    let mut file = File::create(tmp.join("saves/w/region.mca")).unwrap();
+    file.write_all(&[1; 8192]).unwrap();
+    worlds.backup("w", &manual()).unwrap();
+    drop(file);
+    let mut copy = replace();
+    copy.as_name = Some("copy".into());
+    worlds.restore("w", &copy).unwrap();
+    let size = fs::metadata(tmp.join("saves/copy/region.mca"))
+        .unwrap()
+        .len();
+    assert_eq!(size, 8192);
+}
+
+#[test]
+fn a_change_during_a_backup_is_told() {
+    let tmp = TempDir::new("w_changed");
+    world(&tmp, "w");
+    let worlds = Worlds::at(tmp.path());
+    let last = tmp.join("saves/w/zzz.dat");
+    let mut forced = manual();
+    forced.force = true;
+    let changes: [&dyn Fn(); 2] = [&|| fs::write(&last, "longer than before").unwrap(), &|| {
+        let _ = fs::remove_file(&last);
+    }];
+    for change in changes {
+        fs::write(&last, "short").unwrap();
+        let result =
+            worlds.backup_with_cancel("w", &forced, &CancellationToken::new(), |_| change());
+        assert!(matches!(result, Err(WorldError::Changed(_))), "{result:?}");
+    }
+    assert!(worlds.backups("w").unwrap().is_empty());
+}
+
+#[cfg(windows)]
+#[test]
+fn a_restore_waits_for_whoever_reads_the_world() {
+    let tmp = TempDir::new("w_read");
+    world(&tmp, "w");
+    let worlds = Worlds::at(tmp.path());
+    worlds.backup("w", &manual()).unwrap();
+    let open = File::open(tmp.join("saves/w/level.dat")).unwrap();
+    let reader = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(400));
+        drop(open);
+    });
+    worlds.restore("w", &replace()).unwrap();
+    reader.join().unwrap();
+}

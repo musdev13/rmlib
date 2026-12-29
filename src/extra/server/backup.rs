@@ -5,6 +5,7 @@
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use tokio::task::{JoinHandle, spawn_blocking};
 use tokio::time::{Instant, timeout};
 
 use super::client::ServerClient;
@@ -15,7 +16,7 @@ use super::log_line::{self, Event};
 use super::state::{HostLock, Maintenance, ServerState, check_orphan};
 use super::store::{Server, Servers};
 use crate::extra::resman::worlds::{
-    BackupInfo, BackupOptions, BackupReason, RestoreOptions, Restored, Worlds,
+    BackupInfo, BackupOptions, BackupReason, RestoreOptions, Restored, WorldError, Worlds,
 };
 
 /// How long a running server may take to say that the world is saved.
@@ -25,6 +26,8 @@ const COPY_TIME: Duration = Duration::from_secs(6 * 3600);
 /// Without `save-all flush` the server still writes for seconds after it says that the
 /// world is saved. It is done when nothing changed for this long.
 const QUIET_TIME: Duration = Duration::from_secs(2);
+/// How often a world that changes meanwhile is copied.
+const TRIES: u32 = 3;
 /// For a server to take a command.
 const TYPE_TIME: Duration = Duration::from_secs(5);
 
@@ -183,6 +186,21 @@ fn settled(
     last.map_err(|e| e.to_string())
 }
 
+/// Copies the world of a running server that does not save by itself now. Yet it
+/// writes the files of players who leave.
+async fn copy_saved(
+    copy: impl Fn() -> JoinHandle<Result<BackupInfo, WorldError>>,
+    running: impl Fn() -> bool,
+) -> Result<BackupInfo, String> {
+    let mut tries = 1;
+    loop {
+        match copy().await.map_err(|e| e.to_string())? {
+            Err(WorldError::Changed(_)) if tries < TRIES && running() => tries += 1,
+            made => return made.map_err(|e| e.to_string()),
+        }
+    }
+}
+
 /// Copies the world of a running server that saves by itself after it says it did.
 fn copy_settled(
     worlds: &Worlds,
@@ -337,27 +355,35 @@ impl Host {
         pid: Option<u32>,
         until: Instant,
     ) -> Result<ServerBackup, String> {
-        let (worlds, world) = self.world.clone();
-        let flush = self.flush;
-        let made = tokio::task::spawn_blocking(move || {
-            // Java holds the lock of the world, and saving is off
-            let options = BackupOptions {
-                force: true,
-                reason,
+        // Java holds the lock of the world, and saving is off
+        let options = BackupOptions {
+            force: true,
+            reason,
+        };
+        let running = || {
+            let status = &self.lock().status;
+            status.state == ServerState::Running && status.pid == pid
+        };
+        let made = if self.flush {
+            let copy = || {
+                let ((worlds, world), options) = (self.world.clone(), options.clone());
+                spawn_blocking(move || worlds.backup(&world, &options))
             };
-            match flush {
-                true => worlds.backup(&world, &options).map_err(|e| e.to_string()),
-                false => copy_settled(&worlds, &world, &options, until),
-            }
-        })
-        .await
-        .map_err(|e| e.to_string())??;
+            copy_saved(copy, running).await
+        } else {
+            let (worlds, world) = self.world.clone();
+            spawn_blocking(move || copy_settled(&worlds, &world, &options, until))
+                .await
+                .map_err(|e| e.to_string())?
+        };
         // A server that stops saves everything, also with saving off
-        let status = self.lock().status.clone();
-        if status.state != ServerState::Running || status.pid != pid {
-            let _ = std::fs::remove_file(&made.path);
+        if !running() {
+            if let Ok(made) = made {
+                let _ = std::fs::remove_file(&made.path);
+            }
             return Err("the server stopped while the world was copied: no backup was made".into());
         }
+        let made = made?;
         let removed = match keep {
             Some(keep) => {
                 let (worlds, world) = &self.world;
@@ -406,5 +432,35 @@ mod tests {
 
         let late = settled(&worlds, "world", quiet, Instant::now()).unwrap_err();
         assert!(late.contains("no backup"), "{late}");
+    }
+
+    #[tokio::test]
+    async fn a_world_that_changes_meanwhile_is_copied_again() {
+        let home = tempfile::tempdir().unwrap();
+        let world = home.path().join("world");
+        std::fs::create_dir_all(&world).unwrap();
+        std::fs::write(world.join("level.dat"), "level").unwrap();
+        let worlds = Worlds::server(home.path());
+        let copies = std::cell::Cell::new(0);
+        let changed_until = async |last, running: bool| {
+            copies.set(0);
+            let copy = || {
+                copies.set(copies.get() + 1);
+                let (changed, worlds) = (copies.get() < last, worlds.clone());
+                spawn_blocking(move || match changed {
+                    true => Err(WorldError::Changed("world".into())),
+                    false => worlds.backup("world", &BackupOptions::default()),
+                })
+            };
+            copy_saved(copy, || running).await
+        };
+        changed_until(TRIES, true).await.unwrap();
+        assert_eq!(copies.get(), TRIES);
+        let error = changed_until(TRIES + 1, true).await.unwrap_err();
+        assert!(error.contains("changed while"), "{error}");
+        assert_eq!(copies.get(), TRIES);
+        // A server that is stopped meanwhile does not wait for more copies
+        changed_until(TRIES, false).await.unwrap_err();
+        assert_eq!(copies.get(), 1);
     }
 }

@@ -11,6 +11,7 @@ use super::in_use::in_use;
 use super::progress::Work;
 use super::recover::{Held, SAVES_LOCK, STAGING, busy};
 use crate::core::disk::check_space;
+use crate::core::rename::rename_dir;
 use crate::extra::dir_name;
 use crate::extra::resman::world_root;
 
@@ -65,7 +66,7 @@ impl StagedWorld {
                 if into.exists() {
                     std::fs::remove_dir_all(&into).map_err(WorldError::io(&into))?;
                 }
-                std::fs::rename(&from, &into).map_err(WorldError::io(&from))?;
+                rename_dir(&from, &into).map_err(WorldError::io(&from))?;
             }
             if beside.exists() {
                 std::fs::remove_dir_all(&beside).map_err(WorldError::io(&beside))?;
@@ -88,7 +89,7 @@ impl StagedWorld {
             if into.exists() {
                 std::fs::remove_dir_all(&into).map_err(WorldError::io(&into))?;
             }
-            std::fs::rename(&from, &into).map_err(WorldError::io(&from))?;
+            rename_dir(&from, &into).map_err(WorldError::io(&from))?;
             let level = beside.join("level.dat");
             if !level.exists() {
                 std::fs::copy(self.world().join("level.dat"), &level)
@@ -241,7 +242,7 @@ impl Worlds {
         if self.taken(&name)? {
             return Err(WorldError::Exists(name));
         }
-        std::fs::rename(staged.world(), &path).map_err(WorldError::io(&path))?;
+        rename_dir(&staged.world(), &path).map_err(WorldError::io(&path))?;
         Ok(ImportedWorld {
             name,
             path,
@@ -370,7 +371,7 @@ impl Worlds {
             if target.symlink_metadata().is_ok() {
                 return Err(WorldError::Exists(world.to_string()));
             }
-            std::fs::rename(staged.world(), &target).map_err(WorldError::io(&target))?;
+            rename_dir(&staged.world(), &target).map_err(WorldError::io(&target))?;
         }
         Ok(backup)
     }
@@ -394,7 +395,7 @@ fn read_folder(source: &Path) -> Result<Tree, WorldError> {
     {
         return Err(WorldError::InUse(stem(source)));
     }
-    Tree::read(source, server)
+    Tree::read(source, server, false)
 }
 
 #[cfg(test)]
