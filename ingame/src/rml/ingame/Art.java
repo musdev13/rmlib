@@ -273,6 +273,11 @@ final class Art {
 
     // Pictures
 
+    static String ownText(String name) throws IOException {
+        InputStream in = own(name);
+        return in == null ? null : read(in);
+    }
+
     private static InputStream own(String name) { return ClassLoader.getSystemResourceAsStream("rml/ingame/" + name); }
 
     static String read(InputStream in) throws IOException {

@@ -35,10 +35,8 @@ final class Recipes {
 
     volatile State state = State.LOADING;
     volatile Book book;
-    /** Whether the game speaks Russian; our own few words follow it. */
-    volatile boolean russian;
-    /** Whether this version knows names of items; Alpha does not. */
-    volatile boolean named = true;
+    /** Whether the game speaks Russian; our own words follow it. */
+    static volatile boolean russian;
     /** Whether the book came from the files of the game, which do not contain what a server or mod adds. */
     volatile boolean fromFiles;
 
@@ -106,6 +104,9 @@ final class Recipes {
         });
     }
 
+    /** Does other slow work after what is waiting already. */
+    void later(Runnable work) { worker.execute(work); }
+
     private <T> T onGame(final Callable<T> work) throws Exception {
         final CountDownLatch ready = new CountDownLatch(1);
         final Object[] out = new Object[2];
@@ -150,14 +151,18 @@ final class Recipes {
         b.finish();
         if (b.recipes.isEmpty()) throw new IOException("no recipes");
         fromFiles = files;
-        named = language != null || !english.isEmpty();
         book = b;
         state = State.READY;
         Hooks.debug("recipes: " + b.recipes.size() + " read" + (files ? " from files" : " from the game") + ", " + b.skipped + " left out, "
                 + b.search("").size() + " items, stone is " + stone + ", " + (System.nanoTime() - start) / 1000000 + " ms");
     }
 
-    private void modern(Book b, Map<?, ?> language, Map<String, String> english) {
+    private void modern(Book b, Map<?, ?> language, Map<String, String> english) throws IOException {
+        // Every item has a name and a model of the same id; blocks without an item lack the model.
+        for (String path : new GameFiles().list("assets/minecraft/models/item/")) {
+            String id = path.substring(path.lastIndexOf('/') + 1, path.length() - 5);
+            if (!id.equals("air") && (english.containsKey("item.minecraft." + id) || english.containsKey("block.minecraft." + id))) b.item("minecraft:" + id);
+        }
         for (Book.Item i : b.items.values()) {
             String key = i.id.replace(':', '.').replace('/', '.');
             String en = null, now = null;

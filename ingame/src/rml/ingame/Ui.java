@@ -7,7 +7,9 @@ import java.util.List;
 /** The menu in the look of the game's containers: a panel with creative tabs, a sunken dirt field and a button strip. */
 final class Ui extends Canvas {
     private static final int W = 384, H = 228, EDGE = 8, STRIP = 32, TAB = 28;
-    static final String[][] SECTIONS = {{"Recipes", "recipes"}, {"Item NBT", "tag"}, {"Plugin config", "config"}, {"Files", "files"}, {"Guides", "guides"}};
+    /** Picture, English and Russian title. */
+    static final String[][] SECTIONS = {{"recipes", "Recipes", "Рецепты"}, {"tag", "Item", "Предмет"}, {"config", "Plugin settings", "Настройки плагинов"}, {"files", "Files", "Файлы"},
+        {"guides", "Guides", "Справочники"}};
 
     private static final class Zone {
         double x, y, w, h;
@@ -17,7 +19,11 @@ final class Ui extends Canvas {
 
     private List<Zone> zones = new ArrayList<>();
     private final RecipesView recipes = new RecipesView();
+    private final ItemView item = new ItemView(this, recipes);
     private int section;
+    /** The text field that gets the keys in the item section. */
+    Editor focus;
+    private Editor dragged;
     private double mx = -1, my = -1;
     /** Set by the Cancel button; the input side closes the menu. */
     boolean close;
@@ -37,19 +43,41 @@ final class Ui extends Canvas {
         Hooks.debug("ui click " + (int) mx + "," + (int) my + " section=" + section);
     }
 
-    /** @param notches positive is away from the user */
-    void wheel(int notches) { if (section == 0) recipes.wheel(notches, mx); }
+    /** A field was clicked: it gets the keys, and the pointer selects in it until the button is released. */
+    void focus(Editor e) {
+        focus = dragged = e;
+        e.point(this, mx, my, false);
+    }
 
-    void opened() { recipes.open(); }
+    void released() { dragged = null; }
+
+    /** @param notches positive is away from the user */
+    void wheel(int notches) {
+        if (section == 0) recipes.wheel(notches, mx);
+        else if (section == 1) item.wheel(notches, mx);
+    }
+
+    void opened() {
+        dragged = null;
+        item.open();
+        recipes.open();
+    }
 
     void select(int i) { section = i; }
+
+    private static String title(int i) { return RecipesView.tr(SECTIONS[i][1], SECTIONS[i][2]); }
 
     void type(int cp) {
         Hooks.debug("ui text " + new String(Character.toChars(cp)));
         if (section == 0) recipes.type(cp);
+        else if (section == 1) item.type(cp);
     }
 
-    void backspace() { if (section == 0) recipes.backspace(); }
+    /** @param k one of the meanings in {@link Keys} */
+    void key(int k, boolean ctrl, boolean shift) {
+        if (section == 0 && k == Keys.BACKSPACE) recipes.backspace();
+        else if (section == 1) item.key(k, ctrl, shift);
+    }
 
     boolean over(double x, double y, double w, double h) { return mx >= x && my >= y && mx < x + w && my < y + h; }
 
@@ -77,6 +105,8 @@ final class Ui extends Canvas {
         small = (2 * scale + 2) / 3;
         begin(sw, sh);
         zones = new ArrayList<>();
+        recipes.refresh(this);
+        if (dragged != null) dragged.point(this, mx, my, true);
         int gw = sw / scale, gh = sh / scale;
         int ww = Math.max(60, Math.min(W, gw - extraW - 8)), wh = Math.max(40, Math.min(H, gh - extraH - TAB - 8));
         int pw = ww + extraW, ph = wh + extraH, x = (gw - pw) / 2, y = Math.max(TAB + 4, (gh - ph) / 2);
@@ -84,7 +114,7 @@ final class Ui extends Canvas {
         tabs(x, y, pw, false);
         panel(x, y, pw, ph);
         tabs(x, y, pw, true);
-        text(SECTIONS[section][0], x + 8, y + 6, 0x404040, scale);
+        text(title(section), x + 8, y + 6, 0x404040, scale);
         String info = section == 0 ? recipes.info() : null;
         if (info != null) text(info, x + pw - 8 - wide(info, small), y + 6 + Math.floor((7 - 7.0 * small / scale) / 2), 0x606060, small);
 
@@ -100,8 +130,11 @@ final class Ui extends Canvas {
         if (section == 0) {
             recipes.draw(this, wx, wy, ww, wh);
             strip(wx + (ww - 178) / 2, wy + wh + 5);
+        } else if (section == 1) {
+            item.draw(this, wx, wy, ww, wh);
+            itemStrip(wx + (ww - 178) / 2, wy + wh + 5);
         } else {
-            String t = section == 1 ? "The game's items cannot be read yet / Чтение предметов ещё не готово" : "Not ready yet / Раздел ещё не готов";
+            String t = RecipesView.tr("Not ready yet", "Раздел ещё не готов");
             int size = wide(t, scale) <= ww ? scale : small;
             text(t, x + (pw - wide(t, size)) / 2, wy + wh / 2, 0xD8D8D8, size);
         }
@@ -122,8 +155,8 @@ final class Ui extends Canvas {
             final int id = i;
             int tx = left + i * 27, ty = y - TAB;
             image(front ? "tab_on" : "tab_off", tx, ty, 255);
-            image(SECTIONS[i][1], tx + 5, ty + 9, 255);
-            zone(tx, ty, 26, TAB, () -> select(id), new String[][] {{SECTIONS[i][0], "FFFFFF"}, {"Ctrl+" + (i + 1), "AAAAAA"}});
+            image(SECTIONS[i][0], tx + 5, ty + 9, 255);
+            zone(tx, ty, 26, TAB, () -> select(id), new String[][] {{title(i), "FFFFFF"}, {"Ctrl+" + (i + 1), "AAAAAA"}});
         }
     }
 
@@ -138,10 +171,17 @@ final class Ui extends Canvas {
     }
 
     private void strip(int x, int y) {
-        button("back", x + 26, y, recipes.hasBack() ? recipes::back : null, recipes.tr("Back", "Назад"), null);
-        button("forward", x + 52, y, recipes.hasForward() ? recipes::forward : null, recipes.tr("Forward", "Вперёд"), null);
-        button("search", x + 78, y, recipes.hasQuery() ? recipes::clear : null, recipes.tr("Clear the search", "Очистить поиск"), null);
-        button("cancel", x + 130, y, () -> close = true, recipes.tr("Close", "Закрыть"), "Esc");
+        button("back", x + 26, y, recipes.hasBack() ? recipes::back : null, RecipesView.tr("Back", "Назад"), null);
+        button("forward", x + 52, y, recipes.hasForward() ? recipes::forward : null, RecipesView.tr("Forward", "Вперёд"), null);
+        button("search", x + 78, y, recipes.hasQuery() ? recipes::clear : null, RecipesView.tr("Clear the search", "Очистить поиск"), null);
+        button("cancel", x + 130, y, () -> close = true, RecipesView.tr("Close", "Закрыть"), "Esc");
+    }
+
+    private void itemStrip(int x, int y) {
+        button("back", x + 26, y, item.canUndo() ? item::undoClicked : null, RecipesView.tr("Undo", "Отменить"), "Ctrl+Z");
+        button("copy", x + 52, y, item.canCopy() ? item::copyClicked : null, RecipesView.tr("Copy as /give", "Скопировать как /give"), null);
+        button("apply", x + 104, y, item.canApply() ? item::applyClicked : null, item.creates() ? RecipesView.tr("Create", "Создать") : RecipesView.tr("Apply", "Применить"), "Ctrl+S");
+        button("cancel", x + 130, y, () -> close = true, RecipesView.tr("Close", "Закрыть"), "Esc");
     }
 
     private void button(String icon, int x, int y, Runnable click, String tip, String more) {

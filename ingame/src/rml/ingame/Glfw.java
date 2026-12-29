@@ -68,6 +68,23 @@ final class Glfw extends Input {
         else invoke("Key", keyCb, win, id < -1 ? -1 : id, scan, 0, 0);
     }
 
+    @Override String paste() {
+        try {
+            return (String) Lw.call(G, "glfwGetClipboardString", win);
+        } catch (Throwable t) {
+            Hooks.debug("no clipboard: " + t);
+            return null;
+        }
+    }
+
+    @Override void copy(String text) {
+        try {
+            Lw.call(G, "glfwSetClipboardString", win, text);
+        } catch (Throwable t) {
+            Hooks.debug("no clipboard: " + t);
+        }
+    }
+
     @Override void grab() throws Throwable {
         wantMode = Lw.num(G, "glfwGetInputMode", win, CURSOR);
         if (wantMode != NORMAL) Lw.call(G, "glfwSetInputMode", win, CURSOR, NORMAL);

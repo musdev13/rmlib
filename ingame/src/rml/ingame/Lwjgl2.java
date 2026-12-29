@@ -76,6 +76,25 @@ final class Lwjgl2 extends Input {
         else keys.pending.add(new int[] {id, 0, 0, 0});
     }
 
+    @Override String paste() {
+        try {
+            return (String) Lw.call("Sys", "getClipboard");
+        } catch (Throwable t) {
+            Hooks.debug("no clipboard: " + t);
+            return null;
+        }
+    }
+
+    /** LWJGL 2 can only read the clipboard; the game writes it with AWT as well. */
+    @Override void copy(String text) {
+        try {
+            java.awt.datatransfer.StringSelection s = new java.awt.datatransfer.StringSelection(text);
+            java.awt.Toolkit.getDefaultToolkit().getSystemClipboard().setContents(s, s);
+        } catch (Throwable t) {
+            Hooks.debug("no clipboard: " + t);
+        }
+    }
+
     @Override void grab() throws Throwable {
         frozenX = Lw.num(M, "getX");
         frozenY = Lw.num(M, "getY");

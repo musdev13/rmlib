@@ -94,7 +94,7 @@ final class Live {
     }
 
     /** Obfuscated classes have no package; mod loaders and new versions use net.minecraft. */
-    private static boolean named(Class<?> c) {
+    static boolean named(Class<?> c) {
         String n = c.getName();
         return c.getClassLoader() != null && !c.isArray() && (n.indexOf('.') < 0 || n.startsWith("net.minecraft."));
     }
@@ -149,7 +149,7 @@ final class Live {
         return l;
     }
 
-    private static boolean isGame(Class<?> c) { return !c.isPrimitive() && !c.isArray() && c.getClassLoader() != null; }
+    static boolean isGame(Class<?> c) { return !c.isPrimitive() && !c.isArray() && c.getClassLoader() != null; }
 
     /** Reading a static field would run the class initialiser of a class the game has not used yet; that is left to the game. */
     private Object single(Class<?> c) throws ReflectiveOperationException {
@@ -217,6 +217,7 @@ final class Live {
             });
         }
         smelting(book, samples);
+        everything(book, samples);
         describe(book, samples, now, english);
     }
 
@@ -241,7 +242,28 @@ final class Live {
                 return null;
             });
         }
+        everything(book, samples);
         describe(book, samples, now, english);
+    }
+
+    /** Adds the items that no recipe mentions, for the picker of the item section. */
+    private void everything(final Book book, final Map<String, Object> samples) throws Exception {
+        final List<Object> all = new ArrayList<>();
+        game.run(() -> {
+            if (items != null) for (int id = 1; id < items.length; id++) if (items[id] != null) all.add(id);
+            if (items == null && registry instanceof Iterable) for (Object o : (Iterable<?>) registry) all.add(o);
+            return null;
+        });
+        for (int i = 0; i < all.size(); i += 16) {
+            final List<Object> part = all.subList(i, Math.min(all.size(), i + 16));
+            game.run(() -> {
+                for (Object o : part) {
+                    Object s = make.newInstance(o, 1, 0);
+                    for (int v : variants(s)) item(with(s, v), v, book, samples);
+                }
+                return null;
+            });
+        }
     }
 
     /**
@@ -678,10 +700,36 @@ final class Live {
         String local = raw == null || now == null ? null : (String) now.get(raw + ".name");
         it.english = raw == null ? null : english.get(raw + ".name");
         it.name = local != null ? local : shown != null ? shown : it.english;
-        // Alpha has no item names at all.
+        // Technical blocks have a key but no translation, or not even a key.
+        it.hidden = it.name == null || it.name.trim().isEmpty() || it.name.startsWith("tile.") || it.name.startsWith("item.") || it.id.equals("minecraft:air");
+        String[] own = now == null && english.isEmpty() ? names().get(it.id) : null;
+        if (own != null) {
+            it.hidden = false;
+            it.english = own[0];
+            it.name = Recipes.russian ? own[1] : own[0];
+            it.also = own[1];
+        }
         if (it.name == null) it.name = raw != null ? raw : (Character.isDigit(it.id.charAt(0)) ? "#" : "") + it.id;
         it.name = it.name.trim();
         it.english = it.english == null ? it.name : it.english.trim();
+    }
+
+    private static Map<String, String[]> names;
+
+    /** Our own names for the numbers of Alpha, which has no language file: id -> English, Russian. */
+    private static Map<String, String[]> names() {
+        if (names != null) return names;
+        Map<String, String[]> m = new HashMap<>();
+        try {
+            String text = Art.ownText("items.txt");
+            for (String line : text == null ? new String[0] : text.split("\n")) {
+                int a = line.indexOf(' '), b = line.indexOf('|');
+                if (a > 0 && b > a) m.put(line.substring(0, a), new String[] {line.substring(a + 1, b).trim(), line.substring(b + 1).trim()});
+            }
+        } catch (IOException e) {
+            Hooks.debug("the table of names cannot be read: " + e);
+        }
+        return names = m;
     }
 
     private static String call(Method m, Object o) {

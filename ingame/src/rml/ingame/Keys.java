@@ -3,11 +3,26 @@ package rml.ingame;
 /** Key codes per backend, in the order LWJGL2, GLFW, SDL scancode. */
 final class Keys {
     static final int LWJGL2 = 0, GLFW = 1, SDL = 2;
-    static final int[] ESC = {1, 256, 41}, BACK = {14, 259, 42};
+    static final int[] ESC = {1, 256, 41};
     static final int[][] CTRL = {{29, 157}, {341, 345}, {224, 228}};
     /** The key "1"; "2" to "4" follow it. */
     static final int[] ONE = {2, 49, 30};
     static final int MOUSE = 1000;
+    static final int[][] SHIFT = {{42, 54}, {340, 344}, {225, 229}};
+
+    /** What editing keys mean, whatever the backend calls them: indexes into {@link #EDIT}. */
+    static final int LEFT = 0, RIGHT = 1, UP = 2, DOWN = 3, HOME = 4, END = 5, PAGE_UP = 6, PAGE_DOWN = 7, BACKSPACE = 8, DELETE = 9, ENTER = 10, TAB = 11,
+            A = 12, C = 13, V = 14, X = 15, Z = 16, S = 17;
+    private static final int[][] EDIT = {
+        {203, 205, 200, 208, 199, 207, 201, 209, 14, 211, 28, 15, 30, 46, 47, 45, 44, 31},
+        {263, 262, 265, 264, 268, 269, 266, 267, 259, 261, 257, 258, 65, 67, 86, 88, 90, 83},
+        {80, 79, 82, 81, 74, 77, 75, 78, 42, 76, 40, 43, 4, 6, 25, 27, 29, 22}};
+
+    /** The meaning of a key, or -1. */
+    static int edit(int kind, int id) {
+        for (int i = 0; i < EDIT[kind].length; i++) if (EDIT[kind][i] == id) return i;
+        return -1;
+    }
     static volatile int[] hotkey = {54, 344, 229};
 
     private Keys() {}

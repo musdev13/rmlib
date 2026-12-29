@@ -15,7 +15,7 @@ import java.util.jar.JarFile;
 public final class RecipeTest {
     private static int failed, passed;
 
-    private static void same(String what, Object want, Object got) {
+    static void same(String what, Object want, Object got) {
         if (String.valueOf(want).equals(String.valueOf(got))) { passed++; return; }
         failed++;
         System.out.println("FAILED " + what + "\n  want " + want + "\n  got  " + got);
@@ -65,6 +65,7 @@ public final class RecipeTest {
         json();
         formats();
         searching();
+        ItemTest.run();
         for (String jar : args) jar(jar);
         System.out.println(passed + " passed, " + failed + " failed");
         if (failed > 0) System.exit(1);

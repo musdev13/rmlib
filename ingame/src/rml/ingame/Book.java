@@ -15,6 +15,10 @@ final class Book {
         final String id;
         /** In the game's language and in English; the same where only one is known. */
         String name, english;
+        /** One more name to find it by, or null. */
+        String also;
+        /** Not offered in the picker: technical blocks without a name. */
+        boolean hidden;
         /** Describes the picture for {@link Icons}. */
         Object icon;
         final List<Recipe> made = new ArrayList<>();
@@ -24,7 +28,7 @@ final class Book {
         Item(String id) { this.id = name = english = id; }
 
         private int rank(String[] terms, String whole) {
-            if (search == null) search = new String[] {low(name), low(english), id.toLowerCase(Locale.ROOT)};
+            if (search == null) search = new String[] {low(name), low(also == null ? english : english + " " + also), id.toLowerCase(Locale.ROOT)};
             for (String t : terms) if (!search[0].contains(t) && !search[1].contains(t) && !search[2].contains(t)) return -1;
             int best = 4;
             for (int i = 0; i < 3; i++) {
@@ -61,7 +65,7 @@ final class Book {
     final List<Recipe> recipes = new ArrayList<>();
     /** Recipes that exist but have no fixed ingredients and result, such as dyeing or repairing. */
     int skipped;
-    private List<Item> craftable;
+    private List<Item> craftable, all;
 
     static String low(String s) { return s.toLowerCase(Locale.ROOT).replace('ё', 'е'); }
 
@@ -89,8 +93,10 @@ final class Book {
             for (Item[] c : r.cells) if (c != null) for (Item i : c) if (i != r.result) i.usedIn.add(r.result);
         }
         craftable = new ArrayList<>();
+        all = new ArrayList<>();
         for (Item i : items.values()) if (!i.made.isEmpty()) craftable.add(i);
-        Collections.sort(craftable, (a, b) -> {
+        for (Item i : items.values()) if (!i.hidden) all.add(i);
+        for (List<Item> l : java.util.Arrays.asList(craftable, all)) Collections.sort(l, (a, b) -> {
             int c = low(a.name).compareTo(low(b.name));
             return c != 0 ? c : natural(a.id, b.id);
         });
@@ -101,13 +107,18 @@ final class Book {
     private static int natural(String a, String b) { return a.length() != b.length() ? a.length() - b.length() : a.compareTo(b); }
 
     /** Craftable items that contain every word of the query in a name or the id; the best matches first. */
-    List<Item> search(String query) {
+    List<Item> search(String query) { return search(craftable, query); }
+
+    /** The same among all items that have a name. */
+    List<Item> searchAll(String query) { return search(all, query); }
+
+    private static List<Item> search(List<Item> among, String query) {
         final String whole = low(query.trim());
-        if (whole.isEmpty()) return craftable;
+        if (whole.isEmpty()) return among;
         String[] terms = whole.split("\\s+");
         List<List<Item>> by = new ArrayList<>();
         for (int i = 0; i < 5; i++) by.add(new ArrayList<>());
-        for (Item i : craftable) {
+        for (Item i : among) {
             int r = i.rank(terms, whole);
             if (r >= 0) by.get(r).add(i);
         }

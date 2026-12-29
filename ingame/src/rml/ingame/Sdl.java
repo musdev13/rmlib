@@ -99,6 +99,23 @@ final class Sdl extends Input {
         Lw.call(E, "SDL_PushEvent", e);
     }
 
+    @Override String paste() {
+        try {
+            return (String) Lw.call("sdl.SDLClipboard", "SDL_GetClipboardText");
+        } catch (Throwable t) {
+            Hooks.debug("no clipboard: " + t);
+            return null;
+        }
+    }
+
+    @Override void copy(String text) {
+        try {
+            Lw.call("sdl.SDLClipboard", "SDL_SetClipboardText", text);
+        } catch (Throwable t) {
+            Hooks.debug("no clipboard: " + t);
+        }
+    }
+
     @Override void grab() throws Throwable {
         IntBuffer s = ints();
         Lw.call(V, "SDL_GetWindowSize", win, slice(s, 0), slice(s, 1));

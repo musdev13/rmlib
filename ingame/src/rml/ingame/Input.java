@@ -32,6 +32,12 @@ abstract class Input {
     /** Gives the mouse back in the state the game last asked for. Called with the menu already closed. */
     abstract void release() throws Throwable;
 
+    /** The system's clipboard; null if it holds no text. */
+    abstract String paste();
+    abstract void copy(String text);
+
+    private boolean owns(int[] either) { return own.contains(either[0]) || own.contains(either[1]); }
+
     /** Returns true if the event must not reach the game. */
     final boolean press(int id, int scan, boolean down, boolean repeat) throws Throwable {
         current = this;
@@ -48,18 +54,21 @@ abstract class Input {
                 if (!repeat) own.add(id);
                 typing = own.contains(id);
                 if (id == Keys.ESC[kind]) toggle = true;
-                else if (id == Keys.BACK[kind] && typing) ui.backspace();
                 else if (id == Keys.MOUSE) {
                     ui.click();
                     if (ui.close) toggle = true;
                     ui.close = false;
-                } else if (id >= Keys.ONE[kind] && id < Keys.ONE[kind] + Ui.SECTIONS.length && (own.contains(Keys.CTRL[kind][0]) || own.contains(Keys.CTRL[kind][1]))) {
+                } else if (id >= Keys.ONE[kind] && id < Keys.ONE[kind] + Ui.SECTIONS.length && owns(Keys.CTRL[kind])) {
                     ui.select(id - Keys.ONE[kind]);
                     typing = false;
+                } else if (typing && !hot && Keys.edit(kind, id) >= 0) {
+                    ui.key(Keys.edit(kind, id), owns(Keys.CTRL[kind]), owns(Keys.SHIFT[kind]));
                 }
+                if (owns(Keys.CTRL[kind])) typing = false;
             }
         } else {
             swallow = eaten.remove(id);
+            if (id == Keys.MOUSE) ui.released();
             own.remove(id);
             held.remove(id);
         }

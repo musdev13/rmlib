@@ -1,0 +1,28 @@
+package rml.ingame;
+
+import java.util.Locale;
+
+/** Whether the player may change items, decided from what the game knows. Nothing here grants anything. */
+enum Rights {
+    YES, NO, UNKNOWN;
+
+    /**
+     * @param local    the world is the player's own
+     * @param creative the player is in creative mode in a version whose creative inventory sets slots
+     * @param op       what the server said about the commands: allowed, forbidden or (null) nothing
+     * @param refused  whether this server refused a command since the player joined
+     */
+    static Rights of(boolean local, boolean creative, Boolean op, boolean refused) {
+        if (local || creative) return YES;
+        if (op != null) return op ? YES : NO;
+        return refused ? NO : UNKNOWN;
+    }
+
+    /** Whether a line of the chat says that a command was refused for lack of rights. */
+    static boolean refusal(String line) {
+        String s = line.toLowerCase(Locale.ROOT).replaceAll("§.", "");
+        for (String p : new String[] {"permission", "not allowed", "unknown command", "no access", "must be op", "not an op", "нет прав", "недостаточно прав", "нет разрешения",
+            "неизвестная команда", "не разреш"}) if (s.contains(p)) return true;
+        return false;
+    }
+}

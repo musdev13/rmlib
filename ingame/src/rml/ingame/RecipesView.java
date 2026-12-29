@@ -12,7 +12,7 @@ import java.util.Map;
 final class RecipesView {
     private static final int ROW = 18, CELL = 18;
 
-    private final Recipes data = new Recipes();
+    final Recipes data = new Recipes();
     private final StringBuilder query = new StringBuilder();
     /** The search kept from last time is replaced by the first letter typed. */
     private boolean selected;
@@ -36,7 +36,7 @@ final class RecipesView {
         for (String[] r : k) KINDS.put(r[0], r);
     }
 
-    String tr(String en, String ru) { return data.russian ? ru : en; }
+    static String tr(String en, String ru) { return Recipes.russian ? ru : en; }
 
     void open() {
         data.open();
@@ -129,7 +129,15 @@ final class RecipesView {
 
     // Drawing
 
-    void draw(Ui g, int x, int y, int w, int h) {
+    /** Why there are no items yet. */
+    String state() {
+        if (data.state == Recipes.State.FAILED) return tr("Recipes could not be read in this version", "Не удалось прочитать рецепты в этой версии");
+        if (data.state == Recipes.State.EMPTY) return tr("The game has not loaded its recipes yet: enter a world first", "Игра ещё не загрузила рецепты: сначала войдите в мир");
+        return tr("Reading recipes...", "Читаю рецепты...");
+    }
+
+    /** Takes over what the worker has ready; both sections with items need it in every frame. */
+    void refresh(Ui g) {
         data.pump();
         if (book != data.book) {
             book = data.book;
@@ -139,18 +147,18 @@ final class RecipesView {
             search();
             selected = keep;
         }
-        if (book == null) {
-            String[] t;
-            if (data.state == Recipes.State.FAILED) t = new String[] {"Recipes could not be read in this version", "Не удалось прочитать рецепты в этой версии"};
-            else if (data.state == Recipes.State.EMPTY) t = new String[] {"The game has not loaded its recipes yet: enter a world first", "Игра ещё не загрузила рецепты: сначала войдите в мир"};
-            else t = new String[] {"Reading recipes...", "Читаю рецепты..."};
-            for (int i = 0; i < 2; i++) g.text(t[i], x + (w - g.wide(t[i], g.small)) / 2, y + h / 2 - 8 + i * 10, i == 0 ? 0xD8D8D8 : 0x8C8C8C, g.small);
-            return;
-        }
         int size = 16 * Math.min(g.scale, 4);
         if (size != pictureSize) {
             pictureSize = size;
             pictures.clear();
+        }
+    }
+
+    void draw(Ui g, int x, int y, int w, int h) {
+        if (book == null) {
+            String t = state();
+            g.text(t, x + (w - g.wide(t, g.small)) / 2, y + h / 2 - 4, 0xD8D8D8, g.small);
+            return;
         }
         int lw = w >= 300 ? w - 190 : w / 2;
         split = x + lw + 3;
@@ -201,7 +209,7 @@ final class RecipesView {
         }
     }
 
-    private static void pane(Ui g, double x, double y, double w, double h) {
+    static void pane(Ui g, double x, double y, double w, double h) {
         g.rect(x, y, w, h, 0x373737);
         g.rect(x + 1, y + 1, w - 1, h - 1, 0x4A4A4A);
         g.rect(x + 1, y + 1, w - 2, h - 2, 0x1B1B1B);
@@ -210,9 +218,8 @@ final class RecipesView {
     private void recipe(Ui g, int x, int y, int w, int h) {
         g.panel(x, y, w, h);
         if (item == null) {
-            String[] t = {tr("Pick an item on the left", "Выберите предмет слева"), !data.named ? tr("Alpha has no item names,", "В альфе у предметов нет названий,") : "",
-                !data.named ? tr("so search by number", "ищите по номеру") : ""};
-            for (int i = 0; i < 3; i++) g.text(t[i], x + (w - g.wide(t[i], g.small)) / 2, y + h / 2 - 12 + i * 10, 0x606060, g.small);
+            String t = tr("Pick an item on the left", "Выберите предмет слева");
+            g.text(t, x + (w - g.wide(t, g.small)) / 2, y + h / 2 - 4, 0x606060, g.small);
             return;
         }
         picture(g, item, x + 6, y + 5);
@@ -301,21 +308,21 @@ final class RecipesView {
     }
 
     /** The name in the game's language, or in English when our font lacks its letters. */
-    private static String name(Ui g, Book.Item i) { return g.art.can(i.name) ? i.name : i.english; }
+    static String name(Ui g, Book.Item i) { return g.art.can(i.name) ? i.name : i.english; }
 
-    private static String[][] tip(Ui g, Book.Item i) {
+    static String[][] tip(Ui g, Book.Item i) {
         String n = name(g, i);
         if (n.equals(i.english)) return new String[][] {{n, "FFFFFF"}, {i.id, "555555"}};
         return new String[][] {{n, "FFFFFF"}, {i.english, "AAAAAA"}, {i.id, "555555"}};
     }
 
-    private static String fit(Ui g, String s, double w) {
+    static String fit(Ui g, String s, double w) {
         if (g.wide(s, g.small) <= w) return s;
         while (s.length() > 1 && g.wide(s + "...", g.small) > w) s = s.substring(0, s.length() - 1);
         return s.trim() + "...";
     }
 
-    private void picture(Ui g, final Book.Item it, double x, double y) {
+    void picture(Ui g, final Book.Item it, double x, double y) {
         Object[] p = pictures.get(it.id);
         if (p == null) {
             final int cell;
