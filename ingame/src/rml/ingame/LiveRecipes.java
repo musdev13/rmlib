@@ -270,17 +270,21 @@ final class LiveRecipes {
         Object json = Class.forName("com.mojang.serialization.JsonOps", false, l).getField("INSTANCE").get(null);
         final Object with = game.run(() -> registries(root, ops, json));
         final List<Object> out = new ArrayList<>();
+        final List<Object> unwritten = new ArrayList<>();
         for (int i = 0; i < found.size(); i += 64) {
             final List<Object> part = found.subList(i, Math.min(found.size(), i + 64));
             game.run(() -> {
                 for (Object r : part) {
                     Object written = ((Optional<?>) result.invoke(encode.invoke(codec, with, r))).orElse(null);
                     if (written != null) out.add(Json.parse(written.toString()));
+                    else unwritten.add(r);
                 }
                 return null;
             });
         }
         JsonRecipes.parse(files, live, out);
+        // A shaped recipe that came from a server has lost its pattern, so the codec cannot write it: its fields are read.
+        if (!unwritten.isEmpty()) plain(game, a, live, unwritten);
     }
 
     /** {@code ops} with the registries of the world that {@code root} belongs to, through a method like registryAccess(). */
@@ -343,6 +347,20 @@ final class LiveRecipes {
                         else if (t == int.class) ints.add(f.getInt(r));
                         else if (List.class.isAssignableFrom(t)) list = (List<?>) f.get(r);
                         else if (stacksOf(a, t) != null && f.get(r) != null) single.add(f.get(r));
+                    }
+                    // Since 1.20.3 a shaped recipe keeps its size and ingredients in an object of its own.
+                    if (list == null && single.isEmpty()) for (Field f : Adapter.all(r.getClass())) {
+                        if (f.getType() == a.stack || !Live.isGame(f.getType()) || f.getType().isEnum() || f.get(r) == null) continue;
+                        List<Integer> size = new ArrayList<>();
+                        List<?> inside = null;
+                        for (Field g : Adapter.all(f.getType())) {
+                            if (g.getType() == int.class) size.add(g.getInt(f.get(r)));
+                            else if (List.class.isAssignableFrom(g.getType())) inside = (List<?>) g.get(f.get(r));
+                        }
+                        if (inside == null || size.size() < 2) continue;
+                        list = inside;
+                        ints = size;
+                        break;
                     }
                     List<?> cells = list != null ? list : single;
                     // A kind made of another, such as the recipe that extends maps, decides by itself what it takes.
