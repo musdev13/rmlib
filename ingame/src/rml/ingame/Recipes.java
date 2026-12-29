@@ -49,6 +49,8 @@ final class Recipes {
     private final ArrayDeque<Runnable> frame = new ArrayDeque<>();
     private final Icons icons = new Icons();
     private String stone;
+    /** Where the live recipes of the book came from; a new world or server has another. */
+    private Object source;
     private boolean busy, logged;
 
     static String stone(Map<?, ?> m) {
@@ -80,7 +82,7 @@ final class Recipes {
         busy = true;
         worker.execute(() -> {
             try {
-                if (state != State.READY || changed()) load();
+                if (state != State.READY || changed() || fromFiles && LiveRecipes.moved(this::onGame, source)) load();
             } catch (Live.NotYet e) {
                 state = State.EMPTY;
                 Hooks.debug("recipes: " + e.getMessage());
@@ -162,6 +164,7 @@ final class Recipes {
         if (spoken() == null) russian = stone != null && stone.codePoints().anyMatch(c -> c >= 0x400 && c < 0x460);
         Book b = new Book();
         boolean files = JsonRecipes.read(new GameFiles(), b);
+        if (files) source = LiveRecipes.merge(this::onGame, new GameFiles(), b);
         if (files && english.containsKey(STONE[0])) modern(b, language, english);
         else if (files) live.complete(b, language, english);
         else live.read(b, language, english);

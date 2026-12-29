@@ -47,7 +47,7 @@ final class RecipesView {
     boolean hasForward() { return !forward.isEmpty(); }
     boolean hasQuery() { return query.length() > 0; }
 
-    String info() { return data.state != Recipes.State.READY ? null : book == null ? null : book.recipes.size() + tr(" recipes", " рецептов"); }
+    String info() { return data.state != Recipes.State.READY ? null : book == null ? null : book.recipes.size() + tr(" recipes", " рецептов") + (book.noteEn == null ? "" : " · " + tr(book.noteEn, book.noteRu)); }
 
     // Input
 
@@ -234,7 +234,7 @@ final class RecipesView {
         } else {
             Book.Recipe r = item.made.get(page);
             String[] kind = KINDS.get(r.kind);
-            g.text(kind == null ? r.kind : tr(kind[1], kind[2]), x + 8, y + 27, 0x404040, g.small);
+            g.text(r.added ? tr("Added recipe", "Добавленный рецепт") : kind == null ? r.kind : tr(kind[1], kind[2]), x + 8, y + 27, r.added ? 0x9A4A00 : 0x404040, g.small);
             if (item.made.size() > 1) {
                 String n = page + 1 + "/" + item.made.size();
                 double nw = Math.max(24, g.wide(n, g.small) + 4), px = x + w - 8 - 12 - nw - 12;

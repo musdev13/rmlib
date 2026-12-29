@@ -286,7 +286,7 @@ abstract class Adapter implements GameState {
         else ((Object[]) stacks)[i] = stack;
     }
 
-    private Map<String, Object> read(Object player, Object s) throws Exception {
+    final Map<String, Object> read(Object player, Object s) throws Exception {
         if (s == null || codec != null && s == codec.empty) return null;
         Map<String, Object> m = Json.map(tags.read(codec != null ? codec.encode(player, s) : write.invoke(s, tags.compound())));
         // A count of one may be left out.
@@ -483,6 +483,9 @@ abstract class Adapter implements GameState {
         String a = Probe.address(session());
         return "server:" + (a == null ? "" : a);
     }
+
+    /** What holds the recipes of the world the player is in: the integrated server, else the connection; null if neither. */
+    Object recipeRoot() throws Exception { return null; }
 
     // Making
 
@@ -762,6 +765,7 @@ abstract class Adapter implements GameState {
 
         @Override public ItemData.Kind kind() { return ItemData.Kind.MIDDLE; }
         @Override public boolean local() throws Exception { return server.get(mc()) != null; }
+        @Override Object recipeRoot() throws Exception { return server.get(mc()); }
 
         @Override public String mode() throws Exception {
             Object c = control.get(mc()), m = c == null ? null : mode.get(c);
@@ -976,6 +980,8 @@ abstract class Adapter implements GameState {
             if (root == null || ((java.util.Collection<?>) root.getClass().getMethod("getChildren").invoke(root)).isEmpty()) return null;
             return root.getClass().getMethod("getChild", String.class).invoke(root, command) != null;
         }
+
+        @Override Object recipeRoot() throws Exception { return local() ? super.recipeRoot() : connection.get(me()); }
 
         /** 1.13 and later show the server's answer themselves. */
         @Override public List<String> chat() throws Exception { return Collections.emptyList(); }

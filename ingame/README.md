@@ -18,14 +18,16 @@ Agent options, comma separated: `hotkey=NAME` (`rshift`, `rctrl`, `ralt`, `inser
 ## Recipes
 
 Versions with recipe files (1.12 and later) read those from the game's archive; older ones are read from the running
-game by the shape of its classes (`Live.java` lists what is looked for). `ingame/test.sh` tests the file formats; give
+game by the shape of its classes (`Live.java` lists what is looked for). From 1.12 on `LiveRecipes` also reads what the
+world really has, from the integrated server or the connection, and marks what data packs, mods or the server added.
+Servers of 1.21.2 and later do not send their recipes. `ingame/test.sh` tests the file formats; give
 it paths of client jars to read those as well.
 
 ## Items
 
 `GameState` is what the menu knows of the running game; `Adapter` finds it by the shape of the classes and has one
-implementation per group of versions: up to 1.2.5, 1.3 to 1.12, 1.13 to 1.20.4. Later versions keep items without a
-compound tag and are reported as not supported. The interface is called on the game's thread only; in singleplayer
+implementation per group of versions: up to 1.2.5, 1.3 to 1.12, 1.13 and later. Since 1.20.5 items have components in place
+of a compound tag; `ItemCodec` reads and makes them with the game's own codec. The interface is called on the game's thread only; in singleplayer
 since 1.3 `Adapter` hands changes to the integrated server's thread. On a server an item changes only through the
 usual command, or through the creative inventory's packet in creative mode. `res/items.txt` names the items of Alpha.
 
