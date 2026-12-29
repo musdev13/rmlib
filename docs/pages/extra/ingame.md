@@ -1,7 +1,7 @@
 # In-game menu
 
 Feature `ingame` (in the default features). The library carries a Java agent that draws a menu inside the game; a tap
-of the hotkey opens it. Its sections are still placeholders, so it is **off unless enabled**.
+of the hotkey opens it. It has recipes, the inventory, items, files and configs. It is new, so it is **off unless enabled**.
 
 At launch `-javaagent` is added beside the one of authlib-injector. The JAR is written to `libs/rml-ingame.jar` when
 it is missing or different; users need neither a JDK nor a download. The game starts without the menu, with a warning
