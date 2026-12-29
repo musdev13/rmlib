@@ -24,6 +24,15 @@ enum Rights {
      */
     static Boolean level(boolean operator) { return operator ? Boolean.TRUE : null; }
 
+    /** Why editing is off, short enough for the status line in the smallest window. */
+    static String denied(boolean ru) { return ru ? "Нет прав: менять предметы могут только операторы. Рецепты — всем." : "No rights: only operators change items. Recipes are for everyone."; }
+
+    /**
+     * A command had no effect and no line of the chat was recognised: where the chat cannot be read, the server may
+     * well have answered there.
+     */
+    static String unheeded(boolean ru) { return ru ? "Сервер не выполнил: похоже, нет прав (ответ может быть в чате)" : "The server did not do it: likely no rights (see the chat)"; }
+
     /** Whether a line of the chat says that a command was refused for lack of rights. */
     static boolean refusal(String line) {
         String s = line.toLowerCase(Locale.ROOT).replaceAll("§.", "");

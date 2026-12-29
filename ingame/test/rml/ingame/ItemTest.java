@@ -126,6 +126,10 @@ final class ItemTest {
         RecipeTest.same("ordinary player", Rights.NO, Rights.of(false, false, false, false));
         RecipeTest.same("silent server", Rights.UNKNOWN, Rights.of(false, false, null, false));
         RecipeTest.same("silent server that refused", Rights.NO, Rights.of(false, false, null, true));
+        for (boolean ru : new boolean[] {false, true}) {
+            RecipeTest.same("denial fits the status line", true, Rights.denied(ru).length() <= 66);
+            RecipeTest.same("silence fits the status line", true, Rights.unheeded(ru).length() <= 66);
+        }
         for (String s : new String[] {"§cYou do not have permission to use this command.", "Unknown command. Type \"help\" for help.", "У вас нет прав на эту команду"}) RecipeTest.same("refusal " + s, true, Rights.refusal(s));
         for (String s : new String[] {"Giving Bob some 35", "<Bob> hello", "Given [Bow] * 1 to Bob"}) RecipeTest.same("no refusal " + s, false, Rights.refusal(s));
     }
