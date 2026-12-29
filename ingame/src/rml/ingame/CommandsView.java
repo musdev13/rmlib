@@ -1,0 +1,233 @@
+package rml.ingame;
+
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+
+/** A generator of commands: what to make on the left, its details on the right, the command below. */
+final class CommandsView extends Page {
+    private static final String[][] TITLES = {{"give", "give"}, {"summon", "summon"}, {"effect", "effect"}, {"enchant", "enchant"}, {"particle", "particle"}, {"setblock", "setblock"}, {"banner", "флаг"}};
+    private static final String[] FLAGS = {"NoAI", "Silent", "NoGravity", "Glowing", "Invulnerable", "PersistenceRequired"};
+    private static final String[][] FLAG_NAMES = {{"No AI", "Без ИИ"}, {"Silent", "Тихий"}, {"No gravity", "Без гравитации"}, {"Glowing", "Свечение"}, {"Invulnerable", "Неуязвимый"}, {"Persistent", "Не исчезает"}};
+
+    private int which = Commands.GIVE;
+    private final Editor search = editor(""), id = editor(""), count = editor("1"), name = editor(""), enchantments = editor(""), x = editor("~"), y = editor("~1"), z = editor("~"),
+            seconds = editor("30"), level = editor("1"), spread = editor("0.5"), data = editor("0");
+    private final Set<String> flags = new LinkedHashSet<>();
+    private boolean hide;
+    private final Banner banner = new Banner();
+    /** The layer whose pattern and colour are chosen; -1 is the base. */
+    private int layer = -1;
+
+    CommandsView(Ui ui, ItemView item, RecipesView recipes) { super(ui, item, recipes); }
+
+    @Override boolean available() { return item.version() >= 0; }
+
+    private static String own(String[] row) { return Recipes.russian ? row[2] : row[1]; }
+
+    /** {value, English, Russian} for the generator chosen. */
+    private List<String[]> choices(Ui g, int v) {
+        switch (which) {
+            case Commands.SUMMON: return Commands.table(Commands.ENTITIES, v);
+            case Commands.EFFECT: return Commands.table(Commands.EFFECTS, v);
+            case Commands.ENCHANT: return Commands.enchantments(v);
+            case Commands.PARTICLE: return Commands.table(Commands.PARTICLES, v);
+            default:
+                List<String[]> l = new ArrayList<>();
+                Book b = recipes.data.book;
+                if (b != null) for (Book.Item i : b.items.values()) l.add(new String[] {i.id, i.english, RecipesView.name(g, i)});
+                return l;
+        }
+    }
+
+    @Override void draw(Ui g, int px, int py, int w, int h) {
+        int v = item.version();
+        double bx = px, bw = (w - 6 * 2) / 7.0;
+        for (int i = 0; i < TITLES.length; i++) {
+            if (!Commands.has(i, v)) continue;
+            final int n = i;
+            button(g, tr(TITLES[i][0], TITLES[i][1]), bx, py, bw, which == i, () -> choose(n));
+            bx += bw + 2;
+        }
+        if (!Commands.has(which, v)) which = Commands.GIVE;
+        String line = null, problem = null;
+        try {
+            if (which == Commands.BANNER) banner(g, px, py + 16, w, h - 56);
+            else form(g, v, px, py + 16, w, h - 56);
+            line = command(v);
+        } catch (ItemData.Problem p) {
+            problem = tr(p.en, p.ru);
+        }
+        int cy = py + h - 38;
+        RecipesView.pane(g, px, cy, w - 124, 24);
+        String shown = line != null ? "/" + line : problem;
+        int color = line != null ? 0xE0E0E0 : WARN;
+        int cut = shown.length();
+        while (cut > 1 && g.wide(shown.substring(0, cut), g.small) > w - 132) cut--;
+        g.text(shown.substring(0, cut), px + 4, cy + 4, color, g.small);
+        if (cut < shown.length()) g.text(RecipesView.fit(g, shown.substring(cut), w - 132), px + 4, cy + 13, color, g.small);
+        final String send = line;
+        button(g, tr("Copy", "Копировать"), px + w - 120, cy + 5, 58, false, send == null ? null : () -> copy("/" + send));
+        String why = send == null ? "" : item.blocked(Commands.NAMES[which]);
+        button(g, which == Commands.PARTICLE ? tr("Preview", "Показать") : tr("Run", "Выполнить"), px + w - 60, cy + 5, 60, false, why == null ? () -> item.order(send) : null,
+                why == null || why.isEmpty() ? new String[0] : new String[] {why});
+        status(g, px, py + h - 12, w, send == null ? null : why, PLAIN);
+    }
+
+    private void choose(int n) {
+        if (which == n) return;
+        which = n;
+        id.set("");
+        search.set("");
+        top();
+    }
+
+    private String command(int v) throws ItemData.Problem {
+        String to = Commands.self(v, item.name());
+        switch (which) {
+            case Commands.GIVE: return Commands.give(v, to, id.text(), count.text(), name.text(), enchantments.text());
+            case Commands.SUMMON: return Commands.summon(v, id.text(), x.text(), y.text(), z.text(), name.text(), flags);
+            case Commands.EFFECT: return Commands.effect(v, to, id.text(), seconds.text(), level.text(), hide);
+            case Commands.ENCHANT: return Commands.enchant(v, to, id.text(), level.text());
+            case Commands.PARTICLE: return Commands.particle(v, id.text(), x.text(), y.text(), z.text(), spread.text(), count.text());
+            case Commands.SETBLOCK: return Commands.setblock(v, x.text(), y.text(), z.text(), id.text(), data.text());
+            default: return banner.command(v, to);
+        }
+    }
+
+    private void form(Ui g, int v, int px, int py, int w, int h) {
+        field(g, search, px, py, 140, tr("Search", "Поиск"));
+        String q = search.text().trim().toLowerCase(Locale.ROOT);
+        final List<String[]> all = new ArrayList<>();
+        List<String> rows = new ArrayList<>();
+        int chosen = -1;
+        for (String[] c : choices(g, v)) {
+            if (!q.isEmpty() && !(c[0] + " " + c[1] + " " + c[2]).toLowerCase(Locale.ROOT).contains(q)) continue;
+            if (c[0].equals(id.text())) chosen = all.size();
+            all.add(c);
+            rows.add(own(c));
+        }
+        list(g, px, py + 15, 140, h - 15, rows, chosen, n -> id.set(all.get(n)[0]));
+        int rx = px + 146, ry = py, rw = w - 146;
+        ry = row(g, "id", id, rx, ry, rw);
+        if (which == Commands.GIVE) {
+            ry = row(g, tr("Count", "Кол-во"), count, rx, ry, rw);
+            if (v >= Commands.V13) {
+                ry = row(g, tr("Name", "Имя"), name, rx, ry, rw);
+                ry = row(g, tr("Enchant", "Чары"), enchantments, rx, ry, rw);
+            }
+        } else if (which == Commands.EFFECT) {
+            ry = row(g, tr("Seconds", "Секунды"), seconds, rx, ry, rw);
+            ry = row(g, tr("Level", "Уровень"), level, rx, ry, rw);
+            if (v >= Commands.V8) button(g, tr("Hide particles", "Без частиц"), rx + 52, ry, 90, hide, () -> hide = !hide);
+        } else if (which == Commands.ENCHANT) {
+            row(g, tr("Level", "Уровень"), level, rx, ry, rw);
+        } else {
+            double third = (rw - 52) / 3.0;
+            g.text("x y z", rx, ry + 3, 0xD8D8D8, g.small);
+            field(g, x, rx + 52, ry, third - 2, "~");
+            field(g, y, rx + 52 + third, ry, third - 2, "~");
+            field(g, z, rx + 52 + 2 * third, ry, third - 2, "~");
+            ry += 16;
+            if (which == Commands.PARTICLE) {
+                ry = row(g, tr("Spread", "Разброс"), spread, rx, ry, rw);
+                row(g, tr("Count", "Кол-во"), count, rx, ry, rw);
+            } else if (which == Commands.SETBLOCK) {
+                if (v < Commands.FLAT) row(g, tr("Data", "Данные"), data, rx, ry, rw);
+            } else {
+                ry = row(g, tr("Name", "Имя"), name, rx, ry, rw);
+                int n = 0;
+                for (int i = 0; i < FLAGS.length; i++) {
+                    final String f = FLAGS[i];
+                    if (!Commands.flag(f, v)) continue;
+                    button(g, tr(FLAG_NAMES[i][0], FLAG_NAMES[i][1]), rx + n % 2 * (rw / 2), ry + n / 2 * 15, rw / 2 - 2, flags.contains(f), () -> {
+                        if (!flags.remove(f)) flags.add(f);
+                    });
+                    n++;
+                }
+            }
+        }
+    }
+
+    private int row(Ui g, String label, Editor e, int rx, int ry, int rw) {
+        g.text(RecipesView.fit(g, label, 50), rx, ry + 3, 0xD8D8D8, g.small);
+        field(g, e, rx + 52, ry, rw - 52, "");
+        return ry + 16;
+    }
+
+    private void cloth(Ui g, double px, double py, double point) {
+        g.rect(px - 1, py - 1, Banner.WIDTH * point + 2, Banner.HEIGHT * point + 2, 0);
+        for (int cy = 0; cy < Banner.HEIGHT; cy++) for (int cx = 0; cx < Banner.WIDTH; cx++) {
+            int c = Banner.RGB[banner.base];
+            for (int[] q : banner.layers) {
+                double a = Banner.cover(Banner.PATTERNS[q[0]][0], cx, cy);
+                if (a <= 0) continue;
+                int over = Banner.RGB[q[1]], mixed = 0;
+                for (int s = 0; s <= 16; s += 8) mixed |= (int) Math.round((c >> s & 255) * (1 - a) + (over >> s & 255) * a) << s;
+                c = mixed;
+            }
+            g.rect(px + cx * point, py + cy * point, point, point, c);
+        }
+    }
+
+    private void banner(Ui g, int px, int py, int w, int h) {
+        int v = item.version();
+        if (layer >= banner.layers.size()) layer = banner.layers.size() - 1;
+        List<String> patterns = new ArrayList<>();
+        for (String[] p : Banner.PATTERNS) patterns.add(p[1].replace('_', ' '));
+        list(g, px, py, 130, h, patterns, layer < 0 ? -1 : banner.layers.get(layer)[0], n -> {
+            if (layer < 0 && banner.layers.size() < Banner.LAYERS) {
+                banner.layers.add(new int[] {n, banner.base == 15 ? 0 : 15});
+                layer = banner.layers.size() - 1;
+            } else if (layer >= 0) {
+                banner.layers.get(layer)[0] = n;
+            }
+        });
+        int mx = px + 136;
+        button(g, tr("Base", "Основа"), mx, py, 100, layer < 0, () -> layer = -1);
+        for (int i = 0; i < banner.layers.size(); i++) {
+            final int n = i;
+            button(g, i + 1 + ". " + Banner.PATTERNS[banner.layers.get(i)[0]][1].replace('_', ' '), mx, py + 14 + i * 14, 100, layer == i, () -> layer = n);
+        }
+        button(g, tr("+ Layer", "+ Слой"), mx, py + 100, 49, false, banner.layers.size() < Banner.LAYERS ? () -> layer = -1 : null);
+        button(g, tr("Remove", "Убрать"), mx + 51, py + 100, 49, false, layer >= 0 ? () -> {
+            banner.layers.remove(layer);
+            layer--;
+        } : null);
+        int chosen = layer < 0 ? banner.base : banner.layers.get(layer)[1];
+        for (int i = 0; i < 16; i++) {
+            final int n = i;
+            double sx = mx + i % 8 * 12.5, sy = py + 118 + i / 8 * 13;
+            g.rect(sx, sy, 12, 12, i == chosen ? 0xFFFFFF : 0);
+            g.rect(sx + 1.5, sy + 1.5, 9, 9, Banner.RGB[i]);
+            g.zone(sx, sy, 12, 12, () -> {
+                if (layer < 0) banner.base = n;
+                else banner.layers.get(layer)[1] = n;
+            }, new String[][] {{Banner.COLORS[i].replace('_', ' '), "FFFFFF"}});
+        }
+        double point = Math.min(3, (h - 22) / (double) Banner.HEIGHT);
+        cloth(g, px + w - 70, py + 2, point);
+        if (v < Commands.COMPONENTS && item.game != null && item.inWorld) {
+            boolean can = item.local || item.creative();
+            button(g, tr("To inventory", "В инвентарь"), px + w - 76, py + h - 14, 76, false, can && !item.busy() ? () -> give(v) : null);
+        }
+    }
+
+    /** Writes the banner into a free slot. */
+    private void give(int v) {
+        try {
+            Map<String, Object> m = item.game.normal(banner.item(v));
+            for (int i = 0; i < Slots.ARMOUR; i++) {
+                if (item.game.get(i) != null) continue;
+                item.run(Change.one(i, null, m), null);
+                return;
+            }
+            item.say(BAD, tr("No free slot", "Нет свободного слота"));
+        } catch (Exception e) {
+            item.problem(e);
+        }
+    }
+}

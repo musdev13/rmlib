@@ -83,6 +83,7 @@ final class Art {
         item("tag", own.get("tag"), items, 10, 2, "name_tag", "sign");
         item("config", own.get("paper"), items, 10, 3, "writable_book", "book_writable", "writingBook");
         item("files", own.get("folder"), items, 7, 9, "bundle", "chest_minecart", "minecart_chest", "minecartChest");
+        item("commands", own.get("edit"), items, 14, 2, "writable_book", "paper");
     }
 
     Sprite get(String name) { return sprites.get(name); }

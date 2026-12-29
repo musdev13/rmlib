@@ -1,0 +1,55 @@
+package rml.ingame;
+
+import static rml.ingame.RecipeTest.same;
+
+import java.util.Arrays;
+import java.util.LinkedHashSet;
+
+/** The later sections: command syntax per version and the banner. */
+final class MenuTest {
+    private MenuTest() {}
+
+    static void run() throws Exception {
+        commands();
+    }
+
+    private static int v(String s) { return Version.parse(s); }
+
+    private static void commands() throws Exception {
+        same("version of beta", 0, v("b1.7.3"));
+        same("version with a loader", Version.of(1, 20, 4), v("1.20.4-forge"));
+        same("version from the archive", 0, Version.guess("Main x", "/a/libraries/l-2.0.jar:/d/versions/b1.7.3/b1.7.3.jar", ":"));
+        same("version from the folder", Version.of(1, 12, 2), Version.guess(null, "/d/versions/1.12.2/client.jar", ":"));
+        same("version from the arguments", Version.of(1, 8, 9), Version.guess("Main --version 1.8.9 --x", "", ":"));
+        same("b1.7.3 has only give", "[0]", Arrays.toString(Arrays.stream(new int[] {0, 1, 2, 3, 4, 5, 6}).filter(i -> Commands.has(i, 0)).toArray()));
+        same("1.7 has no particle or banner", false, Commands.has(Commands.PARTICLE, v("1.7.10")) || Commands.has(Commands.BANNER, v("1.7.10")));
+        same("give beta", "give Me 4 64", Commands.give(0, "Me", "4", "64", "x", ""));
+        same("give 1.12", "give @p minecraft:wool 2 14", Commands.give(v("1.12.2"), "@p", "minecraft:wool:14", "2", "", ""));
+        same("give 1.20.4", "give @s minecraft:diamond_sword{display:{Name:\"{\\\"text\\\":\\\"A\\\"}\"},Enchantments:[{id:\"minecraft:sharpness\",lvl:5s}]} 1",
+                Commands.give(v("1.20.4"), "@s", "minecraft:diamond_sword", "1", "A", "sharpness 5"));
+        same("give 1.20.6", "give @s minecraft:stick[custom_name='{\"text\":\"A\"}',enchantments={levels:{\"minecraft:knockback\":2}}] 1",
+                Commands.give(v("1.20.6"), "@s", "minecraft:stick", "1", "A", "knockback 2"));
+        same("give 1.21.5", "give @s minecraft:stick[custom_name={text:\"A\"},enchantments={\"minecraft:knockback\":2}] 1", Commands.give(v("1.21.5"), "@s", "minecraft:stick", "1", "A", "knockback 2"));
+        LinkedHashSet<String> flags = new LinkedHashSet<>(Arrays.asList("NoAI", "Glowing"));
+        same("summon 1.7", "summon Zombie ~ ~1 ~ {CustomName:\"Bob\"}", Commands.summon(v("1.7.10"), "Zombie", "~", "~1", "", "Bob", flags));
+        same("summon 1.12", "summon minecraft:zombie ~ ~ ~ {NoAI:1b,Glowing:1b}", Commands.summon(v("1.12.2"), "minecraft:zombie", "~", "~", "~", "", flags));
+        same("entity names before 1.11", "Zombie", Commands.table(Commands.ENTITIES, v("1.8.9")).get(0)[0]);
+        same("effect 1.7", "effect Me 1 30 1", Commands.effect(v("1.7.10"), "Me", "1", "30", "2", true));
+        same("effect 1.12", "effect @p minecraft:speed 30 0 true", Commands.effect(v("1.12.2"), "@p", "minecraft:speed", "30", "1", true));
+        same("effect 1.13", "effect give @s minecraft:speed 30 0", Commands.effect(v("1.13"), "@s", "minecraft:speed", "30", "1", false));
+        same("effect ids before 1.8", "1", Commands.table(Commands.EFFECTS, v("1.7.2")).get(0)[0]);
+        same("enchant 1.12", "enchant @p 16 3", Commands.enchant(v("1.12.2"), "@p", Commands.enchantments(v("1.12.2")).stream().filter(c -> c[1].equals("sharpness")).findFirst().get()[0], "3"));
+        same("particle 1.12", "particle flame ~ ~1 ~ 0.5 0.5 0.5 0.02 20", Commands.particle(v("1.12.2"), "flame", "~", "~1", "~", "0.5", "20"));
+        same("particle 1.20", "minecraft:flame", Commands.table(Commands.PARTICLES, v("1.20.4")).get(0)[0]);
+        same("setblock 1.12", "setblock 1 2 3 minecraft:wool 14", Commands.setblock(v("1.12.2"), "1", "2", "3", "minecraft:wool", "14"));
+        same("setblock 1.13", "setblock ~ ~ ~ minecraft:stone", Commands.setblock(v("1.13"), "~", "~", "~", "minecraft:stone", "3"));
+
+        Banner b = new Banner();
+        b.base = 14;
+        b.layers.add(new int[] {0, 15});
+        same("banner 1.12", "give @p minecraft:banner 1 1 {BlockEntityTag:{Patterns:[{Pattern:\"bs\",Color:0}]}}", b.command(v("1.12.2"), "@p"));
+        same("banner 1.20.4", "give @s minecraft:red_banner{BlockEntityTag:{Patterns:[{Pattern:\"bs\",Color:15}]}} 1", b.command(v("1.20.4"), "@s"));
+        same("banner 1.21", "give @s minecraft:red_banner[banner_patterns=[{pattern:\"minecraft:stripe_bottom\",color:\"black\"}]] 1", b.command(v("1.21"), "@s"));
+        same("banner stripe", "1.0 0.0", Banner.cover("bs", 5, 39) + " " + Banner.cover("bs", 5, 0));
+    }
+}

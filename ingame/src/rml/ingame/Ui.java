@@ -8,7 +8,7 @@ import java.util.List;
 final class Ui extends Canvas {
     private static final int W = 384, H = 228, EDGE = 8, STRIP = 32, TAB = 28;
     /** Picture, English and Russian title. */
-    static final String[][] SECTIONS = {{"recipes", "Recipes", "Рецепты"}, {"inventory", "Inventory", "Инвентарь"}, {"tag", "Item", "Предмет"}, {"config", "Plugin settings", "Настройки плагинов"}, {"files", "Files", "Файлы"}};
+    static final String[][] SECTIONS = {{"recipes", "Recipes", "Рецепты"}, {"inventory", "Inventory", "Инвентарь"}, {"tag", "Item", "Предмет"}, {"config", "Plugin settings", "Настройки плагинов"}, {"files", "Files", "Файлы"}, {"commands", "Commands", "Команды"}};
 
     private static final class Zone {
         double x, y, w, h;
@@ -23,6 +23,10 @@ final class Ui extends Canvas {
     static final int CONFIG = 3, FILES = 4;
     private final ConfigView config = new ConfigView(this);
     private final FilesView files = new FilesView(this, config);
+    private static final int COMMANDS = 5;
+    /** The sections after the files, by their number. */
+    private final Page[] pages = {new CommandsView(this, item, recipes)};
+    private int tabPage;
     /** Whether Shift and Alt are held, as of the last press. */
     boolean shift, alt;
     private Drag drag;
@@ -79,6 +83,25 @@ final class Ui extends Canvas {
         return section == FILES && files.escape();
     }
 
+    private Page page() { return section > FILES ? pages[section - FILES - 1] : null; }
+
+    private boolean available(int i) {
+        if (i <= FILES) return true;
+        return i == section || pages[i - FILES - 1].available();
+    }
+
+    private List<Integer> visible() {
+        List<Integer> l = new ArrayList<>();
+        for (int i = 0; i < SECTIONS.length; i++) if (available(i)) l.add(i);
+        return l;
+    }
+
+    /** Ctrl+number: the n-th tab shown, from 0. */
+    void shortcut(int n) {
+        List<Integer> l = visible();
+        if (n < l.size()) select(l.get(n));
+    }
+
     /** Asked before closing: with changes not saved, the first time says so and keeps the menu open. */
     boolean mayClose() {
         java.util.List<String> unsaved = config.unsaved();
@@ -100,6 +123,7 @@ final class Ui extends Canvas {
         else if (section == 2) item.wheel(notches, mx);
         else if (section == CONFIG) config.wheel(notches);
         else if (section == FILES) files.wheel(notches, mx);
+        else if (page() != null) page().wheel(notches);
     }
 
     void opened() {
@@ -111,6 +135,7 @@ final class Ui extends Canvas {
         inventory.open();
         item.open();
         recipes.open();
+        for (Page p : pages) p.open();
     }
 
     void select(int i) {
@@ -121,6 +146,9 @@ final class Ui extends Canvas {
         inventory.open();
         if (i == FILES) files.open();
         if (i == 2) item.target(-1);
+        if (page() != null) page().open();
+        // The page of tabs that has the chosen one.
+        tabPage = -1;
     }
 
     /** Opens the item section on a slot of the inventory. */
@@ -138,6 +166,7 @@ final class Ui extends Canvas {
         else if (section == 2) item.type(cp);
         else if (section == CONFIG) config.type(cp);
         else if (section == FILES) files.type(cp);
+        else page().type(cp);
     }
 
     /** @param k one of the meanings in {@link Keys} */
@@ -147,6 +176,7 @@ final class Ui extends Canvas {
         else if (section == 2) item.key(k, ctrl, shift);
         else if (section == CONFIG) config.key(k, ctrl, shift);
         else if (section == FILES) files.key(k, ctrl, shift);
+        else page().key(k, ctrl, shift);
     }
 
     boolean over(double x, double y, double w, double h) { return mx >= x && my >= y && mx < x + w && my < y + h; }
@@ -176,6 +206,9 @@ final class Ui extends Canvas {
         begin(sw, sh);
         zones = new ArrayList<>();
         recipes.refresh(this);
+        item.poll();
+        // A tab that stopped working, for example on leaving a world, gives way to the first.
+        if (page() != null && !page().available()) select(0);
         if (dragged != null) dragged.point(this, mx, my, true);
         if (drag != null) drag.point(mx, my, true);
         int gw = sw / scale, gh = sh / scale;
@@ -210,9 +243,12 @@ final class Ui extends Canvas {
         } else if (section == CONFIG) {
             config.draw(this, wx, wy, ww, wh);
             config.strip(this, wx, wy + wh + 5, ww);
-        } else {
+        } else if (section == FILES) {
             files.draw(this, wx, wy, ww, wh);
             files.strip(this, wx, wy + wh + 5, ww);
+        } else {
+            page().draw(this, wx, wy, ww, wh);
+            button("cancel", (int) (wx + (ww - 178) / 2) + 130, wy + wh + 5, () -> close = true, RecipesView.tr("Close", "Закрыть"), "Esc");
         }
 
         if (toast != null && System.currentTimeMillis() < toastUntil) {
@@ -229,17 +265,31 @@ final class Ui extends Canvas {
         return end();
     }
 
+    /** The tabs; where they are wider than the window, in pages with arrows. */
     private void tabs(int x, int y, int w, boolean front) {
-        int left = x + (w - SECTIONS.length * 27 + 1) / 2;
-        for (int i = 0; i < SECTIONS.length; i++) {
-            if (i == section != front) continue;
-            final int id = i;
-            int tx = left + i * 27, ty = y - TAB;
+        List<Integer> shown = visible();
+        int cap = Math.max(3, (w + 1) / 27), per = shown.size() <= cap ? shown.size() : cap - 2;
+        final int count = (shown.size() + per - 1) / per;
+        if (tabPage < 0) tabPage = shown.indexOf(section) / per;
+        tabPage = Math.max(0, Math.min(tabPage, count - 1));
+        List<Integer> here = shown.subList(tabPage * per, Math.min(shown.size(), (tabPage + 1) * per));
+        int left = x + (w - (count > 1 ? cap : per) * 27 + 1) / 2, start = count > 1 ? left + 27 : left;
+        if (count > 1 && front) {
+            arrow("back", left, y - TAB, () -> tabPage = (tabPage + count - 1) % count);
+            arrow("forward", left + (cap - 1) * 27, y - TAB, () -> tabPage = (tabPage + 1) % count);
+        }
+        for (int n = 0; n < here.size(); n++) {
+            final int id = here.get(n);
+            if (id == section != front) continue;
+            int tx = start + n * 27, ty = y - TAB, nth = shown.indexOf(id);
             image(front ? "tab_on" : "tab_off", tx, ty, 255);
-            image(SECTIONS[i][0], tx + 5, ty + 9, 255);
-            zone(tx, ty, 26, TAB, () -> select(id), new String[][] {{title(i), "FFFFFF"}, {"Ctrl+" + (i + 1), "AAAAAA"}});
+            image(SECTIONS[id][0], tx + 5, ty + 9, 255);
+            String[] name = {title(id), "FFFFFF"};
+            zone(tx, ty, 26, TAB, () -> select(id), nth < 9 ? new String[][] {name, {"Ctrl+" + (nth + 1), "AAAAAA"}} : new String[][] {name});
         }
     }
+
+    private void arrow(String icon, int x, int y, Runnable click) { button(icon, x + 2, y + 5, click, RecipesView.tr("More tabs", "Ещё вкладки"), null); }
 
     void panel(int x, int y, int w, int h) {
         int[][] r = {
