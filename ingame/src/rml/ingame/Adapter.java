@@ -36,6 +36,11 @@ abstract class Adapter implements GameState {
     private final Executable make;
     private final Method write;
     private final Tags tags;
+    /** The other arrays of the inventory; null if the version has none. */
+    private final Field armour, offhand;
+    private Method wear;
+    private boolean wearSought;
+    private final Map<String, Integer> worn = new java.util.HashMap<>();
 
     /** Finds the adapter for the running version; an exception says what is missing. Reads types only. */
     static Adapter find() throws Exception {
@@ -113,6 +118,21 @@ abstract class Adapter implements GameState {
         stack = first.getType().isArray() ? first.getType().getComponentType() : first.getGenericType() instanceof ParameterizedType
                 && ((ParameterizedType) first.getGenericType()).getActualTypeArguments()[0] instanceof Class ? (Class<?>) ((ParameterizedType) first.getGenericType()).getActualTypeArguments()[0] : null;
         if (stack == null) throw new IOException("the item stack class was not found");
+        // The armour is the next array of stacks of four, the other hand the one of one. Their sizes are only known
+        // from a player, so they are looked at here, when one is in a world.
+        Field four = null, single = null;
+        Object own = me() == null ? null : inventory.get(me());
+        for (Field f : fields(inventory.getType())) {
+            Class<?> t = f.getType();
+            if (own == null || f.equals(first) || !(t.isArray() ? t.getComponentType() == stack : Live.isGame(t) && List.class.isAssignableFrom(t))) continue;
+            Object v = f.get(own);
+            int n = v == null ? 0 : size(v);
+            if (n == 4 && four == null) four = f;
+            if (n == 1 && single == null) single = f;
+        }
+        armour = four;
+        offhand = single;
+        Hooks.debug("item: armour " + four + ", other hand " + single);
         Method save = null;
         Executable load = null;
         for (Method m : stack.getDeclaredMethods()) {
@@ -186,7 +206,7 @@ abstract class Adapter implements GameState {
     /** The stacks of a player: the array or list itself. */
     final Object stacks(Object player) throws ReflectiveOperationException { return main.get(inventory.get(player)); }
 
-    private static Object at(Object stacks, int i) { return stacks instanceof List ? ((List<?>) stacks).get(i) : ((Object[]) stacks)[i]; }
+    static Object at(Object stacks, int i) { return stacks instanceof List ? ((List<?>) stacks).get(i) : ((Object[]) stacks)[i]; }
 
     @SuppressWarnings("unchecked")
     static void put(Object stacks, int i, Object stack) {
@@ -200,7 +220,84 @@ abstract class Adapter implements GameState {
         return m == null || ItemData.count(m) <= 0 || ItemData.id(m).isEmpty() || ItemData.id(m).equals("minecraft:air") ? null : m;
     }
 
-    @Override public Map<String, Object> held() throws Exception { return read(at(stacks(me()), slot())); }
+    private static int size(Object stacks) { return stacks instanceof List ? ((List<?>) stacks).size() : ((Object[]) stacks).length; }
+
+    @Override public boolean has(int slot) { return slot >= 0 && (slot < Slots.ARMOUR || (slot == Slots.OFFHAND ? offhand != null : slot < Slots.OFFHAND && armour != null)); }
+
+    final Object array(Object player, int slot) throws ReflectiveOperationException {
+        return (slot < Slots.ARMOUR ? main : slot == Slots.OFFHAND ? offhand : armour).get(inventory.get(player));
+    }
+
+    static int index(int slot) { return slot < Slots.ARMOUR ? slot : slot == Slots.OFFHAND ? 0 : slot - Slots.ARMOUR; }
+
+    @Override public Map<String, Object> get(int slot) throws Exception { return has(slot) ? read(at(array(me(), slot), index(slot))) : null; }
+
+    final Change.Stacks stacksOf(final Object player) {
+        return new Change.Stacks() {
+            @Override public Object raw(int slot) throws Exception { return at(array(player, slot), index(slot)); }
+            @Override public Map<String, Object> read(Object s) throws Exception { return Adapter.this.read(s); }
+            @Override public Object make(Map<String, Object> data) throws Exception { return data == null ? nothing() : build(data); }
+            @Override public void put(int slot, Object s) throws Exception { Adapter.put(array(player, slot), index(slot), s); }
+        };
+    }
+
+    /** Where stacks are in arrays, an empty slot is null; lists since 1.11 take an empty stack instead. */
+    private Object nothing() throws Exception {
+        if (!List.class.isAssignableFrom(main.getType())) return null;
+        Map<String, Object> m = ItemData.create(kind(), "minecraft:air");
+        m.put("Count", new Snbt.Num(0, 'b'));
+        Object tag = tags.write(m);
+        return make instanceof Constructor ? ((Constructor<?>) make).newInstance(tag) : ((Method) make).invoke(null, tag);
+    }
+
+    /** Runs a change here and marks it done, whatever happens. */
+    static void perform(Change c, Change.Stacks s) {
+        try {
+            c.apply(s);
+        } catch (ItemData.Problem p) {
+            c.problem = p;
+        } catch (Throwable t) {
+            System.err.println("[rml-ingame] the item could not be changed");
+            t.printStackTrace();
+            c.problem = new ItemData.Problem("That did not work in this version", "В этой версии это не получилось");
+        } finally {
+            c.done = true;
+        }
+    }
+
+    /** The stack's own question: the parameterless number that is 1561 for a diamond pickaxe and 250 for an iron one. */
+    @Override public int durability(Map<String, Object> item) {
+        try {
+            if (!wearSought) {
+                wearSought = true;
+                Object diamond = sample("278", "minecraft:diamond_pickaxe"), iron = sample("257", "minecraft:iron_pickaxe");
+                for (Method m : stack.getDeclaredMethods()) {
+                    if (wear != null || diamond == null || iron == null || Modifier.isStatic(m.getModifiers()) || m.getReturnType() != int.class || m.getParameterTypes().length != 0) continue;
+                    m.setAccessible(true);
+                    if ((Integer) m.invoke(diamond) == 1561 && (Integer) m.invoke(iron) == 250) wear = m;
+                }
+                Hooks.debug("item: durability " + wear);
+            }
+            if (wear == null) return 0;
+            String id = ItemData.id(item);
+            Integer n = worn.get(id);
+            if (n == null) worn.put(id, n = (Integer) wear.invoke(build(ItemData.create(kind(), id))));
+            return n;
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    private Object sample(String number, String name) {
+        for (String id : new String[] {number, name}) {
+            try {
+                return build(ItemData.create(kind(), id));
+            } catch (Exception e) {
+                // This version names items the other way.
+            }
+        }
+        return null;
+    }
 
     @Override public int have(String id) throws Exception {
         Object s = stacks(me());
@@ -375,9 +472,11 @@ abstract class Adapter implements GameState {
         @Override public Boolean may(String command) { return null; }
         @Override public List<String> chat() throws Exception { return lines(); }
 
-        @Override public void set(int slot, Map<String, Object> item) throws Exception {
+        @Override public Object world() throws Exception { return local() ? me() : session(); }
+
+        @Override public void change(Change c) throws Exception {
             if (!local()) throw new IllegalStateException("not on a server");
-            put(stacks(me()), slot, build(item));
+            perform(c, stacksOf(me()));
         }
     }
 
@@ -413,17 +512,18 @@ abstract class Adapter implements GameState {
         }
 
         /** Since 1.9 the server tells the player's level; the game's own question for command blocks compares it. */
-        @Override public Boolean may(String command) throws Exception { return may == null ? null : (Boolean) may.invoke(me(), 2, command); }
+        @Override public Boolean may(String command) throws Exception { return may == null ? null : Rights.level((Boolean) may.invoke(me(), 2, command)); }
         @Override public List<String> chat() throws Exception { return may == null ? lines() : Collections.emptyList(); }
 
-        @Override public void set(final int slot, final Map<String, Object> item) throws Exception {
-            Object s = build(item);
+        @Override public Object world() throws Exception { return local() ? server.get(mc()) : session(); }
+
+        @Override public void change(final Change c) throws Exception {
             final Object host = server.get(mc());
             if (host == null) {
                 if (!"CREATIVE".equals(mode())) throw new IllegalStateException("not in creative mode");
-                put(stacks(me()), slot, s);
-                // The numbering of the player's own window: the hotbar comes last.
-                creative.invoke(control.get(mc()), s, 36 + slot);
+                perform(c, stacksOf(me()));
+                if (c.problem != null) return;
+                for (int slot : c.slots) creative.invoke(control.get(mc()), at(array(me(), slot), index(slot)), Slots.window(slot));
                 return;
             }
             final String name = nameOf(me());
@@ -432,11 +532,13 @@ abstract class Adapter implements GameState {
                     Object p = twin(host, name);
                     if (p == null) throw new IOException("the player was not found on the server's side");
                     // The server compares its stacks every tick and sends what changed.
-                    put(stacks(p), slot, build(item));
-                    Hooks.debug("item set on the server's thread " + Thread.currentThread().getName());
+                    perform(c, stacksOf(p));
+                    Hooks.debug("item changed on the server's thread " + Thread.currentThread().getName() + (c.problem == null ? "" : ": " + c.problem.en));
                 } catch (Throwable t) {
                     System.err.println("[rml-ingame] the item could not be changed");
                     t.printStackTrace();
+                    c.problem = new ItemData.Problem("That did not work in this version", "В этой версии это не получилось");
+                    c.done = true;
                 }
             });
         }

@@ -2,15 +2,18 @@ package rml.ingame;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicReference;
 
 /** The item section: the held stack as fields, as code and as a tree, and the ways to change it. */
 final class ItemView {
     private static final int ROW = 18, GOOD = 0x9CE07A, PLAIN = 0xA8A8A8, BAD = 0xFF6B6B, WARN = 0xF0C060;
     private static final long READ_EVERY = 100, WAIT = 4000, MERGE = 900;
-    private static final int FIELDS = 0, CODE = 1, TREE = 2;
+    private static final int FIELDS = 0, CODE = 1, TREE = 2, ENCH = 3;
 
     private final RecipesView recipes;
     private final Ui ui;
@@ -19,14 +22,28 @@ final class ItemView {
     private boolean looking, reported;
 
     // What the game says, read a few times a second.
-    private GameState game;
-    private boolean inWorld, local, refused;
+    GameState game;
+    boolean inWorld, local, refused;
     private int slot;
     private Map<String, Object> held;
-    private Rights rights = Rights.UNKNOWN;
+    Rights rights = Rights.UNKNOWN;
     private String mode, refusal;
     private Object session;
     private long nextRead;
+
+    /** The slot chosen in the inventory section, or -1 to follow the hand. */
+    private int edit = -1;
+
+    // Writes of slots: one at a time, and what was done, to take back.
+    private Change pending;
+    private boolean pendingUndo, pendingCommand, keepExtras;
+    private Runnable afterwards;
+    final Change.History history = new Change.History();
+    private final Editor wish = new Editor(false), level = new Editor(false);
+    private String levelOf;
+    private Map<String, String> enchantments;
+    private long enchantmentsRead;
+    private int chosenScroll, listScroll;
 
     // The draft: what the player has made of it. Null is an empty hand.
     private Map<String, Object> base, draft;
@@ -50,7 +67,7 @@ final class ItemView {
     private long messageUntil;
 
     private int view = FIELDS;
-    private final Editor search = new Editor(false), count = new Editor(false), damage = new Editor(false), name = new Editor(false), lore = new Editor(false), enchant = new Editor(false),
+    private final Editor search = new Editor(false), count = new Editor(false), damage = new Editor(false), name = new Editor(false), lore = new Editor(false),
             code = new Editor(true);
     private final Tree tree = new Tree();
     private int scroll;
@@ -65,6 +82,19 @@ final class ItemView {
     }
 
     private static String tr(String en, String ru) { return RecipesView.tr(en, ru); }
+
+    /** Edit the slot; -1 follows the hand again. */
+    void target(int slot) {
+        if (edit == slot) return;
+        edit = slot;
+        draft = base = null;
+        broken = null;
+        fieldError = null;
+        baseSlot = -1;
+        undo.clear();
+        nextRead = 0;
+        if (view != CODE && view != TREE) view = FIELDS;
+    }
 
     void open() {
         nextRead = 0;
@@ -91,14 +121,14 @@ final class ItemView {
         found.set(t);
     }
 
-    private void say(int color, String text) {
+    void say(int color, String text) {
         message = text;
         messageColor = color;
         messageUntil = System.currentTimeMillis() + 6000;
         Hooks.debug("item says: " + text);
     }
 
-    private void problem(Throwable t) {
+    void problem(Throwable t) {
         while (t.getCause() != null && !(t instanceof ItemData.Problem)) t = t.getCause();
         if (t instanceof ItemData.Problem) {
             say(BAD, tr(((ItemData.Problem) t).en, ((ItemData.Problem) t).ru));
@@ -123,6 +153,8 @@ final class ItemView {
             wanted = null;
             session = null;
             refused = false;
+            pending = null;
+            history.in(null);
             return;
         }
         local = game.local();
@@ -132,14 +164,17 @@ final class ItemView {
             refused = false;
         }
         mode = game.mode();
-        slot = game.slot();
-        Map<String, Object> h = game.held();
+        Object world = game.world();
+        history.in(world);
+        slot = edit >= 0 ? edit : game.slot();
+        Map<String, Object> h = game.get(slot);
         Rights r = Rights.of(local, !local && "CREATIVE".equals(mode), local ? null : game.may("give"), refused);
         if (Hooks.debug && (!was || r != rights || !same(h, held))) {
             Hooks.debug("item state: " + (local ? "singleplayer" : "server") + ", " + mode + ", rights " + r + ", slot " + slot + ", held " + (h == null ? "nothing" : Snbt.line(h)));
         }
         rights = r;
         held = h;
+        if (pending != null) finish(now);
         if (wanted != null) await(now);
         if (wanted != null) return;
         if (!dirty()) {
@@ -202,34 +237,160 @@ final class ItemView {
     }
 
     /** Why nothing can be changed, or null. */
-    private String forbidden() {
+    String forbidden() {
         if (rights != Rights.NO) return null;
         if (refused) return tr("The server refused; editing is off until you join again", "Сервер отказал; правка выключена до следующего входа") + (refusal == null ? "" : ": " + refusal);
         return tr("You have no rights here: only operators edit and give items. Recipes work for everyone.", "Нет прав: менять и выдавать предметы могут только операторы. Рецепты доступны всем.");
     }
 
-    private boolean locked() { return rights == Rights.NO || wanted != null; }
+    private boolean locked() { return rights == Rights.NO || busy(); }
+
+    boolean busy() { return wanted != null || pending != null; }
+
+    boolean creative() { return !local && "CREATIVE".equals(mode); }
+
+    private Slots.Way way(Map<String, Object> item) throws Exception {
+        Boolean replace = null;
+        if (!local && game.kind() == ItemData.Kind.MODERN) replace = Boolean.TRUE.equals(game.may("item")) || Boolean.TRUE.equals(game.may("replaceitem"));
+        return Slots.way(game.kind(), local, creative(), replace, item == null || item.get("id") instanceof String);
+    }
+
+    /** Why these slots cannot be written here, or null. @param item what goes in or is taken out */
+    String unable(Map<String, Object> item, int slots) {
+        if (forbidden() != null) return forbidden();
+        try {
+            Slots.Way w = way(item);
+            if (Slots.can(w, slots)) return null;
+            return w == Slots.Way.NONE ? tr("On a server this version has no command that writes a slot; creative mode can", "На сервере в этой версии нет команды, меняющей слот; можно в творческом режиме")
+                    : tr("Moving needs two commands on this server; if one failed, the item would be lost or doubled", "Перенос на сервере — это две команды: при сбое предмет пропал бы или задвоился");
+        } catch (Exception e) {
+            return tr("That did not work in this version", "В этой версии это не получилось");
+        }
+    }
+
+    /** Starts a write of slots; {@code then} runs when it has been seen to work. */
+    boolean run(Change c, Runnable then) { return run(c, then, false); }
+
+    private boolean run(Change c, Runnable then, boolean undoing) {
+        if (busy() || rights == Rights.NO) return false;
+        try {
+            Map<String, Object> item = c.want[0] != null ? c.want[0] : c.expect[0];
+            String why = unable(item, c.slots.length);
+            if (why != null) {
+                say(BAD, why);
+                return false;
+            }
+            boolean command = way(item) == Slots.Way.COMMAND;
+            if (command) {
+                if (!Objects.equals(game.get(c.slots[0]), c.expect[0])) {
+                    finished(c, Change.changed(), undoing);
+                    return false;
+                }
+                // What is taken out must be something the command can put back.
+                if (c.expect[0] != null) line(c.slots[0], c.expect[0]);
+                send(line(c.slots[0], c.want[0]));
+            } else {
+                game.change(c);
+            }
+            pending = c;
+            pendingCommand = command;
+            pendingUndo = undoing;
+            afterwards = then;
+            deadline = System.currentTimeMillis() + WAIT;
+            nextRead = 0;
+            Hooks.debug("item change " + (undoing ? "(undo) " : "") + Arrays.toString(c.slots) + ": " + (c.want[0] == null ? "nothing" : Snbt.line(c.want[0])));
+            return true;
+        } catch (Throwable t) {
+            problem(t);
+            return false;
+        }
+    }
+
+    private String line(int slot, Map<String, Object> m) throws Exception {
+        String c = ItemData.command(game.kind(), game.kind() == ItemData.Kind.MODERN ? "@s" : game.player(), slot, m, game.kind() == ItemData.Kind.MODERN && Boolean.TRUE.equals(game.may("item")));
+        ItemData.sendable(c, game.longest());
+        return c;
+    }
+
+    private void send(String c) throws Exception {
+        List<String> chat = game.chat();
+        lastChat = chat.isEmpty() ? null : chat.get(0);
+        game.command(c);
+        Hooks.debug("item command: /" + c);
+    }
+
+    private void finish(long now) throws Exception {
+        Change c = pending;
+        ItemData.Problem problem = null;
+        if (pendingCommand) {
+            Map<String, Object> is = game.get(c.slots[0]), w = c.want[0];
+            if (w == null ? is == null : is != null && !is.equals(c.expect[0]) && ItemData.id(is).endsWith(ItemData.id(w)) && ItemData.count(is) == ItemData.count(w) || Objects.equals(is, w)) {
+                c.after[0] = is;
+            } else {
+                for (String l : game.chat()) {
+                    if (l.equals(lastChat)) break;
+                    if (!Rights.refusal(l)) continue;
+                    pending = null;
+                    refuse(l.replaceAll("§.", ""));
+                    return;
+                }
+                if (now < deadline) return;
+                pending = null;
+                if (rights == Rights.UNKNOWN) refuse(null);
+                else say(BAD, tr("The server did not do it; its answer is in the chat", "Сервер этого не сделал; ответ в чате"));
+                return;
+            }
+        } else {
+            if (!c.done) return;
+            problem = c.problem;
+        }
+        pending = null;
+        finished(c, problem, pendingUndo);
+    }
+
+    private void finished(Change c, ItemData.Problem problem, boolean undoing) {
+        if (problem != null) {
+            String t = tr(problem.en, problem.ru);
+            if (undoing) t = history.refused() ? tr("Given up: that change cannot be undone", "Пропущено: это изменение уже не отменить")
+                    : tr("Not undone, the slot has changed. Undo again to skip it", "Не отменено: слот изменился. Ещё раз — пропустить");
+            say(BAD, t);
+            return;
+        }
+        if (undoing) history.undone();
+        else history.add(c);
+        say(GOOD, undoing ? tr("Undone", "Отменено") : tr("Done", "Готово"));
+        if (afterwards != null) afterwards.run();
+        nextRead = 0;
+    }
+
+    void undoChange() {
+        Change c = history.undo();
+        if (c != null) run(c, null, true);
+    }
+
+    String message() { return message != null && System.currentTimeMillis() < messageUntil ? message : null; }
+
+    int messageColor() { return messageColor; }
 
     private void apply() {
         if (locked() || conflict || draft == null || broken != null || fieldError != null) return;
         try {
             ItemData.check(draft);
             Map<String, Object> want = game.normal(draft);
-            boolean direct = local || "CREATIVE".equals(mode);
+            if (unable(draft, 1) == null) {
+                run(Change.one(slot, base, want), this::load);
+                return;
+            }
+            if (slot != game.slot()) {
+                say(BAD, unable(draft, 1));
+                return;
+            }
             before = held;
             hadBefore = game.have(ItemData.id(want));
-            if (direct) {
-                game.set(slot, draft);
-            } else {
-                boolean replace = game.kind() == ItemData.Kind.MODERN ? Boolean.TRUE.equals(game.may("item")) : game.kind() == ItemData.Kind.MIDDLE && draft.get("id") instanceof String;
-                String c = ItemData.command(game.kind(), game.kind() == ItemData.Kind.MODERN ? "@s" : game.player(), replace ? slot : -1, draft);
-                ItemData.sendable(c, game.longest());
-                List<String> chat = game.chat();
-                lastChat = chat.isEmpty() ? null : chat.get(0);
-                game.command(c);
-                Hooks.debug("item command: /" + c);
-            }
-            byCommand = !direct;
+            String c = ItemData.command(game.kind(), game.kind() == ItemData.Kind.MODERN ? "@s" : game.player(), -1, draft);
+            ItemData.sendable(c, game.longest());
+            send(c);
+            byCommand = true;
             wanted = want;
             deadline = System.currentTimeMillis() + WAIT;
             nextRead = 0;
@@ -301,14 +462,23 @@ final class ItemView {
             code.set(draft == null ? "" : Snbt.pretty(draft));
             code.wrong = -1;
         }
-        String[] t = draft == null ? new String[] {"", "", "", "", ""} : new String[] {"" + ItemData.count(draft), "" + ItemData.damage(k, draft), ItemData.name(k, draft), ItemData.lore(k, draft), ItemData.enchantments(k, draft)};
-        Editor[] e = {count, damage, name, lore, enchant};
+        String[] t = draft == null ? new String[] {"", "", "", ""} : new String[] {"" + ItemData.count(draft), "" + ItemData.damage(k, draft), ItemData.name(k, draft), ItemData.lore(k, draft)};
+        Editor[] e = {count, damage, name, lore};
         for (int i = 0; i < e.length; i++) if (e[i] != typing) e[i].set(t[i]);
     }
 
     private void edited(Editor e, String old) {
-        if (e == search) {
-            scroll = 0;
+        if (e == search || e == wish) {
+            if (e == search) scroll = 0;
+            else listScroll = 0;
+            return;
+        }
+        if (e == level) {
+            try {
+                level(levelOf, Integer.parseInt(e.text().trim()), e);
+            } catch (NumberFormatException x) {
+                // Still being typed.
+            }
             return;
         }
         String now = e.text();
@@ -325,8 +495,7 @@ final class ItemView {
             if (e == count) ItemData.count(d, now);
             else if (e == damage) ItemData.damage(k, d, now);
             else if (e == name) ItemData.name(k, d, now);
-            else if (e == lore) ItemData.lore(k, d, now);
-            else ItemData.enchantments(k, d, now);
+            else ItemData.lore(k, d, now);
             draft = d;
             show(e);
         } catch (ItemData.Problem p) {
@@ -349,14 +518,45 @@ final class ItemView {
         if (locked() || broken != null) return;
         remember(null);
         Map<String, Object> d = draft == null ? ItemData.create(game.kind(), i.id) : copy(draft);
-        if (draft != null) ItemData.item(game.kind(), d, i.id);
+        if (draft != null) {
+            Book.Item was = entry();
+            String old = ItemData.id(d);
+            ItemData.Kind k = game.kind();
+            Map<String, Object> probe = copy(d);
+            ItemData.item(k, probe, i.id);
+            // Another kind of the same number, such as wool of another colour, is the same type.
+            if (ItemData.id(probe).equals(old) && was != null) d = probe;
+            else ItemData.changed(k, d, i.id, keepExtras);
+        }
         draft = d;
         fieldError = null;
         show(null);
         Hooks.debug("item picked " + i.id + " " + i.name);
     }
 
-    private boolean editable(Editor e) { return e == search || !locked() && (e == code || draft != null && broken == null); }
+    private boolean editable(Editor e) { return e == search || e == wish || !locked() && (e == code || draft != null && broken == null); }
+
+    /** Sets, adds or (level 0) removes one enchantment of the draft. */
+    private void level(String id, int lvl, Editor typing) {
+        if (locked() || draft == null || broken != null || id == null) return;
+        ItemData.Kind k = game.kind();
+        Map<String, Object> d = copy(draft);
+        Map<String, Integer> m = Enchants.of(k, d);
+        if (lvl <= 0 && typing != null) return;
+        if (lvl <= 0) m.remove(id);
+        else m.put(id, lvl);
+        try {
+            Enchants.set(k, d, m);
+        } catch (ItemData.Problem p) {
+            fieldError = tr(p.en, p.ru);
+            return;
+        }
+        remember(typing);
+        draft = d;
+        fieldError = null;
+        show(null);
+        Hooks.debug("item enchantments " + ItemData.enchantments(k, draft));
+    }
 
     void type(int cp) {
         Editor e = ui.focus;
@@ -377,7 +577,7 @@ final class ItemView {
         }
         Editor e = ui.focus;
         if (k == Keys.TAB && view == FIELDS) {
-            Editor[] all = game.kind() == ItemData.Kind.OLD ? new Editor[] {search, count, damage} : new Editor[] {search, count, damage, name, lore, enchant};
+            Editor[] all = game.kind() == ItemData.Kind.OLD ? new Editor[] {search, count, damage} : new Editor[] {search, count, damage, name, lore};
             int at = java.util.Arrays.asList(all).indexOf(e);
             ui.focus = all[Math.floorMod(at + (shift ? -1 : 1), all.length)];
             ui.focus.selectAll();
@@ -395,6 +595,10 @@ final class ItemView {
     void wheel(int notches, double x) {
         if (view == CODE) code.wheel(notches);
         else if (view == TREE) tree.wheel(notches);
+        else if (view == ENCH) {
+            if (x >= pickerX) listScroll -= notches * 2;
+            else chosenScroll -= notches;
+        }
         else if (x >= pickerX) scroll -= notches * 2;
     }
 
@@ -411,11 +615,22 @@ final class ItemView {
 
     // Drawing
 
-    void draw(Ui g, int x, int y, int w, int h) {
+    /** Reads the game for either section. @return false if it has drawn why there is nothing to show */
+    boolean tick(Ui g, int x, int y, int w, int h) {
         Object f = found.get();
         if (game == null && f instanceof GameState) {
-            game = (GameState) f;
-            Hooks.debug("item adapter " + game.kind());
+            // The arrays of armour are told apart by their size, which only a player in a world has.
+            GameState a = (GameState) f;
+            try {
+                if (a.inWorld()) game = a;
+                else {
+                    centre(g, outside(), x, y, w, h);
+                    return false;
+                }
+            } catch (Exception e) {
+                fail(e);
+            }
+            if (game != null) Hooks.debug("item adapter " + game.kind());
         }
         if (game != null) {
             try {
@@ -428,23 +643,29 @@ final class ItemView {
             f = found.get();
             if (f instanceof Throwable && !reported) fail((Throwable) f);
             centre(g, f == null ? tr("Looking at the game...", "Смотрю, что в игре...") : tr("This version of the game is not supported here yet", "Эта версия игры здесь пока не поддерживается"), x, y, w, h);
-            return;
+            return false;
         }
-        if (!inWorld) {
-            centre(g, tr("Enter a world to see and change the item in your hand", "Войдите в мир, чтобы увидеть и изменить предмет в руке"), x, y, w, h);
-            return;
-        }
+        if (!inWorld) centre(g, outside(), x, y, w, h);
+        return inWorld;
+    }
+
+    private static String outside() { return tr("Enter a world to see and change the item in your hand", "Войдите в мир, чтобы увидеть и изменить предмет в руке"); }
+
+    void draw(Ui g, int x, int y, int w, int h) {
+        if (!tick(g, x, y, w, h)) return;
         int bottom = y + h - 12;
         header(g, x, y, w);
         int by = y + 27, bh = bottom - 3 - by;
+        if (view == ENCH && (draft == null || game.kind() == ItemData.Kind.OLD)) view = FIELDS;
         if (view == FIELDS) fields(g, x, by, w, bh);
+        else if (view == ENCH) enchanting(g, x, by, w, bh);
         else if (view == CODE) code.draw(g, x, by, w, bh, tr("An empty hand. Pick an item in Fields, or write { id: ..., Count: 1b }", "Рука пуста. Выберите предмет в полях или впишите { id: ..., Count: 1b }"), g.focus == code, !editable(code));
         else if (draft != null) tree.draw(g, ItemData.id(draft), draft, x, by, w, bh);
         else RecipesView.pane(g, x, by, w, bh);
         status(g, x, bottom, w);
     }
 
-    private static void centre(Ui g, String t, int x, int y, int w, int h) {
+    static void centre(Ui g, String t, int x, int y, int w, int h) {
         int size = g.wide(t, g.scale) <= w ? g.scale : g.small;
         g.text(t, x + (w - g.wide(t, size)) / 2, y + h / 2 - 4, 0xD8D8D8, size);
     }
@@ -462,8 +683,8 @@ final class ItemView {
     private void header(Ui g, int x, int y, int w) {
         g.panel(x, y, w, 26);
         double right = x + w - 6;
-        String[] tabs = {tr("Fields", "Поля"), tr("Code", "Код"), tr("Tree", "Дерево")};
-        for (int i = 2; i >= 0; i--) {
+        String[] tabs = {tr("Fields", "Поля"), tr("Code", "Код"), tr("Tree", "Дерево"), tr("Ench.", "Чары")};
+        for (int i = game.kind() == ItemData.Kind.OLD || draft == null ? 2 : 3; i >= 0; i--) {
             final int id = i;
             double tw = g.wide(tabs[i], g.small) + 10;
             right -= tw;
@@ -474,12 +695,12 @@ final class ItemView {
         Book.Item e = entry();
         String n, id;
         if (draft == null) {
-            n = tr("Empty hand", "Пустая рука");
-            id = tr("slot ", "слот ") + (slot + 1);
+            n = edit < 0 ? tr("Empty hand", "Пустая рука") : tr("Empty slot", "Пустой слот");
+            id = Slots.label(slot, Recipes.russian);
         } else {
             n = ItemData.name(game.kind(), draft).replaceAll("§.", "");
             if (n.isEmpty() || !g.art.can(n)) n = e == null ? ItemData.id(draft) : RecipesView.name(g, e);
-            id = (e == null ? ItemData.id(draft) : e.id) + ", " + tr("slot ", "слот ") + (slot + 1) + (dirty() ? tr(", not applied", ", не применено") : "");
+            id = (e == null ? ItemData.id(draft) : e.id) + ", " + Slots.label(slot, Recipes.russian) + (dirty() ? tr(", not applied", ", не применено") : "");
         }
         if (e != null) recipes.picture(g, e, x + 6, y + 5);
         g.text(RecipesView.fit(g, n, room), tx, y + 6, 0x404040, g.small);
@@ -492,10 +713,11 @@ final class ItemView {
             return;
         }
         view = v;
-        ui.focus = v == CODE ? code : v == FIELDS ? search : null;
+        ui.focus = v == CODE ? code : v == FIELDS ? search : v == ENCH ? wish : null;
+        if (v == ENCH) wish.selectAll();
     }
 
-    private static void textButton(Ui g, String t, double x, double y, double w, boolean on, Runnable click) {
+    static void textButton(Ui g, String t, double x, double y, double w, boolean on, Runnable click) {
         boolean over = g.over(x, y, w, 13);
         g.rect(x, y, w, 13, 0);
         g.rect(x + 1, y + 1, w - 2, 11, on ? 0x3A3A3A : over ? 0x7F88BF : 0x6F6F6F);
@@ -505,9 +727,9 @@ final class ItemView {
 
     private void status(Ui g, int x, int y, int w) {
         if (conflict) {
-            String keep = tr("Keep my edits", "Оставить правки"), take = tr("Show the held item", "Показать предмет в руке");
+            String keep = tr("Keep my edits", "Оставить правки"), take = tr("Show the slot's item", "Показать предмет слота");
             double tw = g.wide(take, g.small) + 10, kw = g.wide(keep, g.small) + 10, bx = x + w - tw - kw - 2;
-            g.text(RecipesView.fit(g, tr("Your hand has changed", "В руке уже другое"), bx - x - 6), x + 2, y + 4, WARN, g.small);
+            g.text(RecipesView.fit(g, tr("The slot has changed", "В слоте уже другое"), bx - x - 6), x + 2, y + 4, WARN, g.small);
             textButton(g, keep, bx, y, kw, false, () -> {
                 base = held;
                 baseSlot = slot;
@@ -528,7 +750,7 @@ final class ItemView {
         } else if (fieldError != null) {
             color = BAD;
             t = fieldError;
-        } else if (wanted != null) {
+        } else if (busy()) {
             t = tr("Waiting for the game...", "Жду ответа игры...");
         } else if (message != null && System.currentTimeMillis() < messageUntil) {
             color = messageColor;
@@ -552,11 +774,13 @@ final class ItemView {
     private void fields(Ui g, int x, int y, int w, int h) {
         int pw = w >= 300 ? 150 : w / 2 - 3, lw = w - pw - 6;
         pickerX = x + lw + 3;
-        picker(g, x + lw + 6, y, pw, h);
+        picker(g, x + lw + 6, y, pw, h - 15);
+        String keep = (keepExtras ? "[x] " : "[ ] ") + tr("Keep name and ench.", "Сохранять имя и чары");
+        textButton(g, RecipesView.fit(g, keep, pw - 10), x + lw + 6, y + h - 13, pw, keepExtras, () -> keepExtras = !keepExtras);
         RecipesView.pane(g, x, y, lw, h);
         ItemData.Kind k = game.kind();
         if (draft == null) {
-            String[] t = {tr("Your hand is empty", "В руке ничего нет"), forbidden() != null ? "" : tr("Pick an item on the right:", "Выберите предмет справа:"),
+            String[] t = {edit < 0 ? tr("Your hand is empty", "В руке ничего нет") : tr("The slot is empty", "Слот пуст"), forbidden() != null ? "" : tr("Pick an item on the right:", "Выберите предмет справа:"),
                 forbidden() != null ? "" : tr("it will appear in this slot", "он появится в этом слоте")};
             for (int i = 0; i < 3; i++) g.text(t[i], x + (lw - g.wide(t[i], g.small)) / 2, y + h / 2 - 14 + i * 10, i == 0 ? 0xD8D8D8 : 0x8C8C8C, g.small);
             return;
@@ -582,8 +806,87 @@ final class ItemView {
         field(g, lore, x + 6, fy + 9, in, tr("none", "нет"));
         fy += pitch;
         label(g, tr("Enchantments", "Зачарования"), x + 6, fy);
-        field(g, enchant, x + 6, fy + 9, in, "sharpness 5, unbreaking 3");
-        if (fy + 60 < y + h) note(g, tr("Known: ", "Есть: ") + ItemData.someEnchantments(k), x + 6, fy + 28, in);
+        StringBuilder list = new StringBuilder();
+        for (Map.Entry<String, Integer> e : Enchants.of(k, draft).entrySet()) list.append(list.length() > 0 ? ", " : "").append(enchantment(g, e.getKey())).append(' ').append(e.getValue());
+        textButton(g, RecipesView.fit(g, list.length() > 0 ? list.toString() : tr("Choose...", "Выбрать..."), in - 10), x + 6, fy + 9, in, false, () -> look(ENCH));
+    }
+
+    Map<String, String> enchantments() {
+        long now = System.currentTimeMillis();
+        if (enchantments == null || now - enchantmentsRead > 3000) {
+            enchantmentsRead = now;
+            try {
+                enchantments = Enchants.list(game.kind(), Live.languageAgain());
+            } catch (ReflectiveOperationException e) {
+                enchantments = new LinkedHashMap<>();
+            }
+        }
+        return enchantments;
+    }
+
+    String enchantment(Ui g, String id) {
+        String n = enchantments().get(id);
+        return n != null && g.art.can(n) ? n : id;
+    }
+
+    /** The chosen ones with their levels on the left, all of the version on the right. */
+    private void enchanting(Ui g, int x, int y, int w, int h) {
+        int pw = w >= 300 ? 150 : w / 2 - 3, lw = w - pw - 6;
+        pickerX = x + lw + 3;
+        ItemData.Kind k = game.kind();
+        final Map<String, Integer> chosen = Enchants.of(k, draft);
+        RecipesView.pane(g, x, y, lw, h);
+        if (chosen.isEmpty()) g.text(RecipesView.fit(g, tr("None yet: pick on the right", "Пока нет: выберите справа"), lw - 12), x + 6, y + 6, 0x8C8C8C, g.small);
+        int rows = Math.max(1, (h - 4) / 16);
+        chosenScroll = Math.max(0, Math.min(chosenScroll, chosen.size() - rows));
+        int i = 0;
+        for (Map.Entry<String, Integer> e : chosen.entrySet()) {
+            int at = i++ - chosenScroll;
+            if (at < 0 || at >= rows) continue;
+            final String id = e.getKey();
+            final int lvl = e.getValue();
+            double cy = y + 3 + at * 16, right = x + lw - 4;
+            textButton(g, "x", right - 13, cy, 13, false, () -> level(id, 0, null));
+            textButton(g, "+10", right - 35, cy, 20, false, () -> level(id, Math.min(Enchants.most(k), lvl + 10), null));
+            textButton(g, "+", right - 49, cy, 13, false, () -> level(id, Math.min(Enchants.most(k), lvl + 1), null));
+            boolean typing = g.focus == level && id.equals(levelOf);
+            if (!typing) {
+                g.rect(right - 82, cy, 31, 13, 0x5E5E5E);
+                g.rect(right - 81, cy + 1, 29, 11, 0);
+                g.text("" + lvl, right - 78, cy + 4, 0xF0B866, g.small);
+                g.zone(right - 82, cy, 31, 13, () -> {
+                    levelOf = id;
+                    level.set("" + lvl);
+                    level.selectAll();
+                    g.focus = level;
+                });
+            } else {
+                field(g, level, right - 82, cy, 31, null);
+            }
+            textButton(g, "-", right - 97, cy, 13, false, () -> level(id, Math.max(1, lvl - 1), null));
+            g.text(RecipesView.fit(g, enchantment(g, id), lw - 108), x + 6, cy + 4, 0xD8D8D8, g.small);
+        }
+        wish.draw(g, x + lw + 6, y, pw, 14, tr("Find an enchantment", "Найти зачарование"), g.focus == wish, false);
+        int top = y + 17, ph = h - 17, lx = x + lw + 6;
+        RecipesView.pane(g, lx, top, pw, ph);
+        String q = Book.low(wish.text().trim());
+        List<String> all = new ArrayList<>();
+        for (Map.Entry<String, String> e : enchantments().entrySet()) if (!chosen.containsKey(e.getKey()) && (Book.low(e.getValue()).contains(q) || e.getKey().contains(q))) all.add(e.getKey());
+        int fit = Math.max(1, (ph - 2) / 12);
+        listScroll = Math.max(0, Math.min(listScroll, all.size() - fit));
+        g.clip(lx + 1, top + 1, pw - 2, ph - 2);
+        for (int n = listScroll; n < all.size() && n < listScroll + fit; n++) {
+            final String id = all.get(n);
+            double cy = top + 1 + (n - listScroll) * 12;
+            if (g.over(lx + 1, cy, pw - 6, 12)) g.rect(lx + 1, cy, pw - 6, 12, 0x292929);
+            g.text(RecipesView.fit(g, enchantment(g, id), pw - 12), lx + 4, cy + 3, locked() ? 0x8C8C8C : 0xD8D8D8, g.small);
+            g.zone(lx + 1, cy, pw - 6, 12, () -> level(id, 1, null));
+        }
+        g.unclip();
+        if (all.size() > fit) {
+            double track = ph - 2, th = Math.max(12, track * fit / all.size());
+            g.rect(lx + pw - 4, top + 1 + (track - th) * listScroll / (all.size() - fit), 3, th, 0x5E5E5E);
+        }
     }
 
     private static void label(Ui g, String t, double x, double y) { g.text(t, x, y, 0x8C8C8C, g.small); }

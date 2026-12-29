@@ -8,7 +8,7 @@ import java.util.List;
 final class Ui extends Canvas {
     private static final int W = 384, H = 228, EDGE = 8, STRIP = 32, TAB = 28;
     /** Picture, English and Russian title. */
-    static final String[][] SECTIONS = {{"recipes", "Recipes", "Рецепты"}, {"tag", "Item", "Предмет"}, {"config", "Plugin settings", "Настройки плагинов"}, {"files", "Files", "Файлы"},
+    static final String[][] SECTIONS = {{"recipes", "Recipes", "Рецепты"}, {"inventory", "Inventory", "Инвентарь"}, {"tag", "Item", "Предмет"}, {"config", "Plugin settings", "Настройки плагинов"}, {"files", "Files", "Файлы"},
         {"guides", "Guides", "Справочники"}};
 
     private static final class Zone {
@@ -20,6 +20,7 @@ final class Ui extends Canvas {
     private List<Zone> zones = new ArrayList<>();
     private final RecipesView recipes = new RecipesView();
     private final ItemView item = new ItemView(this, recipes);
+    private final InventoryView inventory = new InventoryView(this, recipes, item);
     private int section;
     /** The text field that gets the keys in the item section. */
     Editor focus;
@@ -54,29 +55,45 @@ final class Ui extends Canvas {
     /** @param notches positive is away from the user */
     void wheel(int notches) {
         if (section == 0) recipes.wheel(notches, mx);
-        else if (section == 1) item.wheel(notches, mx);
+        else if (section == 2) item.wheel(notches, mx);
     }
 
     void opened() {
         dragged = null;
+        item.target(-1);
+        inventory.open();
         item.open();
         recipes.open();
     }
 
-    void select(int i) { section = i; }
+    void select(int i) {
+        if (i == section) return;
+        section = i;
+        focus = dragged = null;
+        inventory.open();
+        if (i == 2) item.target(-1);
+    }
+
+    /** Opens the item section on a slot of the inventory. */
+    void edit(int slot) {
+        select(2);
+        item.target(slot);
+    }
 
     private static String title(int i) { return RecipesView.tr(SECTIONS[i][1], SECTIONS[i][2]); }
 
     void type(int cp) {
         Hooks.debug("ui text " + new String(Character.toChars(cp)));
         if (section == 0) recipes.type(cp);
-        else if (section == 1) item.type(cp);
+        else if (section == 1) inventory.type(cp);
+        else if (section == 2) item.type(cp);
     }
 
     /** @param k one of the meanings in {@link Keys} */
     void key(int k, boolean ctrl, boolean shift) {
         if (section == 0 && k == Keys.BACKSPACE) recipes.backspace();
-        else if (section == 1) item.key(k, ctrl, shift);
+        else if (section == 1) inventory.key(k, ctrl, shift);
+        else if (section == 2) item.key(k, ctrl, shift);
     }
 
     boolean over(double x, double y, double w, double h) { return mx >= x && my >= y && mx < x + w && my < y + h; }
@@ -131,6 +148,9 @@ final class Ui extends Canvas {
             recipes.draw(this, wx, wy, ww, wh);
             strip(wx + (ww - 178) / 2, wy + wh + 5);
         } else if (section == 1) {
+            inventory.draw(this, wx, wy, ww, wh);
+            inventoryStrip(wx + (ww - 178) / 2, wy + wh + 5);
+        } else if (section == 2) {
             item.draw(this, wx, wy, ww, wh);
             itemStrip(wx + (ww - 178) / 2, wy + wh + 5);
         } else {
@@ -174,6 +194,11 @@ final class Ui extends Canvas {
         button("back", x + 26, y, recipes.hasBack() ? recipes::back : null, RecipesView.tr("Back", "Назад"), null);
         button("forward", x + 52, y, recipes.hasForward() ? recipes::forward : null, RecipesView.tr("Forward", "Вперёд"), null);
         button("search", x + 78, y, recipes.hasQuery() ? recipes::clear : null, RecipesView.tr("Clear the search", "Очистить поиск"), null);
+        button("cancel", x + 130, y, () -> close = true, RecipesView.tr("Close", "Закрыть"), "Esc");
+    }
+
+    private void inventoryStrip(int x, int y) {
+        button("back", x + 26, y, inventory.canUndo() ? item::undoChange : null, RecipesView.tr("Undo the change", "Отменить изменение"), "Ctrl+Z");
         button("cancel", x + 130, y, () -> close = true, RecipesView.tr("Close", "Закрыть"), "Esc");
     }
 

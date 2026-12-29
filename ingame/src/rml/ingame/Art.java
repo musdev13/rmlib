@@ -75,6 +75,7 @@ final class Art {
         Png terrain = table == null ? png("terrain.png") : null;
         if (terrain != null && terrain.w == 256) table = terrain.crop(11 * 16, 2 * 16, 16, 16);
         add("recipes", table != null && table.w == 16 ? table : own.get("copy"));
+        item("inventory", own.get("folder"), items, 2, 1, "iron_chestplate", "chestplate_iron", "chestplateIron");
         item("tag", own.get("tag"), items, 10, 2, "name_tag", "sign");
         item("config", own.get("paper"), items, 10, 3, "writable_book", "book_writable", "writingBook");
         item("files", own.get("folder"), items, 7, 9, "bundle", "chest_minecart", "minecart_chest", "minecartChest");

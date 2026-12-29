@@ -15,6 +15,7 @@ final class ItemTest {
         rights();
         keys();
         names();
+        InventoryTest.run();
     }
 
     private static String line(String s) {

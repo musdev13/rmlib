@@ -19,8 +19,17 @@ interface GameState {
     /** The chosen hotbar slot, 0 to 8. */
     int slot() throws Exception;
 
-    /** The data of the held stack, or null for an empty hand. */
-    Map<String, Object> held() throws Exception;
+    /** Whether this version has the slot, as {@link Slots} numbers them. */
+    boolean has(int slot);
+
+    /** The data of the stack in a slot, or null if it is empty. */
+    Map<String, Object> get(int slot) throws Exception;
+
+    /** How much wear this item takes; 0 if it does not wear. */
+    int durability(Map<String, Object> item);
+
+    /** Stays the same object while the player is in one world. */
+    Object world() throws Exception;
 
     /** How many of an item the player has. */
     int have(String id) throws Exception;
@@ -42,8 +51,11 @@ interface GameState {
     /** What the game makes of this data: normalised, or a problem if it does not know the item. */
     Map<String, Object> normal(Map<String, Object> item) throws Exception;
 
-    /** Puts the item into the chosen slot: in singleplayer in the world itself, else as the creative inventory does. */
-    void set(int slot, Map<String, Object> item) throws Exception;
+    /**
+     * Writes slots: in singleplayer in the world itself, else as the creative inventory does. The change is marked
+     * done when that has happened, with a problem if it could not be.
+     */
+    void change(Change change) throws Exception;
 
     /** The longest command, with its slash. */
     int longest() throws Exception;

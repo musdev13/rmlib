@@ -18,6 +18,12 @@ enum Rights {
         return refused ? NO : UNKNOWN;
     }
 
+    /**
+     * What a server's operator level says about a command, where the server tells nothing finer: a player who is no
+     * operator may still have it from a plugin.
+     */
+    static Boolean level(boolean operator) { return operator ? Boolean.TRUE : null; }
+
     /** Whether a line of the chat says that a command was refused for lack of rights. */
     static boolean refusal(String line) {
         String s = line.toLowerCase(Locale.ROOT).replaceAll("§.", "");

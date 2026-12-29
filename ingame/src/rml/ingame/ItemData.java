@@ -47,6 +47,22 @@ final class ItemData {
         return m;
     }
 
+    /** For another type: takes name, description and enchantments off, or moves them to where the new type keeps them. */
+    static void changed(Kind kind, Map<String, Object> m, String id, boolean keep) {
+        Map<String, Object> t = tag(m, false);
+        Object e = t == null ? null : t.remove(enchantmentsAt(kind, m));
+        item(kind, m, id);
+        if (keep) {
+            if (e != null) tag(m, true).put(enchantmentsAt(kind, m), e);
+        } else {
+            if (display(m) != null) {
+                display(m).remove("Name");
+                display(m).remove("Lore");
+            }
+            clean(m);
+        }
+    }
+
     /** Makes it another item; count, name and enchantments stay. */
     static void item(Kind kind, Map<String, Object> m, String id) {
         Matcher p = Pattern.compile("(\\d+|[a-z0-9_.-]+:[a-z0-9_./-]+?)(?::(\\d+))?").matcher(id);
@@ -226,21 +242,26 @@ final class ItemData {
     /**
      * The command without its slash.
      * @param to   the player's name, or a selector
-     * @param slot the hotbar slot to replace, or -1 to give
+     * @param slot the slot to replace, as {@link Slots} numbers it, or -1 to give
      */
-    static String command(Kind kind, String to, int slot, Map<String, Object> m) throws Problem {
+    static String command(Kind kind, String to, int slot, Map<String, Object> m) throws Problem { return command(kind, to, slot, m, true); }
+
+    /** @param item whether the server has /item; before 1.17 it is /replaceitem. A null m empties the slot. */
+    static String command(Kind kind, String to, int slot, Map<String, Object> m, boolean item) throws Problem {
+        String replace = slot < 0 ? "" : (kind != Kind.MODERN || !item ? "replaceitem entity " : "item replace entity ") + to + " " + Slots.command(kind, slot) + (kind == Kind.MODERN && item ? " with " : " ");
+        if (m == null) return replace + (kind == Kind.MODERN ? "air" : "minecraft:air");
         String id = id(m);
         Map<String, Object> t = tag(m, false);
         String data = t == null || t.isEmpty() ? "" : Snbt.line(t);
         int damage = damage(kind, m);
-        if (kind == Kind.MODERN) return (slot < 0 ? "give " + to + " " : "item replace entity " + to + " hotbar." + slot + " with ") + id + data + " " + count(m);
+        if (kind == Kind.MODERN) return (slot < 0 ? "give " + to + " " : replace) + id + data + " " + count(m);
         boolean text = m.get("id") instanceof String;
         if (!text && !data.isEmpty()) throw new Problem("In this version /give cannot set names or enchantments", "В этой версии /give не умеет задавать имя и зачарования");
         if (kind == Kind.OLD) {
             if (damage != 0) throw new Problem("In this version /give cannot set damage or variant", "В этой версии /give не умеет задавать прочность и вариант");
             return "give " + to + " " + id + " " + count(m);
         }
-        return (slot < 0 || !text ? "give " + to : "replaceitem entity " + to + " slot.hotbar." + slot) + " " + id + " " + count(m) + " " + damage + (data.isEmpty() ? "" : " " + data);
+        return (slot < 0 || !text ? "give " + to + " " : replace) + id + " " + count(m) + " " + damage + (data.isEmpty() ? "" : " " + data);
     }
 
     /**
