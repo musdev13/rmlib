@@ -34,6 +34,7 @@ import org.objectweb.asm.Type;
  * - names: the parameterless String method that answers "item.*" or "tile.*";
  * - pictures: the method of int or stack parameters whose whole body returns one field;
  * - language: a singleton with a Map that has the key of stone.
+ * Alpha builds its recipe list only when a crafting grid is first opened; see {@link #wake}.
  * Everything is read; the only objects made are item stacks and one Alpha furnace, which the game never sees.
  */
 final class Live {
@@ -200,6 +201,7 @@ final class Live {
     /** Up to 1.11: everything from the running game. */
     void read(Book book, Map<?, ?> now, Map<String, String> english) throws Exception {
         List<Object> list = recipeList();
+        if (list == null && wake()) list = recipeList();
         if (list == null) throw new NotYet();
         findStack(list);
         final List<Object[]> parsed = new ArrayList<>();
@@ -240,6 +242,71 @@ final class Live {
             });
         }
         describe(book, samples, now, english);
+    }
+
+    /**
+     * Lets the game build its recipe list now instead of at the first crafting grid, with the game's own initialiser on
+     * the game's own thread. Only done when every class whose fields that code reads is in use already, so that nothing
+     * is started in another order than usual. The class is the one with an own instance and a List as its only fields,
+     * whose constructor makes 20 or more objects of one kind.
+     */
+    private boolean wake() throws Exception {
+        if (uninitialised == null || classes.isEmpty()) return false;
+        final ClassLoader from = loader();
+        String some = classes.get(0).getName().replace('.', '/') + ".class";
+        java.net.URL url = from.getResource(some);
+        if (url == null || !(url.openConnection() instanceof java.net.JarURLConnection)) return false;
+        java.net.JarURLConnection c = (java.net.JarURLConnection) url.openConnection();
+        c.setUseCaches(false);
+        try (java.util.jar.JarFile jar = c.getJarFile()) {
+            for (java.util.jar.JarEntry e : Collections.list(jar.entries())) {
+                String n = e.getName();
+                if (!n.endsWith(".class") || n.indexOf('/') >= 0 && !n.startsWith("net/minecraft/")) continue;
+                final Set<String> owners = new java.util.TreeSet<>();
+                try (InputStream in = jar.getInputStream(e)) {
+                    if (!buildsRecipes(new ClassReader(in), owners)) continue;
+                }
+                final String name = n.substring(0, n.length() - 6).replace('/', '.');
+                return game.run(() -> {
+                    for (String o : owners) {
+                        Class<?> k = Class.forName(o.replace('/', '.'), false, from);
+                        if ((Boolean) uninitialised.invoke(unsafe, k)) {
+                            Hooks.debug("recipes: " + name + " waits for " + o);
+                            return false;
+                        }
+                    }
+                    Class<?> k = Class.forName(name, true, from);
+                    for (Field f : fields(k)) if (Modifier.isStatic(f.getModifiers()) && f.getType() == k) singletons.put(k, f);
+                    Hooks.debug("recipes: " + name + " started");
+                    return true;
+                });
+            }
+        }
+        return false;
+    }
+
+    private static boolean buildsRecipes(final ClassReader r, final Set<String> owners) {
+        final String self = "L" + r.getClassName() + ";";
+        final int[] seen = new int[4];
+        final Map<String, Integer> made = new HashMap<>();
+        r.accept(new ClassVisitor(Opcodes.ASM9) {
+            @Override public org.objectweb.asm.FieldVisitor visitField(int access, String name, String desc, String sig, Object value) {
+                boolean isStatic = (access & Opcodes.ACC_STATIC) != 0;
+                seen[isStatic && desc.equals(self) ? 0 : !isStatic && desc.equals("Ljava/util/List;") ? 1 : 2]++;
+                return null;
+            }
+
+            @Override public MethodVisitor visitMethod(int access, String name, String desc, String sig, String[] ex) {
+                if (!name.equals("<init>")) return null;
+                return new MethodVisitor(Opcodes.ASM9) {
+                    @Override public void visitTypeInsn(int op, String t) { if (op == Opcodes.NEW && !t.startsWith("java/")) made.merge(t, 1, Integer::sum); }
+                    @Override public void visitFieldInsn(int op, String owner, String n, String d) { if (op == Opcodes.GETSTATIC && !owner.startsWith("java/")) owners.add(owner); }
+                };
+            }
+        }, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+        if (seen[0] != 1 || seen[1] != 1 || seen[2] != 0) return false;
+        for (int n : made.values()) if (n >= 20) return true;
+        return false;
     }
 
     private List<Object> recipeList() throws Exception {
@@ -334,7 +401,9 @@ final class Live {
             }
             for (Constructor<?> k : stack.getDeclaredConstructors()) {
                 Class<?>[] p = k.getParameterTypes();
-                if (p.length == 3 && p[1] == int.class && p[2] == int.class && p[0] != item && isGame(p[0])) block = p[0];
+                if (p.length == 0 || !isGame(p[0]) || p[0] == item) continue;
+                // Up to 1.6 the block class lists its blocks; Alpha has no constructor (block, count, damage).
+                if (table(p[0]) != null || block == null && p.length == 3 && p[1] == int.class && p[2] == int.class) block = p[0];
             }
             if (item == null) throw new IOException("the item class was not found");
             if (block != null) blocks = table(block);
