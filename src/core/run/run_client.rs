@@ -40,11 +40,6 @@ pub async fn run_client_with(
         musutils::types::Status::Task.as_colored_str()
     );
     let game = spawn_client_to(opts, extras, Output::Printed).await?;
-    let _ = writeln!(
-        std::io::stdout(),
-        "{}: instance started successfully! Press Ctrl+C to exit.",
-        musutils::types::Status::Ok.as_colored_str()
-    );
     let status = game.wait().await?;
     let _ = tokio::time::timeout(DRAIN_TIMEOUT, game.next_line()).await;
     let _ = writeln!(
