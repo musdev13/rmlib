@@ -14,7 +14,7 @@
 
 - fetching and parsing the Mojang version manifest;
 - downloading the client JAR, libraries, and assets, with SHA-1 verification;
-- installing and managing mod loaders (Fabric, Quilt, NeoForge);
+- installing and managing mod loaders (Fabric, Quilt, NeoForge, Forge);
 - assembling the JVM command line — classpath, native libraries, game arguments, auth placeholders;
 - launching the game;
 - optional Ely.by integration (authentication, `authlib-injector` patch, beta skin proxy).
@@ -54,10 +54,10 @@ See [Installation](pages/getting-started/installation.md) for details, and [Feat
 ## Where to go next
 
 - **[Installation](pages/getting-started/installation.md)** — how to add `rmlib` and pick features.
-- **[Features](pages/getting-started/features.md)** — `core`, `ely`, `fabric`, `quilt`, `neoforge`, `ffi`.
+- **[Features](pages/getting-started/features.md)** — `core`, `ely`, `fabric`, `quilt`, `neoforge`, `forge`, `ffi`.
 - **[Core API](pages/lib.md)** — `VERSION`, `NAME`, `available_modules()`, and other crate-root items.
 - **[Core module](pages/core/config.md)** — configuration, version fetching, installation, launch.
-- **[Extra modules](pages/extra/ely.md)** — Ely.by, Fabric, Quilt, NeoForge.
+- **[Extra modules](pages/extra/ely.md)** — Ely.by, Fabric, Quilt, NeoForge, Forge.
 - **[FFI](pages/ffi/index.md)** — C ABI for using `librmlib.so` from other languages.
 
 ## Requirements

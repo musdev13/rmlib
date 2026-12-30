@@ -199,19 +199,6 @@ mod linux {
     }
 }
 
-/// AES-256-GCM as used on Windows: a 12-byte nonce, then the ciphertext with its tag.
-#[cfg(any(windows, test))]
-fn decrypt_gcm(key: &[u8], data: &[u8]) -> Option<Vec<u8>> {
-    use aes_gcm::aead::{Aead, KeyInit};
-
-    let (nonce, ciphertext) = data.split_at_checked(12)?;
-    let nonce: [u8; 12] = nonce.try_into().ok()?;
-    aes_gcm::Aes256Gcm::new_from_slice(key)
-        .ok()?
-        .decrypt(&nonce.into(), ciphertext)
-        .ok()
-}
-
 #[cfg(windows)]
 async fn decrypt(
     _browser: Browser,
@@ -220,13 +207,15 @@ async fn decrypt(
 ) -> Result<Vec<u8>, ElySkinsError> {
     use base64::Engine;
 
+    use crate::core::secret::{dpapi, gcm};
+
     if encrypted.starts_with(b"v20") {
         return Err(manual(
             "this browser version locks its cookies to itself (app-bound encryption)",
         ));
     }
     let Some(data) = encrypted.strip_prefix(b"v10") else {
-        return dpapi(encrypted); // Before Chrome 80.
+        return dpapi::unprotect(encrypted).ok_or_else(undecryptable); // Before Chrome 80.
     };
     let state = profile.parent().unwrap_or(profile).join("Local State");
     let state: serde_json::Value = serde_json::from_slice(&std::fs::read(state)?)?;
@@ -234,45 +223,10 @@ async fn decrypt(
         .as_str()
         .and_then(|key| base64::engine::general_purpose::STANDARD.decode(key).ok())
         .ok_or_else(undecryptable)?;
-    let key = dpapi(key.strip_prefix(b"DPAPI").ok_or_else(undecryptable)?)?;
-    decrypt_gcm(&key, data).ok_or_else(undecryptable)
-}
-
-/// Decrypt data protected for the current Windows user.
-#[cfg(windows)]
-fn dpapi(data: &[u8]) -> Result<Vec<u8>, ElySkinsError> {
-    use windows_sys::Win32::Foundation::LocalFree;
-    use windows_sys::Win32::Security::Cryptography::{
-        CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptUnprotectData,
-    };
-
-    let input = CRYPT_INTEGER_BLOB {
-        cbData: u32::try_from(data.len()).map_err(|_| undecryptable())?,
-        pbData: data.as_ptr().cast_mut(),
-    };
-    let mut output = CRYPT_INTEGER_BLOB {
-        cbData: 0,
-        pbData: std::ptr::null_mut(),
-    };
-    // SAFETY: `input` points to `data`, which outlives the call and is not written to.
-    // On success `output` is a LocalAlloc buffer of `cbData` bytes, copied and then freed.
-    unsafe {
-        let ok = CryptUnprotectData(
-            &input,
-            std::ptr::null_mut(),
-            std::ptr::null(),
-            std::ptr::null(),
-            std::ptr::null(),
-            CRYPTPROTECT_UI_FORBIDDEN,
-            &mut output,
-        );
-        if ok == 0 || output.pbData.is_null() {
-            return Err(undecryptable());
-        }
-        let plain = std::slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec();
-        LocalFree(output.pbData.cast());
-        Ok(plain)
-    }
+    key.strip_prefix(b"DPAPI")
+        .and_then(dpapi::unprotect)
+        .and_then(|key| gcm::decrypt(&key, data))
+        .ok_or_else(undecryptable)
 }
 
 #[cfg(not(any(target_os = "linux", windows)))]
@@ -287,22 +241,6 @@ async fn decrypt(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn gcm_round_trip_and_wrong_key() {
-        use aes_gcm::aead::{Aead, KeyInit};
-        let nonce = [7u8; 12];
-        let mut data = nonce.to_vec();
-        data.extend(
-            aes_gcm::Aes256Gcm::new_from_slice(&[1; 32])
-                .unwrap()
-                .encrypt(&nonce.into(), b"value".as_slice())
-                .unwrap(),
-        );
-        assert_eq!(decrypt_gcm(&[1; 32], &data).unwrap(), b"value");
-        assert!(decrypt_gcm(&[2; 32], &data).is_none());
-        assert!(decrypt_gcm(&[1; 32], b"short").is_none());
-    }
 
     #[test]
     fn host_hash_must_match() {

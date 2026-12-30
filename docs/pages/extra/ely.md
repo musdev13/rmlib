@@ -29,6 +29,8 @@ pub struct AuthResult {
     pub client_token: String,
     pub profile_id: String,
     pub profile_name: String,
+    pub refresh_token: Option<String>, // browser login only
+    pub expires_in: Option<u64>,       // seconds
 }
 ```
 
@@ -212,7 +214,7 @@ Reading the catalogue is anonymous. Account operations need an `ElySession`: the
 |---|---|
 | `ElySession::parse(text)` | Accepts `KEY`, `identity=KEY`, a whole `Cookie` header, or a request to the site copied from the developer tools of a browser (as cURL or for PowerShell). |
 | `resolve_session(explicit, auth_dir)` | The explicit key, then the `ELY_COOKIE` environment variable, then the saved session. |
-| `save_session_at` / `load_session_at` / `delete_session_at` | `<auth_path>/ely-site.json`, mode `0600` on Unix. `None` uses `auth_path` from the config. |
+| `save_session_at` / `load_session_at` / `delete_session_at` | `<auth_path>/ely-site.json`, [encrypted](../core/secret.md) where the system allows it, mode `0600` on Unix. `None` uses `auth_path` from the config. |
 | `browser::import_session(browser, profile)` | Reads the cookie from an installed browser. Neither verifies nor saves it. |
 
 Browser support:
@@ -235,12 +237,20 @@ Current Chrome versions on Windows lock cookies to the browser itself (`v20`, ap
 | `site_accounts_at(auth_dir)` | `SiteAccounts`: `names`, the `current` one, and `links` from the name of a game profile to that of a site account |
 | `add_site_at(auth_dir, name, session)` | Saves the session under the user name on the site and makes it current. The same name gets the new key |
 | `site_session_at(auth_dir, name)` | The session of a saved account, for `ElySkins::new` |
+| `site_id_at(auth_dir, name)` | Its number, as in `https://ely.by/u<number>`, if it was kept. A page by user name, `https://ely.by/<name>`, can belong to somebody else |
+| `remember_site_id_at(auth_dir, name, id)` | Keeps the `id` that `whoami` gave. A new key for the same name forgets it |
 | `select_site_at(auth_dir, name)` | Makes it current |
 | `link_site_at(auth_dir, profile, name)` | Links a game profile to a site account; `None` takes the link away. Needs the feature `profiles` |
 | `forget_site_at(auth_dir, name)` | Removes it. If it was current, the first of the others becomes so |
 | `name_current_site_at(auth_dir, name)` | Gives the current account its user name if it was saved without one; `is_unnamed_site(name)` tells such a placeholder |
 
 `save_session_at` changes only the current session, and `delete_session_at` leaves the other accounts and makes none of them current.
+
+A file that is damaged or was [encrypted by another user or computer](../core/secret.md#files-that-cannot-be-read) is `ElySkinsError::Unreadable` and does not prevent signing in or out:
+
+- Without `ely-site.json` no account is current; choosing one or signing in writes it anew. `delete_session_at` removes it, and with it the saved account if there is only one: with several it is not known which was current.
+- `add_site_at` renames an unreadable `ely-sites.json` to `ely-sites.unreadable.json` and starts a new list, because the old one holds the other accounts and the links. Rename it back when it can be read again. `delete_session_at` leaves it as it is.
+- While the password store with their key is closed, `add_site_at` and `select_site_at` fail and change nothing: the files are whole. `delete_session_at` removes `ely-site.json` all the same.
 
 ### `ElySkins`
 
@@ -354,3 +364,9 @@ When both `LaunchOptions.ely` and `LaunchOptions.betafix` are true, `spawn_clien
 `login_with_browser` uses Ely.by's OAuth device-code flow with the public `ELY_CLIENT_ID` constant (`rml`), registered for this launcher. The caller receives the verification URL and user code through a callback, opens the URL for the user, and the library polls until authorization completes or expires. The returned `AuthResult.access_token` is the Minecraft session token. No Ely.by password passes through the launcher.
 
 Applications that manage configuration themselves can call `login_with_browser_with_client_id(client_id, callback)` to pass the registered client ID directly. Ely.by does not document the device-code flow publicly; its device and token endpoints still require a valid registered client ID.
+
+The browser login also returns a `refresh_token` and `expires_in`; save it with `Profile::from_ely` to have it [renewed](profiles.md#renewing-logins). `ElyDeviceCode::verification_uri_complete`, when given, has the code filled in.
+
+## Site sign-in
+
+`skins::connect_site_at(auth_dir, profile_name, open)` (features `ely` and `profiles`) saves the site account of a saved Ely.by profile and links the two. It takes the session from Firefox or Floorp; if there is none, `open` must show `SITE_LOGIN_URL` in the browser, and it waits up to a minute. Chrome and Chromium are read once, as that may ask for the keyring password. A session of another account is not saved.

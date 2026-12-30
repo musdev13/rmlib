@@ -1,7 +1,9 @@
 use std::path::PathBuf;
 
 use super::record::Record;
-use crate::extra::instances::{PackInfo, SnapshotEvent};
+#[cfg(feature = "curseforge")]
+use crate::extra::curseforge::{BlockedFile, CurseForge};
+use crate::extra::instances::{PackInfo, Skipped, SnapshotEvent};
 use crate::extra::modrinth::MrpackFile;
 use crate::extra::profiles::InstanceConfig;
 #[cfg(feature = "resman-worlds")]
@@ -15,6 +17,12 @@ pub struct PackUpdateOptions {
     /// Paths of [`PackPlan::kept`] to take from the pack all the same.
     pub take: Vec<String>,
     pub backup_worlds: bool,
+    /// Needed for a modpack of CurseForge.
+    #[cfg(feature = "curseforge")]
+    pub curseforge: Option<CurseForge>,
+    /// Where to look for files that only a browser may download.
+    #[cfg(feature = "curseforge")]
+    pub downloads: Option<PathBuf>,
 }
 
 impl Default for PackUpdateOptions {
@@ -23,6 +31,10 @@ impl Default for PackUpdateOptions {
             skip: None,
             take: Vec::new(),
             backup_worlds: true,
+            #[cfg(feature = "curseforge")]
+            curseforge: None,
+            #[cfg(feature = "curseforge")]
+            downloads: None,
         }
     }
 }
@@ -34,6 +46,12 @@ pub struct PackRepairOptions {
     pub archive: Option<PathBuf>,
     /// Empty means all that are missing.
     pub files: Vec<String>,
+    /// Needed for the files of a modpack of CurseForge.
+    #[cfg(feature = "curseforge")]
+    pub curseforge: Option<CurseForge>,
+    /// Where to look for files that only a browser may download.
+    #[cfg(feature = "curseforge")]
+    pub downloads: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,6 +72,12 @@ pub enum KeptReason {
     NeedsArchive,
     /// Its folder is a symbolic link, which is never written through.
     Linked,
+    /// It is on CurseForge, and its author lets only a browser download it.
+    BrowserOnly,
+    /// It is on CurseForge, which was not asked: there was no API key.
+    NeedsKey,
+    /// CurseForge does not have it any more.
+    Gone,
 }
 
 impl KeptReason {
@@ -64,8 +88,11 @@ impl KeptReason {
             KeptReason::Deleted => "deleted from the instance",
             KeptReason::Occupied => "another file has this name",
             KeptReason::Differs => "differs from the pack",
-            KeptReason::NeedsArchive => "missing, needs the .mrpack file",
+            KeptReason::NeedsArchive => "missing, needs the .mrpack or .zip file",
             KeptReason::Linked => "in a folder that is a symbolic link",
+            KeptReason::BrowserOnly => "missing, only a browser may download it",
+            KeptReason::NeedsKey => "missing, needs an API key of CurseForge",
+            KeptReason::Gone => "missing, not on CurseForge any more",
         }
     }
 }
@@ -114,7 +141,15 @@ pub struct PackStep {
 #[derive(Debug, Clone)]
 pub(super) enum Source {
     Download(MrpackFile),
-    Archive { path: String, sha1: String },
+    Archive {
+        path: String,
+        sha1: String,
+    },
+    /// On this computer, outside the pack.
+    Here {
+        from: PathBuf,
+        sha1: String,
+    },
 }
 
 /// Files to remove and the one that takes their place.
@@ -142,6 +177,14 @@ pub struct PackPlan {
     pub replaced: Vec<ReplacedFile>,
     /// Bytes, as far as the pack tells.
     pub download: u64,
+    /// Files that only a browser may download. A repair looks for them again.
+    #[cfg(feature = "curseforge")]
+    pub blocked: Vec<BlockedFile>,
+    /// Files of the pack that cannot be had or have no place in an instance.
+    pub left_out: Vec<Skipped>,
+    pub(super) repair: bool,
+    #[cfg(feature = "curseforge")]
+    pub(super) curseforge: Option<CurseForge>,
     pub(super) actions: Vec<Action>,
     pub(super) archive: Option<PathBuf>,
     /// `rml-pack.json` when the plan was made.

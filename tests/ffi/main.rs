@@ -8,6 +8,8 @@ mod auth;
 mod config;
 #[cfg(feature = "ely")]
 mod ely_skins;
+#[cfg(feature = "forge")]
+mod forge;
 mod game;
 mod java;
 mod lib_info;

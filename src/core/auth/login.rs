@@ -1,19 +1,25 @@
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use musutils::types::Status;
 
 use super::dto::{DeviceCode, DeviceCodeResponse, MsTokens, TokenErrorResponse, TokenResponse};
 use super::error::AuthError;
 use super::store::save_tokens_at;
+use crate::core::terminal::sanitize;
 
 const DEVICE_CODE_URL: &str = "https://login.live.com/oauth20_connect.srf";
 const TOKEN_URL: &str = "https://login.live.com/oauth20_token.srf";
 const SCOPE: &str = "XboxLive.signin offline_access";
+const DEFAULT_CODE_SECS: u64 = 15 * 60;
 
 pub async fn request_device_code() -> Result<DeviceCode, AuthError> {
+    request_device_code_from(DEVICE_CODE_URL).await
+}
+
+pub(super) async fn request_device_code_from(url: &str) -> Result<DeviceCode, AuthError> {
     let response: DeviceCodeResponse = musutils::http::client()
-        .post(DEVICE_CODE_URL)
+        .post(url)
         .form(&[
             ("client_id", crate::CLIENT_ID),
             ("scope", SCOPE),
@@ -30,6 +36,7 @@ pub async fn request_device_code() -> Result<DeviceCode, AuthError> {
         user_code: response.user_code,
         verification_uri: response.verification_uri,
         interval: response.interval.unwrap_or(5).max(1),
+        expires_in: response.expires_in,
     })
 }
 
@@ -37,24 +44,45 @@ pub async fn poll_device_code(
     dir: Option<&Path>,
     device: &DeviceCode,
 ) -> Result<MsTokens, AuthError> {
+    poll_device_code_at(TOKEN_URL, dir, device).await
+}
+
+pub(super) async fn poll_device_code_at(
+    url: &str,
+    dir: Option<&Path>,
+    device: &DeviceCode,
+) -> Result<MsTokens, AuthError> {
     let client = musutils::http::client();
     let mut interval = device.interval.max(1);
+    let started = Instant::now();
+    let lifetime = Duration::from_secs(device.expires_in.unwrap_or(DEFAULT_CODE_SECS));
 
     loop {
         tokio::time::sleep(Duration::from_secs(interval)).await;
+        // The server says so too, but it may be out of reach
+        if started.elapsed() >= lifetime {
+            return Err(AuthError::DeviceCodeExpired);
+        }
 
         let response = client
-            .post(TOKEN_URL)
+            .post(url)
             .form(&[
                 ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
                 ("client_id", crate::CLIENT_ID),
                 ("device_code", &device.device_code),
             ])
             .send()
-            .await?;
+            .await;
 
+        // Without an answer the user can still enter the code: ask again
+        let Ok(response) = response else { continue };
         let status = response.status();
-        let text = response.text().await?;
+        if status.is_server_error() {
+            continue;
+        }
+        let Ok(text) = response.text().await else {
+            continue;
+        };
 
         if status.is_success() {
             let tokens: TokenResponse = serde_json::from_str(&text)?;
@@ -95,8 +123,8 @@ pub async fn login_at(dir: Option<&Path>) -> Result<MsTokens, AuthError> {
     eprintln!(
         "{}: open {} and enter code {}",
         Status::Note.as_colored_str(),
-        device.verification_uri,
-        device.user_code
+        sanitize(&device.verification_uri),
+        sanitize(&device.user_code)
     );
     poll_device_code(dir, &device).await
 }

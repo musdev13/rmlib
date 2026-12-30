@@ -1,5 +1,8 @@
 use std::fmt;
+use std::path::PathBuf;
 
+#[cfg(feature = "curseforge")]
+use crate::extra::curseforge::{BlockedFile, CurseForge};
 use crate::extra::instances::SnapshotEvent;
 use crate::extra::modrinth::VersionType;
 
@@ -58,6 +61,12 @@ pub struct UpgradeOptions {
     pub channel: VersionType,
     /// File names in the folder of `kind`, with or without `.disabled`; empty means all.
     pub files: Vec<String>,
+    /// To ask CurseForge about the files that Modrinth does not know.
+    #[cfg(feature = "curseforge")]
+    pub curseforge: Option<CurseForge>,
+    /// Where to look for files that only a browser may download.
+    #[cfg(feature = "curseforge")]
+    pub downloads: Option<PathBuf>,
 }
 
 impl Default for UpgradeOptions {
@@ -66,7 +75,37 @@ impl Default for UpgradeOptions {
             kind: UpgradeKind::Mods,
             channel: VersionType::Release,
             files: Vec::new(),
+            #[cfg(feature = "curseforge")]
+            curseforge: None,
+            #[cfg(feature = "curseforge")]
+            downloads: None,
         }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ModSource {
+    #[default]
+    Modrinth,
+    CurseForge,
+}
+
+impl ModSource {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ModSource::Modrinth => "modrinth",
+            ModSource::CurseForge => "curseforge",
+        }
+    }
+}
+
+impl fmt::Display for ModSource {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            ModSource::Modrinth => "Modrinth",
+            ModSource::CurseForge => "CurseForge",
+        })
     }
 }
 
@@ -75,8 +114,11 @@ impl Default for UpgradeOptions {
 pub(crate) struct Download {
     pub url: String,
     pub sha1: String,
-    pub sha512: String,
+    /// CurseForge does not tell it.
+    pub sha512: Option<String>,
     pub size: u64,
+    /// The player has downloaded it already.
+    pub here: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone)]
@@ -89,6 +131,7 @@ pub struct ModUpgrade {
     pub project_id: String,
     pub from_version: String,
     pub to_version: String,
+    pub source: ModSource,
     pub(crate) old_sha1: String,
     pub(crate) download: Download,
 }
@@ -101,6 +144,7 @@ pub struct NewMod {
     pub project_id: String,
     pub version: String,
     pub needed_by: String,
+    pub source: ModSource,
     pub(crate) download: Download,
 }
 
@@ -163,6 +207,8 @@ pub enum Problem {
     },
     /// A required dependency is installed but disabled.
     DisabledDependency { file: String, dependency: String },
+    /// The mod is installed already as `other`. Only known once the files are downloaded.
+    SameMod { file: String, other: String },
 }
 
 impl fmt::Display for Problem {
@@ -200,6 +246,9 @@ impl fmt::Display for Problem {
             Problem::DisabledDependency { file, dependency } => {
                 write!(f, "{file} requires {dependency}, which is disabled")
             }
+            Problem::SameMod { file, other } => {
+                write!(f, "{file} is the same mod as {other}, which is installed")
+            }
         }
     }
 }
@@ -217,13 +266,22 @@ pub struct UpgradePlan {
     pub loader: String,
     pub upgrades: Vec<ModUpgrade>,
     pub added: Vec<NewMod>,
-    /// Files Modrinth does not know; they are left alone.
+    /// Files no asked site knows; they are left alone.
     pub unknown: Vec<String>,
     pub up_to_date: Vec<String>,
     /// Other files left as they are, and why.
     pub skipped: Vec<SkippedMod>,
     pub other_loaders: Vec<OtherLoaderDependency>,
     pub problems: Vec<Problem>,
+    /// Files of CurseForge that only a browser may download.
+    #[cfg(feature = "curseforge")]
+    pub blocked: Vec<BlockedFile>,
+    /// Whether CurseForge was asked about what Modrinth does not know.
+    pub asked_curseforge: bool,
+    /// Why it gave no answer. The rest of the plan is as without it.
+    pub curseforge_error: Option<String>,
+    #[cfg(feature = "curseforge")]
+    pub(crate) curseforge: Option<CurseForge>,
     /// The directory of the server it was made for; `None` for an instance.
     pub(crate) server: Option<std::path::PathBuf>,
 }

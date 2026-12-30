@@ -45,6 +45,8 @@ fn message(line: &str) -> Option<&str> {
         let (time, rest) = rest.split_once(' ')?;
         let dated = date.len() == 10 && date.bytes().all(|b| b.is_ascii_digit() || b == b'-');
         let (_, text) = rest.strip_prefix('[')?.split_once("] ")?;
+        // Forge for 1.6 adds the name of the logger
+        let text = text.strip_prefix("[Minecraft-Server] ").unwrap_or(text);
         return (dated && is_time(time)).then_some(text);
     }
     let mut rest = line;
@@ -222,7 +224,7 @@ mod tests {
         }
     }
 
-    // Written by real servers: Paper, Folia, Purpur, Fabric, Quilt and NeoForge
+    // Written by real servers: Paper, Folia, Purpur, Fabric, Quilt, NeoForge and Forge
     #[test]
     fn lines_of_other_cores() {
         for (line, expected) in [
@@ -263,6 +265,23 @@ mod tests {
             (
                 "[14:55:56 INFO]: Steve lost connection: Disconnected",
                 Some(Event::Left("Steve".into())),
+            ),
+            (
+                "[13:22:39] [Server thread/INFO]: Saved the world§r",
+                Some(Event::Saved),
+            ),
+            // Forge for 1.6
+            (
+                "2026-12-27 06:26:21 [INFO] [Minecraft-Server] Done (3.2s)! For help, type \"help\" or \"?\"",
+                Some(Event::Ready),
+            ),
+            (
+                "2026-12-27 06:26:21 [INFO] [Minecraft-Server] CONSOLE: Saved the world",
+                Some(Event::Saved),
+            ),
+            (
+                "2026-12-27 06:26:21 [INFO] [Minecraft-Server] <Steve> Saved the world",
+                None,
             ),
             // A plugin says so of something of its own
             ("[14:55:56 INFO]: [Maps] Saved the game", None),

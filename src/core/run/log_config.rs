@@ -1,16 +1,14 @@
-use serde_json::Value;
-
-use crate::core::log4j::log_config;
-use crate::core::run::LaunchOptions;
+use crate::core::log4j::Protection;
 use crate::core::run::launch_files::load_launch;
 use crate::core::run::prepare_paths::LaunchPaths;
+use crate::core::run::{LaunchOptions, VersionData};
 use crate::core::version::install::{cached, sha1_file};
 
 /// Downloads the file that closes Log4Shell in 1.7 to 1.16.5, unless it is there. Only
 /// [`build_argv`](super::build_argv) and `build_command` need this call before them.
 pub async fn prepare_log_config(opts: &LaunchOptions) -> Result<(), String> {
     let (paths, version) = load_launch(opts, true)?;
-    let Some(config) = log_config(&version.version_json, Some(&paths.libs)) else {
+    let Some(Protection::File(config)) = Protection::of_launch(&version, &paths.libs) else {
         return Ok(());
     };
     let path = config.path(&paths.assets);
@@ -29,12 +27,12 @@ pub async fn prepare_log_config(opts: &LaunchOptions) -> Result<(), String> {
 #[cfg(feature = "instances")]
 pub(crate) fn require_log_config(opts: &LaunchOptions) -> Result<(), String> {
     let (paths, version) = load_launch(opts, true)?;
-    check_log_config(&version.version_json, &paths)
+    check_log_config(&version, &paths)
 }
 
 /// Log4j only warns about a file it cannot read, and the game would start unprotected.
-pub(crate) fn check_log_config(version_json: &Value, paths: &LaunchPaths) -> Result<(), String> {
-    let Some(config) = log_config(version_json, Some(&paths.libs)) else {
+pub(crate) fn check_log_config(version: &VersionData, paths: &LaunchPaths) -> Result<(), String> {
+    let Some(Protection::File(config)) = Protection::of_launch(version, &paths.libs) else {
         return Ok(());
     };
     let file = config.path(&paths.assets);

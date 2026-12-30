@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+use crate::core::run::VersionData;
 use crate::core::types::build_maven_path;
 
 /// A file of Mojang for servers. Those for clients are not used: their console
@@ -107,6 +108,18 @@ impl Protection {
             7..=9 => Some(Self::File(&LITERAL)),
             10..=14 => Some(Self::Property),
             _ => None,
+        }
+    }
+
+    /// The Log4j of a loader comes before that of the game in the classpath.
+    pub(crate) fn of_launch(version: &VersionData, libs: &Path) -> Option<Self> {
+        let loader = version.modloader_json.as_ref().filter(|json| {
+            let mut libraries = json["libraries"].as_array().into_iter().flatten();
+            libraries.any(|l| log4j_minor(l).is_some() && is_there(l, &version.loader_libs_path))
+        });
+        match loader {
+            Some(json) => Self::of(json, Some(&version.loader_libs_path)),
+            None => Self::of(&version.version_json, Some(libs)),
         }
     }
 

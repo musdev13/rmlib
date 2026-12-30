@@ -433,7 +433,8 @@ fn starts_answers_and_stops() {
     let started = std::fs::read_to_string(home.path("starts")).unwrap();
     assert_eq!(
         started,
-        "-Xmx1G -Dlog4j2.formatMsgNoLookups=true -Da=b c -jar server.jar nogui\n"
+        "-Xmx1G -Dlog4j2.formatMsgNoLookups=true -Dfile.encoding=UTF-8 -Dstdin.encoding=UTF-8 \
+         -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 -Da=b c -jar server.jar nogui\n"
     );
     let log = std::fs::read_to_string(home.server().console_log()).unwrap();
     assert!(log.contains("Done (") && log.contains("Stopping the server"));

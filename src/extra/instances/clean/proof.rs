@@ -168,6 +168,11 @@ pub(super) fn profile(profile: &Profile) -> bool {
     // The name the loader itself gives the profile
     let named = match profile.loader {
         loader @ ("fabric" | "quilt") => id == format!("{loader}-loader-{release}-{minecraft}"),
+        // `1.6.4-Forge9.11.1.1345`, `1.20.1-forge-47.4.32`
+        "forge" => id
+            .strip_prefix(&format!("{minecraft}-"))
+            .and_then(|rest| rest.strip_prefix(['f', 'F'])?.strip_prefix("orge"))
+            .is_some_and(|rest| rest.contains(release.as_str())),
         _ => {
             id == format!("neoforge-{release}")
                 || release
@@ -213,13 +218,16 @@ pub(super) fn runtime(dir: &Path) -> bool {
         .any(|file| dir.join(file).is_file())
 }
 
-/// The temporary directory in which the NeoForge installer runs.
+/// The temporary directory in which the NeoForge or Forge installer runs.
 pub(super) fn installer(dir: &Path) -> bool {
     name(dir).strip_prefix(".tmp").is_some_and(|random| {
         random.len() == 6 && random.bytes().all(|b| b.is_ascii_alphanumeric())
     }) && (dir.join("fakemc").is_dir()
         || entries(dir).iter().any(|(path, _)| {
-            name(path).starts_with("neoforge-") && name(path).ends_with("-installer.jar")
+            ["neoforge-", "forge-"]
+                .iter()
+                .any(|loader| name(path).starts_with(loader))
+                && name(path).ends_with("-installer.jar")
         }))
 }
 

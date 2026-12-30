@@ -54,4 +54,5 @@ jobs:
           files: |
             rmlib/target/release/librmlib.so
             rmlib/rmlib.h
+            rmlib/ingame/prebuilt/rml-ingame.jar
           generate_release_notes: true

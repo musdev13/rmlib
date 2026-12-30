@@ -14,7 +14,12 @@ pub use crate::core::download::DownloadBytes;
 pub use download_client_jar::download_client_jar;
 pub use download_libraries::download_libraries;
 pub(crate) use download_libraries::download_libraries_reporting;
-#[cfg(any(feature = "fabric", feature = "quilt", feature = "server"))]
+#[cfg(any(
+    feature = "fabric",
+    feature = "quilt",
+    feature = "forge",
+    feature = "server"
+))]
 pub(crate) use download_libraries::download_loader_libraries;
 pub use extract_native_libraries::{extract_native_libraries, extract_version_natives};
 pub use install::{install, install_with, install_with_cancel};

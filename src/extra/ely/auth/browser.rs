@@ -4,9 +4,10 @@ use super::dto::AuthResult;
 use serde::{Deserialize, Serialize};
 
 const DEVICE_URL: &str = "https://account.ely.by/api/oauth2/v1/devicecode";
-const TOKEN_URL: &str = "https://account.ely.by/api/oauth2/v1/token";
+pub(super) const TOKEN_URL: &str = "https://account.ely.by/api/oauth2/v1/token";
 const PROFILE_URL: &str = "https://account.ely.by/api/mojang/services/minecraft/profile";
-const SCOPE: &str = "account_info minecraft_server_session";
+// `offline_access` gets a refresh token
+pub(super) const SCOPE: &str = "account_info minecraft_server_session offline_access";
 /// Public OAuth client registered for the rml launcher. This identifier is not a secret.
 pub const ELY_CLIENT_ID: &str = "rml";
 
@@ -15,12 +16,19 @@ pub struct ElyDeviceCode {
     pub device_code: String,
     pub user_code: String,
     pub verification_uri: String,
+    /// The same page with the code already filled in.
+    #[serde(default)]
+    pub verification_uri_complete: Option<String>,
     pub interval: u64,
     pub expires_in: u64,
 }
 #[derive(Deserialize)]
 struct Token {
     access_token: String,
+    #[serde(default)]
+    refresh_token: Option<String>,
+    #[serde(default, deserialize_with = "super::dto::lifetime")]
+    expires_in: Option<u64>,
 }
 #[derive(Deserialize)]
 struct Profile {
@@ -109,6 +117,8 @@ where
         client_token: crate::CLIENT_TOKEN.to_string(),
         profile_id: profile.id,
         profile_name: profile.name,
+        refresh_token: token.refresh_token,
+        expires_in: token.expires_in,
     })
 }
 

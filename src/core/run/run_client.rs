@@ -1,12 +1,18 @@
+use std::io::Write;
 use std::process::ExitStatus;
 
 use crate::core::run::GameStream;
-use crate::core::run::game_handle::spawn_client_with;
+use crate::core::run::game_handle::{Output, spawn_client_to, spawn_client_with};
 use crate::core::run::launch_files::load_launch;
 use crate::core::run::log_config::prepare_log_config;
 use crate::core::run::{LaunchExtras, LaunchOptions, build_argv_with};
+use crate::core::terminal::sanitize;
 use std::path::Path;
+use std::time::Duration;
 use tokio::io::AsyncWriteExt;
+
+// A process started by the game can hold the output open after the game is gone
+const DRAIN_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub(crate) fn resolve_java_executable<'a>(custom: Option<&'a str>, fallback: &'a str) -> &'a str {
     match custom {
@@ -20,6 +26,7 @@ pub async fn run_client(opts: &LaunchOptions) -> Result<ExitStatus, String> {
 }
 
 /// [`run_client`] with [`LaunchExtras`].
+// Not `println!`: a closed terminal must not stop the launcher while the game runs
 pub async fn run_client_with(
     opts: &LaunchOptions,
     extras: &LaunchExtras,
@@ -27,17 +34,16 @@ pub async fn run_client_with(
     prepare_log_config(opts).await?;
     let argv = build_argv_with(opts, extras, false)?;
     print_launch_info(opts, java_of(&argv, extras));
-    println!(
+    let _ = writeln!(
+        std::io::stdout(),
         "{}: preparing launch sequence...",
         musutils::types::Status::Task.as_colored_str()
     );
-    let game = spawn_client_with(opts, extras, false).await?;
-    println!(
-        "{}: instance started successfully! Press Ctrl+C to exit.",
-        musutils::types::Status::Ok.as_colored_str()
-    );
+    let game = spawn_client_to(opts, extras, Output::Printed).await?;
     let status = game.wait().await?;
-    println!(
+    let _ = tokio::time::timeout(DRAIN_TIMEOUT, game.next_line()).await;
+    let _ = writeln!(
+        std::io::stdout(),
         "{}: game exited with status: {}",
         musutils::types::Status::Ok.as_colored_str(),
         status
@@ -108,9 +114,19 @@ fn java_of<'a>(argv: &'a [String], extras: &LaunchExtras) -> &'a str {
 fn print_launch_info(opts: &LaunchOptions, java: &str) {
     use musutils::types::Status;
 
+    let mut out = std::io::stderr();
     let info = Status::Inf.as_colored_str();
-    eprintln!("{}: launch configuration", Status::Task.as_colored_str());
-    eprintln!("{info}: Minecraft version: {}", opts.version_id);
+    let _ = writeln!(
+        out,
+        "{}: launch configuration",
+        Status::Task.as_colored_str()
+    );
+    // The values can come from a settings file made by somebody else
+    let mut line = |name: &str, value: &str| {
+        let _ = writeln!(out, "{info}: {name}: {}", sanitize(value));
+    };
+    let enabled = |on: bool| if on { "enabled" } else { "disabled" };
+    line("Minecraft version", &opts.version_id);
     // The command was built from them, so they load
     if let Ok((paths, _)) = load_launch(opts, true) {
         // A JAR given directly is not named after a version
@@ -119,16 +135,12 @@ fn print_launch_info(opts: &LaunchOptions, java: &str) {
             None => paths.client_jar.file_stem().and_then(|name| name.to_str()),
         };
         let client_id = client_id.unwrap_or(&opts.version_id);
-        eprintln!("{info}: version metadata: {}", paths.version_json.display());
-        eprintln!("{info}: client ID: {client_id}");
-        eprintln!("{info}: client JAR: {}", paths.client_jar.display());
+        line("version metadata", &paths.version_json.to_string_lossy());
+        line("client ID", client_id);
+        line("client JAR", &paths.client_jar.to_string_lossy());
     }
-    eprintln!(
-        "{info}: profile: {}",
-        opts.profile_name
-            .as_deref()
-            .unwrap_or("none (CLI/default values)")
-    );
+    let profile = opts.profile_name.as_deref();
+    line("profile", profile.unwrap_or("none (CLI/default values)"));
     let auth_source = if opts.ely {
         "Ely.by"
     } else if opts.profile_name.is_some() {
@@ -136,51 +148,33 @@ fn print_launch_info(opts: &LaunchOptions, java: &str) {
     } else {
         "offline/custom"
     };
-    eprintln!("{info}: authentication source: {auth_source}");
-    eprintln!("{info}: player: {}", opts.username);
-    eprintln!("{info}: UUID: {}", opts.uuid);
-    eprintln!("{info}: XUID: {}", opts.xuid);
-    eprintln!("{info}: access token: {}", token_preview(&opts.token));
-    eprintln!(
-        "{info}: Ely.by: {}",
-        if opts.ely { "enabled" } else { "disabled" }
-    );
-    eprintln!(
-        "{info}: Betacraft fix: {}",
-        if opts.betafix { "enabled" } else { "disabled" }
-    );
-    eprintln!("{info}: RAM: {}", opts.ram_count);
-    eprintln!("{info}: Java executable: {java}");
-    eprintln!(
-        "{info}: Java runtime directory: {}",
-        opts.runtime_path.as_deref().unwrap_or("system PATH")
-    );
-    eprintln!("{info}: versions: {}", opts.versions_path);
-    eprintln!("{info}: assets: {}", opts.assets_path);
-    eprintln!("{info}: libraries: {}", opts.libs_path);
-    eprintln!("{info}: natives: {}", opts.native_path);
-    eprintln!("{info}: game directory: {}", opts.game_path);
-    eprintln!("{info}: launch working directory: {}", opts.spawn_dir());
-    eprintln!(
-        "{info}: Fabric Loader: {}",
-        opts.fabric_version.as_deref().unwrap_or("none")
-    );
-    eprintln!(
-        "{info}: Quilt Loader: {}",
-        opts.quilt_version.as_deref().unwrap_or("none")
-    );
-    eprintln!(
-        "{info}: NeoForge: {}",
-        opts.neoforge_version.as_deref().unwrap_or("none")
-    );
-    eprintln!(
-        "{info}: custom JVM arguments: {}",
-        opts.custom_jvm_args.join(" ")
-    );
-    eprintln!(
-        "{info}: custom game arguments: {}",
-        opts.custom_game_args.join(" ")
-    );
+    line("authentication source", auth_source);
+    line("player", &opts.username);
+    line("UUID", &opts.uuid);
+    line("XUID", &opts.xuid);
+    line("access token", &token_preview(&opts.token));
+    line("Ely.by", enabled(opts.ely));
+    line("Betacraft fix", enabled(opts.betafix));
+    line("RAM", &opts.ram_count);
+    line("Java executable", java);
+    let runtime = opts.runtime_path.as_deref();
+    line("Java runtime directory", runtime.unwrap_or("system PATH"));
+    line("versions", &opts.versions_path);
+    line("assets", &opts.assets_path);
+    line("libraries", &opts.libs_path);
+    line("natives", &opts.native_path);
+    line("game directory", &opts.game_path);
+    line("launch working directory", opts.spawn_dir());
+    for (name, version) in [
+        ("Fabric Loader", &opts.fabric_version),
+        ("Quilt Loader", &opts.quilt_version),
+        ("NeoForge", &opts.neoforge_version),
+        ("Forge", &opts.forge_version),
+    ] {
+        line(name, version.as_deref().unwrap_or("none"));
+    }
+    line("custom JVM arguments", &opts.custom_jvm_args.join(" "));
+    line("custom game arguments", &opts.custom_game_args.join(" "));
 }
 
 fn token_preview(token: &str) -> String {

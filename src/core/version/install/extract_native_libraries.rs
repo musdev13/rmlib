@@ -3,6 +3,8 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::core::terminal::printable;
+
 pub fn extract_native_libraries(libs_path: &Path) {
     let natives_target_path = libs_path.join("natives");
     fs::create_dir_all(&natives_target_path).ok();
@@ -10,7 +12,7 @@ pub fn extract_native_libraries(libs_path: &Path) {
     println!(
         "{}: extracting native libraries to {}...",
         musutils::types::Status::Task.as_colored_str(),
-        natives_target_path.display()
+        printable(natives_target_path.display())
     );
 
     let target_ext = match musutils::os::get_os() {

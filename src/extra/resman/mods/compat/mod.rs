@@ -5,8 +5,11 @@ mod conflicts;
 mod fabric;
 mod maven;
 mod metadata;
+mod repeated;
 
 pub(crate) use conflicts::{ModFile, conflicts};
+#[cfg_attr(not(feature = "curseforge"), allow(unused_imports))]
+pub(crate) use repeated::{mod_ids, repeated};
 
 #[cfg(test)]
 mod tests;

@@ -56,6 +56,8 @@ pub enum InstanceError {
     Interrupted(String),
     #[cfg(feature = "modrinth")]
     Modrinth(crate::extra::modrinth::ModrinthError),
+    #[cfg(feature = "curseforge")]
+    CurseForge(crate::extra::curseforge::CurseForgeError),
 }
 
 impl InstanceError {
@@ -107,6 +109,8 @@ impl fmt::Display for InstanceError {
             ),
             #[cfg(feature = "modrinth")]
             InstanceError::Modrinth(e) => write!(f, "{e}"),
+            #[cfg(feature = "curseforge")]
+            InstanceError::CurseForge(e) => write!(f, "{e}"),
         }
     }
 }
@@ -123,6 +127,8 @@ impl std::error::Error for InstanceError {
             InstanceError::WorldBackup(e) => Some(e),
             #[cfg(feature = "modrinth")]
             InstanceError::Modrinth(e) => Some(e),
+            #[cfg(feature = "curseforge")]
+            InstanceError::CurseForge(e) => Some(e),
             _ => None,
         }
     }
@@ -150,5 +156,12 @@ impl From<ProfileError> for InstanceError {
 impl From<crate::extra::modrinth::ModrinthError> for InstanceError {
     fn from(e: crate::extra::modrinth::ModrinthError) -> Self {
         InstanceError::Modrinth(e)
+    }
+}
+
+#[cfg(feature = "curseforge")]
+impl From<crate::extra::curseforge::CurseForgeError> for InstanceError {
+    fn from(e: crate::extra::curseforge::CurseForgeError) -> Self {
+        InstanceError::CurseForge(e)
     }
 }

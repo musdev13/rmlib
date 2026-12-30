@@ -6,6 +6,8 @@
 
 mod clean;
 pub mod crash;
+#[cfg(all(feature = "modrinth", feature = "curseforge"))]
+mod curseforge;
 mod error;
 #[cfg(feature = "modrinth")]
 mod export;
@@ -41,6 +43,11 @@ pub use clean::{
     CleanCategory, CleanDirs, CleanError, CleanItem, CleanOptions, CleanPlan, CleanReport, clean,
     plan_cleanup,
 };
+#[cfg(all(feature = "modrinth", feature = "curseforge"))]
+pub use curseforge::{
+    CurseForgeImport, CurseForgePackUpdates, download_curseforge_pack, find_curseforge_pack,
+    is_curseforge_pack,
+};
 pub use error::InstanceError;
 #[cfg(feature = "modrinth")]
 pub use export::{ExportError, ExportOptions, ExportReport};
@@ -57,9 +64,9 @@ pub(crate) use mrpack::name_neoforge;
 pub use name::{sanitize_name, validate_name};
 #[cfg(feature = "modrinth")]
 pub use pack::{
-    KeptFile, KeptReason, PackError, PackEvent, PackFileUpdate, PackPlan, PackRepairOptions,
-    PackReport, PackStep, PackUpdateOptions, PackUpdates, ReplacedFile, ReplacedReason,
-    download_pack_version, find_pack_version,
+    FileId, KeptFile, KeptReason, PackError, PackEvent, PackFileUpdate, PackPlan,
+    PackRepairOptions, PackReport, PackStep, PackUpdateOptions, PackUpdates, ReplacedFile,
+    ReplacedReason, download_pack_version, find_pack_version,
 };
 pub use playtime::Playtime;
 #[cfg(any(feature = "resman-servers", feature = "server"))]
@@ -75,6 +82,8 @@ pub use snapshot::{
 };
 #[cfg(feature = "server")]
 pub(crate) use store::copy_tree;
+#[cfg(all(feature = "server", feature = "modrinth"))]
+pub(crate) use store::name_forge;
 pub use store::{Instance, Instances, Loader, PackInfo};
 #[cfg(all(
     feature = "modrinth",
@@ -86,8 +95,8 @@ pub use store::{Instance, Instances, Loader, PackInfo};
     )
 ))]
 pub use upgrade::{
-    ModUpgrade, NewMod, OtherLoaderDependency, Problem, SkippedMod, UpgradeError, UpgradeEvent,
-    UpgradeKind, UpgradeOptions, UpgradePlan, UpgradeReport,
+    ModSource, ModUpgrade, NewMod, OtherLoaderDependency, Problem, SkippedMod, UpgradeError,
+    UpgradeEvent, UpgradeKind, UpgradeOptions, UpgradePlan, UpgradeReport,
 };
 #[cfg(all(feature = "modrinth", feature = "server"))]
 pub(crate) use upgrade::{Site, channel_of, check_unchanged, install_plan, stage, upgrade_plan};

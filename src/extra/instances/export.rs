@@ -179,6 +179,7 @@ fn dependencies(instance: &Instance) -> Result<BTreeMap<&'static str, String>, E
         ("fabric-loader", &config.fabric),
         ("quilt-loader", &config.quilt),
         ("neoforge", &config.neoforge),
+        ("forge", &config.forge),
     ] {
         let Some(loader) = loader else { continue };
         if loader == "latest" {

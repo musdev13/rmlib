@@ -93,7 +93,7 @@ mod upgrade {
                     let put = action.put.as_ref().and_then(|(path, source)| {
                         let sha1 = match source {
                             Source::Download(file) => &file.sha1,
-                            Source::Archive { sha1, .. } => sha1,
+                            Source::Archive { sha1, .. } | Source::Here { sha1, .. } => sha1,
                         };
                         Some((in_mods(path)?, sha1.as_str()))
                     });

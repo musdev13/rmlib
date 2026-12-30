@@ -8,9 +8,11 @@ pub(crate) mod download;
 pub mod icons;
 pub mod java;
 pub(crate) mod log4j;
-#[cfg(any(feature = "instances", feature = "server"))]
+#[cfg(any(feature = "instances", feature = "resman-worlds"))]
 pub(crate) mod rename;
 pub mod run;
+pub mod secret;
+pub(crate) mod terminal;
 pub mod types;
 pub mod version;
 

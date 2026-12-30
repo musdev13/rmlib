@@ -9,6 +9,7 @@ use super::runtime_dir::{
     remove_abandoned_parts, safe_join, write_version,
 };
 use crate::core::download::{Job, batch, check_jobs, count_failures};
+use crate::core::terminal::sanitize;
 use crate::core::version::install::{InstallEvent, InstallStage, sha1_file};
 use crate::core::version::{ErrorType, with_path};
 
@@ -100,7 +101,7 @@ pub(crate) async fn install(
         eprintln!(
             "{}: Java {} is already installed",
             musutils::types::Status::Ok.as_colored_str(),
-            version
+            sanitize(version)
         );
         remove_abandoned_parts(dir);
         return Ok(());

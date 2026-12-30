@@ -272,8 +272,9 @@ Assembles the JVM and game argument vectors for a launch.
 
 1. From `version_data.version_json.arguments.game` (if present) — parsed by `parse_argument_list`.
 2. Otherwise, if `version_data.version_json.minecraftArguments` is a string (pre-1.13 versions), each whitespace-separated token is pushed. Placeholders are **not** substituted here; they are left in the string and resolved later by `assemble_argv`.
-3. From `version_data.modloader_json.arguments.game` (if present) — parsed by `parse_argument_list`.
-4. All `custom_game_args`, in order.
+3. If `version_data.modloader_json.minecraftArguments` is a string (Forge before 1.13), its tokens take the place of all of the above.
+4. From `version_data.modloader_json.arguments.game` (if present) — parsed by `parse_argument_list`.
+5. All `custom_game_args`, in order.
 
 ### Parameters
 

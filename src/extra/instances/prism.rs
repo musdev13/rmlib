@@ -17,7 +17,7 @@ use super::error::InstanceError;
 use super::name::sanitize_name;
 use super::preview::{ImportPreview, PreviewFile};
 use super::settings::{LaunchSettings, write_settings};
-use super::store::{Instance, Instances, one_loader, write_config};
+use super::store::{Instance, Instances, name_forge, one_loader, write_config};
 use crate::core::disk::{check_copy, check_space};
 use crate::core::run::{Resolution, split_args};
 use crate::extra::profiles::{DEFAULT_INSTANCE_FILE, InstanceConfig};
@@ -65,6 +65,14 @@ pub enum Skipped {
     OwnSettings,
     /// A file of a modpack that is not for the client.
     ServerOnly(String),
+    /// A file of a modpack that CurseForge does not have any more.
+    Gone { project: u32, file: u32 },
+    /// A file of a modpack that has no place in an instance, such as a world.
+    UnknownKind(String),
+    /// Another file of the modpack has its name.
+    SameName(String),
+    /// A file of a modpack that cannot be checked: CurseForge gives no SHA-1 of it.
+    NoHash(String),
 }
 
 impl fmt::Display for Skipped {
@@ -83,6 +91,17 @@ impl fmt::Display for Skipped {
             ),
             Skipped::OwnSettings => f.write_str("the rml.json of the source"),
             Skipped::ServerOnly(path) => write!(f, "server-only file {path:?}"),
+            Skipped::Gone { project, file } => {
+                write!(
+                    f,
+                    "file {file} of project {project}, not on CurseForge any more"
+                )
+            }
+            Skipped::UnknownKind(name) => write!(f, "{name:?}, which is neither a mod nor a pack"),
+            Skipped::SameName(name) => {
+                write!(f, "{name:?}, another file of the modpack has its name")
+            }
+            Skipped::NoHash(name) => write!(f, "{name:?}, which has no SHA-1 to check it"),
         }
     }
 }
@@ -266,7 +285,7 @@ fn components(text: &str, patched: &[String]) -> Result<InstanceConfig, PrismErr
             "net.fabricmc.fabric-loader" if cfg!(feature = "fabric") => &mut config.fabric,
             "org.quiltmc.quilt-loader" if cfg!(feature = "quilt") => &mut config.quilt,
             "net.neoforged" if cfg!(feature = "neoforge") => &mut config.neoforge,
-            "net.minecraftforge" => return Err(PrismError::Unsupported("Forge".into())),
+            "net.minecraftforge" if cfg!(feature = "forge") => &mut config.forge,
             other => {
                 return Err(PrismError::Unsupported(format!("the component {other}")));
             }
@@ -289,6 +308,9 @@ fn components(text: &str, patched: &[String]) -> Result<InstanceConfig, PrismErr
         && loader.starts_with("47.")
     {
         *loader = format!("1.20.1-{loader}");
+    }
+    if let Some(loader) = &mut config.forge {
+        name_forge(minecraft, loader);
     }
     Ok(config)
 }

@@ -55,6 +55,18 @@ pub(super) fn detect_game(lines: &[&str], context: &mut CrashContext) {
         {
             context.loader = Some("neoforge".into());
         }
+        // That of NeoForge for 1.20.1 is above: it has both
+        if context.loader.is_none()
+            && [
+                "--fml.forgeVersion",
+                "--launchTarget, forge_",
+                "Forge Mod Loader version ",
+            ]
+            .iter()
+            .any(|marker| line.contains(marker))
+        {
+            context.loader = Some("forge".into());
+        }
     }
 }
 
@@ -558,14 +570,19 @@ impl<'a> Rules<'a> {
                 command,
             );
         } else if id == "neoforge" || id == "forge" {
-            let command = self.edit("--neoforge");
+            let forge = self.context.loader.as_deref() == Some("forge");
+            let (name, setting) = match forge {
+                true => ("Forge", "--forge"),
+                false => ("NeoForge", "--neoforge"),
+            };
+            let command = self.edit(setting);
             self.add(
                 CrashCause::IncompatibleMods,
                 Confidence::High,
                 line,
-                format!("mod {by} needs another NeoForge version"),
+                format!("mod {by} needs another {name} version"),
                 mods,
-                "use a NeoForge release the mod accepts",
+                format!("use a {name} release the mod accepts"),
                 command,
             );
         } else if missing {
@@ -653,7 +670,9 @@ impl<'a> Rules<'a> {
                 "duplicate mandatory mod",
             ]
             .iter()
-            .any(|m| contains_ci(line, m));
+            .any(|m| contains_ci(line, m))
+                // Forge says so of libraries and goes on
+                && !contains_ci(line, "ignoring duplicate module");
             // Fabric: "Duplicate ID 'x' found in a.jar and b.jar"
             let in_files = after_ci(line, "duplicate id '").filter(|_| {
                 self.lines[i..]
@@ -786,6 +805,7 @@ impl<'a> Rules<'a> {
     fn wrong_loader(&mut self) {
         // Quilt runs mods of both
         let quilt = self.context.loader.as_deref() == Some("quilt");
+        let forge = self.context.loader.as_deref() == Some("forge");
         let related = [
             "is a fabric mod",
             "is a quilt mod",
@@ -800,6 +820,7 @@ impl<'a> Rules<'a> {
                 "is for an older version of neoforge",
             ]
             .iter()
+            .filter(|_| !forge)
             .chain(related.iter().filter(|_| !quilt))
             .any(|m| contains_ci(line, m))
                 // Only about a file, not any sentence with these words
@@ -872,7 +893,7 @@ impl<'a> Rules<'a> {
             ("org/quiltmc/", "Quilt"),
         ] {
             let native = match belongs {
-                "Forge" => loader == Some("neoforge") && old_neoforge,
+                "Forge" => loader == Some("forge") || loader == Some("neoforge") && old_neoforge,
                 "NeoForge" => loader == Some("neoforge"),
                 "Quilt" => loader == Some("quilt"),
                 _ => matches!(loader, Some("fabric" | "quilt")),

@@ -1,8 +1,8 @@
 # FFI — Installation
 
-Installing a vanilla version, Fabric, Quilt, or NeoForge. These functions take a single **JSON options string** instead of long argument lists.
+Installing a vanilla version, Fabric, Quilt, NeoForge, or Forge. These functions take a single **JSON options string** instead of long argument lists.
 
-Mirrors `core::version::install`, `extra::fabric`, `extra::quilt`, `extra::neoforge` — see [Version installation](../core/version-install.md), [Fabric](../extra/fabric.md), [Quilt](../extra/quilt.md), [NeoForge](../extra/neoforge.md).
+Mirrors `core::version::install`, `extra::fabric`, `extra::quilt`, `extra::neoforge`, `extra::forge` — see [Version installation](../core/version-install.md), [Fabric](../extra/fabric.md), [Quilt](../extra/quilt.md), [NeoForge](../extra/neoforge.md), [Forge](../extra/forge.md).
 
 ```c
 #include "rmlib.h"
@@ -419,15 +419,91 @@ NUL-terminated UTF-8 JSON array of strings, newest first. Free with `rmlib_strin
 
 Note: an unknown-format `version_id` returns `[]` **without** a network request — the Rust function returns an empty vector without contacting the server.
 
+## `rmlib_forge_install`
+
+```c
+int32_t rmlib_forge_install(const char *opts_json);
+```
+
+Installs a Forge-enabled version, for Minecraft 1.6 and newer — same as `extra::forge::install`.
+
+**Feature:** `forge` + `ffi`.
+
+### Options schema
+
+```json
+{
+  "version_id": "1.20.1",
+  "forge_version": "47.4.32",
+  "versions_path": null,
+  "libs_path": null,
+  "assets_path": null
+}
+```
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `version_id` | string | — | Vanilla Minecraft version. **Required**. |
+| `forge_version` | string | — | Forge version. **Required**. |
+| `versions_path` | string or `null` | config default | Override the versions directory. |
+| `libs_path` | string or `null` | config default | Override the libraries directory. |
+| `assets_path` | string or `null` | config default | Override the assets directory. |
+
+### Returns
+
+| Value | Meaning |
+|---|---|
+| `0` | The vanilla base and Forge were installed. |
+| `-1` | Missing required keys, JSON parse error, invalid options, an install error, or a panic. Also returned when some library / asset downloads of the vanilla base failed (`installation incomplete: …`) — rerun to retry them. Message via `rmlib_last_error`. |
+
+Since Minecraft 1.13 the steps of the installer run `java` as a subprocess: the one of the base version, else that on `PATH`. If it cannot be started or exits with an error, the call returns `-1` (`mod loader installer failed: …`).
+
+### Example (C)
+
+```c
+const char *opts = "{\"version_id\":\"1.20.1\",\"forge_version\":\"47.4.32\"}";
+if (rmlib_forge_install(opts) != 0) {
+    char *err = rmlib_last_error();
+    fprintf(stderr, "%s\n", err ? err : "(no message)");
+    rmlib_string_free(err);
+}
+```
+
+**Network required.** Hits `maven.minecraftforge.net`.
+
+## `rmlib_forge_fetch_list`
+
+```c
+char *rmlib_forge_fetch_list(const char *version_id);
+```
+
+Lists available Forge versions for a Minecraft version — same as `extra::forge::fetch_list`.
+
+**Feature:** `forge` + `ffi`.
+
+### Parameters
+
+| Parameter | Meaning |
+|---|---|
+| `version_id` | NUL-terminated UTF-8 Minecraft version. Required. |
+
+### Returns
+
+NUL-terminated UTF-8 JSON array of strings, newest first. Free with `rmlib_string_free`.
+
+### Errors
+
+`NULL` on `NULL` / non-UTF-8 input, a version before 1.6, fetch failure, invalid UTF-8 in the response, or an XML parse error. Message via `rmlib_last_error`.
+
 ## Progress output
 
-All three install functions print progress to stdout / stderr, exactly as the Rust versions do (`Status::Task`, `Status::Ok`, `Status::Err` with colored labels). This is not controllable through the FFI — if you are capturing output, expect it to appear on the process' stdout.
+All install functions print progress to stdout / stderr, exactly as the Rust versions do (`Status::Task`, `Status::Ok`, `Status::Err` with colored labels). This is not controllable through the FFI — if you are capturing output, expect it to appear on the process' stdout.
 
 ## See also
 
 - [Errors and Strings](error.md)
 - [Version installation](../core/version-install.md)
-- [Fabric](../extra/fabric.md), [Quilt](../extra/quilt.md), [NeoForge](../extra/neoforge.md)
+- [Fabric](../extra/fabric.md), [Quilt](../extra/quilt.md), [NeoForge](../extra/neoforge.md), [Forge](../extra/forge.md)
 - [Run](run.md) — launching after install
 ## Cancellable installation
 

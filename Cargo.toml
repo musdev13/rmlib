@@ -1,6 +1,6 @@
 [package]
 name = "rmlib"
-version = "0.19.0"
+version = "0.20.0"
 edition = "2024"
 authors = ["Mus <cuteemus@gmail.com>"]
 description = "Rust Minecraft Launcher library"
@@ -30,9 +30,11 @@ roxmltree = "=0.18.1"
 toml = "0.8"
 tokio = { version = "1", features = ["time", "rt-multi-thread", "process", "io-util", "sync", "macros"] }
 rusqlite = { version = "0.44", default-features = false, features = ["bundled"], optional = true }
+discord-rich-presence = { version = "1.2", optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 aes = { version = "0.9", optional = true }
+aes-gcm = "0.11"
 cbc = { version = "0.2", features = ["alloc"], optional = true }
 pbkdf2 = { version = "0.13", optional = true }
 secret-service = { version = "6", default-features = false, features = ["rt-tokio", "crypto-rust"], optional = true }
@@ -42,12 +44,12 @@ libc = { version = "0.2", optional = true }
 
 [target.'cfg(windows)'.dependencies]
 aes-gcm = { version = "0.11", optional = true }
-windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"], optional = true }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Globalization", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Diagnostics_ToolHelp", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"], optional = true }
 
 [dev-dependencies]
 aes-gcm = "0.11"
 rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
-tokio = { version = "1", features = ["rt", "macros"] }
+tokio = { version = "1", features = ["rt", "macros", "net", "io-util", "time"] }
 serde_json = "1.0.154"
 zip = "9.1"
 musutils = { version = "0.9", path = "../musutils", features = ["fs", "http", "os", "types", "color", "vec"] }
@@ -59,8 +61,8 @@ harness = false
 required-features = ["server"]
 
 [features]
-default = ["core", "ely", "fabric", "quilt", "neoforge", "profiles", "modrinth", "instances", "resman", "resman-mods", "resman-resourcepacks", "resman-shaders", "resman-worlds", "resman-screenshots", "resman-servers", "resman-plugins", "server"]
-core = ["dep:libc", "dep:windows-sys"]
+default = ["core", "ely", "fabric", "quilt", "neoforge", "profiles", "modrinth", "instances", "resman", "resman-mods", "resman-resourcepacks", "resman-shaders", "resman-worlds", "resman-screenshots", "resman-servers", "resman-plugins", "server", "discord", "forge", "curseforge", "ingame"]
+core = ["dep:libc", "dep:windows-sys", "dep:secret-service", "dep:base64"]
 ely = [
     "core",
     "reqwest/multipart",
@@ -76,8 +78,10 @@ ely = [
 fabric = ["core"]
 quilt = ["core"]
 neoforge = ["core"]
+forge = ["core"]
 profiles = ["core"]
 modrinth = ["core"]
+curseforge = ["core"]
 instances = ["profiles"]
 resman = ["core"]
 resman-mods = ["resman"]
@@ -88,4 +92,7 @@ resman-screenshots = ["resman"]
 resman-servers = ["resman", "dep:base64"]
 resman-plugins = ["resman"]
 server = ["instances", "resman-worlds", "tokio/net", "tokio/signal", "dep:libc", "dep:windows-sys", "dep:md-5"]
+discord = ["instances", "resman-worlds", "tokio/net", "dep:discord-rich-presence"]
+# The in-game menu, carried as a prebuilt JAR
+ingame = ["core"]
 ffi = ["core"]

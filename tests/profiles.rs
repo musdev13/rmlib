@@ -5,12 +5,13 @@ mod common;
 use std::fs;
 
 use common::{HomeGuard, TempDir};
+use rmlib::core::secret::is_encrypted;
 use rmlib::extra::profiles::{
-    DefaultAccount, InstanceConfig, Profile, ProfileError, ProfileKind, add_offline_player_at,
-    clear_default_account_at, default_account_at, delete_profile_at, instance_default_path,
-    list_profiles_at, load_instance, load_profile_at, offline_players_at, profile_path_at,
-    profiles_dir_at, refresh_ms_profile_at, remove_offline_player_at, save_instance,
-    save_profile_at, set_default_account_at,
+    AccountWarning, DefaultAccount, InstanceConfig, Profile, ProfileError, ProfileKind,
+    add_offline_player_at, clear_default_account_at, default_account_at, delete_profile_at,
+    find_profile, instance_default_path, list_profiles_at, load_instance, load_profile_at,
+    offline_players_at, profile_path_at, profiles_dir_at, refresh_ms_profile_at,
+    remove_offline_player_at, save_instance, save_profile_at, set_default_account_at,
 };
 
 // 2100-01-01
@@ -26,7 +27,7 @@ fn sample(kind: ProfileKind) -> Profile {
             xuid: None,
             has_license: None,
             refresh_token: None,
-            expires_at: None,
+            expires_at: Some(FAR_FUTURE),
         },
         ProfileKind::Ms => Profile {
             username: "Musek".to_string(),
@@ -286,11 +287,68 @@ fn profile_refresh_fields_are_saved() {
     let home = TempDir::new("prof_refresh_fields");
     let _guard = HomeGuard::new(home.path());
 
-    let path = save_profile_at(None, ProfileKind::Ms, &sample(ProfileKind::Ms)).unwrap();
-    let value: serde_json::Value =
-        serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
-    assert_eq!(value["refresh_token"], "ms-refresh");
-    assert_eq!(value["expires_at"], FAR_FUTURE);
+    save_profile_at(None, ProfileKind::Ms, &sample(ProfileKind::Ms)).unwrap();
+    let saved = load_profile_at(None, ProfileKind::Ms, "Musek")
+        .unwrap()
+        .expect("profile");
+    assert_eq!(saved.refresh_token.as_deref(), Some("ms-refresh"));
+    assert_eq!(saved.expires_at, Some(FAR_FUTURE));
+}
+
+#[tokio::test]
+async fn a_profile_of_another_computer_can_be_replaced_and_deleted() {
+    let dir = TempDir::new("prof_foreign");
+    let auth = Some(dir.path());
+    let foreign = br#"{"encrypted":"elsewhere","data":"AAAA"}"#;
+    for kind in [ProfileKind::Ms, ProfileKind::Ely] {
+        let file = format!("profiles/{}/Musek.json", kind.as_dir());
+        dir.write(&file, foreign);
+        assert_eq!(list_profiles_at(auth, kind).unwrap(), ["Musek"]);
+        let mut warnings = Vec::new();
+        let found = find_profile(auth, kind, "Musek", true, |w| warnings.push(w)).await;
+        assert!(found.is_none());
+        let [AccountWarning::LoadFailed { error, .. }] = &warnings[..] else {
+            panic!("{warnings:?}");
+        };
+        assert!(matches!(error, ProfileError::Unreadable(_)), "{error:?}");
+        assert!(error.to_string().ends_with("sign in again"), "{error}");
+
+        save_profile_at(auth, kind, &sample(kind)).unwrap();
+        assert_eq!(
+            load_profile_at(auth, kind, "Musek").unwrap(),
+            Some(sample(kind))
+        );
+        dir.write(&file, foreign);
+        delete_profile_at(auth, kind, "Musek").unwrap();
+        assert!(list_profiles_at(auth, kind).unwrap().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn an_open_profile_is_reported() {
+    let dir = TempDir::new("prof_open");
+    let auth = Some(dir.path());
+    let text = serde_json::to_vec(&sample(ProfileKind::Ely)).unwrap();
+    let path = dir.write("profiles/ely/Musek.json", &text);
+    // While somebody else holds it, reading does not encrypt the file
+    let lock = fs::File::create(path.with_file_name("logins.lock")).unwrap();
+    lock.lock().unwrap();
+    let mut warnings = Vec::new();
+    let mut find = async || {
+        warnings.clear();
+        find_profile(auth, ProfileKind::Ely, "Musek", true, |w| warnings.push(w))
+            .await
+            .unwrap();
+        warnings.iter().map(ToString::to_string).collect::<Vec<_>>()
+    };
+    let found = find().await;
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].contains("Musek is not encrypted"), "{}", found[0]);
+    drop(lock);
+    if cfg!(windows) {
+        assert!(find().await.is_empty());
+        assert!(is_encrypted(&path).unwrap());
+    }
 }
 
 #[tokio::test]
@@ -430,6 +488,7 @@ fn instance_save_load_roundtrip() {
         fabric: Some("0.20.1".to_string()),
         quilt: None,
         neoforge: None,
+        forge: None,
         auth_path: None,
     };
     let path = home.join("rml.json");
@@ -458,6 +517,7 @@ fn instance_json_skips_none() {
         fabric: None,
         quilt: None,
         neoforge: None,
+        forge: None,
         auth_path: None,
     };
     let value = serde_json::to_value(&cfg).unwrap();
@@ -475,6 +535,17 @@ fn the_quilt_loader_is_stored_and_cleared() {
     assert_eq!(cfg.quilt.as_deref(), Some("0.29.2"));
     assert!(cfg.has_loader());
     assert_eq!(serde_json::to_value(&cfg).unwrap()["quilt"], "0.29.2");
+    cfg.clear_loader();
+    assert!(!cfg.has_loader());
+}
+
+#[test]
+fn the_forge_loader_is_stored_and_cleared() {
+    let mut cfg: InstanceConfig =
+        serde_json::from_str(r#"{"version_id":"1.20.1","forge":"47.4.32"}"#).unwrap();
+    assert_eq!(cfg.forge.as_deref(), Some("47.4.32"));
+    assert!(cfg.has_loader());
+    assert_eq!(serde_json::to_value(&cfg).unwrap()["forge"], "47.4.32");
     cfg.clear_loader();
     assert!(!cfg.has_loader());
 }
@@ -613,4 +684,19 @@ fn a_default_account_does_not_override_settings() {
         ..empty()
     };
     assert_eq!(apply(&ely, microsoft), (None, None, Some(false)));
+}
+
+#[test]
+fn saving_an_instance_keeps_other_keys() {
+    let home = TempDir::new("inst_keys");
+    let path = home.join("rml.json");
+    std::fs::write(&path, r#"{"ram":"6G","wrapper":"gamemoderun","note":"x"}"#).unwrap();
+    let cfg = InstanceConfig {
+        username: Some("Steve".into()),
+        ..Default::default()
+    };
+    save_instance(&path, &cfg).unwrap();
+    let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let expected = serde_json::json!({"username": "Steve", "wrapper": "gamemoderun", "note": "x"});
+    assert_eq!(saved, expected);
 }

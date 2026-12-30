@@ -95,6 +95,55 @@ pub(crate) fn download_client() -> &'static reqwest::Client {
     })
 }
 
+/// Follows no redirects: `send_guarded` does it itself.
+fn guarded_client() -> &'static reqwest::Client {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .user_agent(USER_AGENT)
+            .connect_timeout(CONNECT_TIMEOUT)
+            .read_timeout(READ_TIMEOUT)
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new())
+    })
+}
+
+/// A header for some servers only: `reqwest` would take it along on every redirect.
+#[derive(Clone)]
+#[cfg_attr(not(feature = "curseforge"), allow(dead_code))]
+pub(crate) struct Secret {
+    pub header: &'static str,
+    pub value: reqwest::header::HeaderValue,
+    pub is_for: fn(&reqwest::Url) -> bool,
+}
+
+const MAX_REDIRECTS: usize = 10;
+
+async fn send_guarded(secret: &Secret, url: &str) -> reqwest::Result<reqwest::Response> {
+    let mut request = guarded_client().get(url).build()?;
+    let mut left = MAX_REDIRECTS;
+    loop {
+        if (secret.is_for)(request.url()) {
+            let headers = request.headers_mut();
+            headers.insert(secret.header, secret.value.clone());
+        }
+        let from = request.url().clone();
+        let response = guarded_client().execute(request).await?;
+        let next = response
+            .headers()
+            .get(reqwest::header::LOCATION)
+            .filter(|_| response.status().is_redirection() && left > 0)
+            // `to_str` is only for ASCII
+            .and_then(|to| from.join(std::str::from_utf8(to.as_bytes()).ok()?).ok());
+        let Some(next) = next else {
+            return Ok(response);
+        };
+        request = guarded_client().get(next).build()?;
+        left -= 1;
+    }
+}
+
 #[derive(Debug)]
 pub(crate) enum DownloadError {
     Request(reqwest::Error),
@@ -159,6 +208,7 @@ pub(crate) struct Policy {
     pub sync: bool,
     /// Where the bytes are counted.
     pub bytes: Option<Tally>,
+    pub secret: Option<Secret>,
 }
 
 impl Default for Policy {
@@ -169,6 +219,7 @@ impl Default for Policy {
             backoff: Duration::from_millis(500),
             sync: true,
             bytes: None,
+            secret: None,
         }
     }
 }
@@ -278,7 +329,10 @@ async fn attempt(
     private: bool,
     hashes: &Hashes,
 ) -> Result<(TempPath, u64), Failure> {
-    let mut response = policy.client.get(url).send().await?;
+    let mut response = match &policy.secret {
+        Some(secret) => send_guarded(secret, url).await?,
+        None => policy.client.get(url).send().await?,
+    };
     let status = response.status();
     if !status.is_success() {
         let retry_after = response
@@ -388,6 +442,7 @@ fn game_files() -> Policy {
             bytes,
             announced: false,
         }),
+        secret: None,
     }
 }
 

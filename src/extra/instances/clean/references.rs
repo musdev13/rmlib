@@ -56,6 +56,7 @@ impl InstanceRefs {
             ("fabric", config.fabric),
             ("quilt", config.quilt),
             ("neoforge", config.neoforge),
+            ("forge", config.forge),
         ] {
             if let Some(release) = release {
                 let release = (release != "latest").then_some(release);
@@ -275,10 +276,10 @@ impl Installed {
             (shared && !linked).then(|| path.to_path_buf())
         };
         let mut found: BTreeMap<PathBuf, (&'static str, String, String)> = BTreeMap::new();
-        for loader in ["fabric", "quilt", "neoforge"] {
+        for loader in ["fabric", "quilt", "neoforge", "forge"] {
             for (game, _) in list(&loaders.join(loader), &mut broken) {
                 let minecraft = name(&game).to_string();
-                // Left by the NeoForge installer
+                // Left by the NeoForge or Forge installer
                 if minecraft.starts_with('.') || !game.is_dir() {
                     continue;
                 }
@@ -358,5 +359,8 @@ pub(super) fn libraries(json: &Value) -> Result<Vec<String>, String> {
             return Err(format!("a library without a file: {coordinates:?}"));
         }
     }
+    // Forge finds them without the classpath
+    let files = json["files"].as_array().into_iter().flatten();
+    out.extend(files.filter_map(|file| file["path"].as_str().map(str::to_string)));
     Ok(out)
 }

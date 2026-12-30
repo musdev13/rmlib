@@ -23,6 +23,7 @@ pub struct LaunchOptions {
     pub fabric_version: Option<String>,
     pub quilt_version: Option<String>,
     pub neoforge_version: Option<String>,
+    pub forge_version: Option<String>,
     pub ram_count: String,
     pub username: String,
     pub profile_name: Option<String>,
@@ -54,6 +55,7 @@ Everything `core::config` + `core::run` need to assemble a launch. Taken by [`bu
 | `fabric_version` | Fabric Loader version, if any. |
 | `quilt_version` | Quilt Loader version, if any. Not used when `fabric_version` is set. |
 | `neoforge_version` | NeoForge version, if any. |
+| `forge_version` | Forge version, if any. Not used when another loader is set. |
 | `ram_count` | Heap size (e.g. `"4G"`). |
 | `username` | Player name. |
 | `profile_name` | Saved account profile selector, when credentials came from one. |
@@ -80,7 +82,8 @@ Everything `core::config` + `core::run` need to assemble a launch. Taken by [`bu
 `run_client` and `run_client_to_log` print the resolved launch configuration before
 spawning Java. This includes profile and player IDs, Ely.by/Betacraft state, Java,
 paths, loaders and custom arguments. Tokens are abbreviated to six leading and six
-trailing characters; short tokens are masked.
+trailing characters; short tokens are masked. Escape sequences and control characters
+in the values are left out.
 
 ### Example
 
@@ -114,7 +117,7 @@ Returns the working directory of the launch — `spawn_path`, or `game_path` if 
 
 `version_json` replaces `versions/<id>/<id>.json`. `inheritsFrom` is still looked up in `versions_path`, and may name the version of the same id. `version_id` still picks the loader profile and, when `native_path` is empty, the natives.
 
-The client JAR is, in this order: `client_jar`; with `version_json`, the file of the same name and extension `.jar` beside it; the installed one. It stands on the classpath instead of the installed JAR. With NeoForge `client_jar` is an error and a JAR beside the JSON is not used: NeoForge does not take the game from it.
+The client JAR is, in this order: `client_jar`; with `version_json`, the file of the same name and extension `.jar` beside it; the installed one. It stands on the classpath instead of the installed JAR. With NeoForge `client_jar` is an error and a JAR beside the JSON is not used: NeoForge does not take the game from it. The same goes for Forge since Minecraft 1.13.
 
 Both paths may start with `~` or be relative to the current directory; they are made absolute. A file that is missing or not a regular file is an error. Nothing is installed or copied for them, and libraries that are not on disk are left out, as always.
 
@@ -156,7 +159,7 @@ Returns the full `java` argument vector for the launch — the same vector `run_
 Internally:
 
 1. `prepare_paths(version_id, versions_path, assets_path, libs_path, native_path, game_path)`, with [`version_json` and `client_jar`](#files-given-directly) in place of the installed files.
-2. `load_version_data(version_id, fabric_version, neoforge_version, &paths, logs)`, or `load_quilt_version_data(version_id, quilt_version, &paths, logs)` for Quilt.
+2. `load_version_data(version_id, fabric_version, neoforge_version, &paths, logs)`, or `load_quilt_version_data(version_id, quilt_version, &paths, logs)` for Quilt and `load_forge_version_data(version_id, forge_version, &paths, logs)` for Forge.
 3. Checks the file of [`prepare_log_config`](#prepare_log_config), if the version needs one.
 4. `resolve_environment()`.
 5. `build_classpath(...)`.
@@ -215,7 +218,7 @@ Assembles the command (exactly as `build_argv` would), then spawns a Java execut
 
 By default it uses `java` from `PATH`; set `runtime_path` to use the Java installed by [`core::java`](../java.md), or `java_path` to launch with a custom JDK.
 
-Same as [`spawn_client`](#spawn_client) without captured output, followed by [`GameHandle::wait`](#gamehandlewait). Waiting does **not** block a runtime thread.
+The game shares the console and stdin of the current process, as with [`spawn_client`](#spawn_client) without captured output. Its stdout and stderr are printed to those of the current process as they come, but without escape sequences, colors included, and without control and text direction characters: a chat message or a mod cannot control the terminal. On Windows text in the system code page is printed correctly too. Waiting does **not** block a runtime thread.
 
 ### Behaviour
 
@@ -228,7 +231,7 @@ Same as [`spawn_client`](#spawn_client) without captured output, followed by [`G
 7. Spawns `argv[0]` with `argv[1..]` in that directory.
     - On spawn failure, returns `Err("failed to execute java process: <e>")`.
 8. Prints `Status::Ok: instance started successfully! Press Ctrl+C to exit.`.
-9. Waits for the game to exit.
+9. Waits for the game to exit, and up to 2 seconds more for its output if a process it started keeps it open.
     - On success, prints `Status::Ok: game exited with status: <status>` and returns `Ok(status)`.
     - On error, returns `Err("error waiting for game process: <e>")`.
 
@@ -269,7 +272,7 @@ Versions before 1.6 play sounds only from `<game_path>/resources`, so their asse
 | Parameter | Meaning |
 |---|---|
 | `opts` | The launch to start, see [`LaunchOptions`](#launchoptions). |
-| `capture_output` | If `true`, the game's stdout and stderr are read with [`GameHandle::next_line`](#gamehandlenext_line), stdin is closed, and on Windows no console window opens. If `false`, the game uses the stdin, stdout and stderr of the current process, as in `run_client`. |
+| `capture_output` | If `true`, the game's stdout and stderr are read with [`GameHandle::next_line`](#gamehandlenext_line), stdin is closed, and on Windows no console window opens. If `false`, the game uses the stdin, stdout and stderr of the current process; what it prints is not cleaned, unlike in `run_client`. |
 
 With `capture_output = true`, read the lines until `None`. Up to 4096 lines wait in a queue; when it is full, the game stops at its next line of output until the lines are read.
 
@@ -307,7 +310,7 @@ pub async fn prepare_log_config(opts: &LaunchOptions) -> Result<(), String>
 
 Downloads the file that protects the game from Log4Shell, if the version needs one and it is not in `<assets_path>/log_configs` yet. [`install`](../version-install.md#install) downloads it with the assets; `run_client` and `spawn_client` call this function for versions installed before. `build_argv` and `build_command` do not, and return an error without the file: call it before them.
 
-Log4Shell is a hole in Log4j that other players can use through the chat. The protection depends on the Log4j in the classpath, or on the oldest one in the version JSON if none is installed:
+Log4Shell is a hole in Log4j that other players can use through the chat. The protection depends on the Log4j in the classpath, that of the mod loader if it brings one, or on the oldest one in the version JSON if none is installed:
 
 | Log4j | Minecraft | Protection |
 |---|---|---|
@@ -407,7 +410,7 @@ One line of the game's output. Derives `Debug`, `Clone`, `PartialEq`, `Eq`, `Ser
 
 ## Error handling
 
-`build_argv` / `build_command` return `Err(String)` when the version JSON is missing, unreadable or invalid, when `mainClass` is absent, when the profile of the requested Fabric, Quilt or NeoForge version is not installed, or when the file of [`prepare_log_config`](#prepare_log_config) is missing or damaged. They never panic.
+`build_argv` / `build_command` return `Err(String)` when the version JSON is missing, unreadable or invalid, when `mainClass` is absent, when the profile of the requested Fabric, Quilt, NeoForge or Forge version is not installed, or when the file of [`prepare_log_config`](#prepare_log_config) is missing or damaged. They never panic.
 
 `run_client` returns the same `Err(String)` from `build_argv`, plus spawn and wait errors, and `Ok(ExitStatus)` once the game exits.
 
@@ -430,6 +433,7 @@ One line of the game's output. Derives `Debug`, `Clone`, `PartialEq`, `Eq`, `Ser
 | `quick_play_log` | `quickPlayPath` for versions that record quick play sessions |
 | `wrapper` | `Option<Vec<String>>`: a command put before Java, such as `gamemoderun`; `None` or empty for none |
 | `env` | Variables added to the environment of the game |
+| `menu` | [The in-game menu](../../extra/ingame.md), feature `ingame`; off unless enabled |
 
 ```rust
 use rmlib::core::run::{LaunchExtras, LaunchOptions, QuickPlay, build_argv_with};

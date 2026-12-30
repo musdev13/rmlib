@@ -105,10 +105,11 @@ pub(super) fn temporary(dir: &Path, area: Area, found: &mut impl FnMut(PathBuf))
     });
 }
 
-/// Directories of the NeoForge installer, left when it was killed.
+/// Directories of the NeoForge and Forge installers, left when they were killed.
 pub(super) fn installer_leftovers(versions: &Path) -> Vec<PathBuf> {
-    entries(&versions.join("modloaders/neoforge"))
+    ["neoforge", "forge"]
         .into_iter()
+        .flat_map(|loader| entries(&versions.join("modloaders").join(loader)))
         .filter(|(path, kind)| kind.is_dir() && proof::installer(path) && is_old(path))
         .map(|(path, _)| path)
         .collect()

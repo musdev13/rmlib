@@ -491,7 +491,7 @@ not enough space on C:\: 1.5 GiB needed, 800.0 MiB free
 ```
 
 - An install checks the client JAR, the libraries, the assets and Java one after another, each time only for what still has to be written. A file that replaces another one counts with what it is larger by.
-- A size that is not known is left out: that of some mod loader libraries, of what the NeoForge installer downloads, and of Java from Temurin once unpacked.
+- A size that is not known is left out: that of some mod loader libraries, of what the NeoForge and Forge installers download, and of Java from Temurin once unpacked.
 - Cloning and importing are not checked on Linux and macOS if the copy stays on the same disk: some file systems there copy without taking space.
 - Another program can fill the disk after the check. Writing then fails with the same kind of error.
 

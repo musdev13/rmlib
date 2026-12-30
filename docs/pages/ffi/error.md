@@ -131,6 +131,7 @@ Every `*mut c_char` returned by an `rmlib_*` export must be freed:
 | `rmlib_fabric_fetch_list` | Yes |
 | `rmlib_quilt_fetch_list` | Yes |
 | `rmlib_neoforge_fetch_list` | Yes |
+| `rmlib_forge_fetch_list` | Yes |
 | `rmlib_build_argv` | Yes |
 | `rmlib_build_command` | Yes |
 | `rmlib_game_next_line` | Yes (when non-`NULL`) |

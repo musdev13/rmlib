@@ -28,6 +28,7 @@ pub(in crate::extra::server) struct Sources {
     pub fabric: String,
     pub quilt: String,
     pub neoforge: String,
+    pub forge: String,
 }
 
 impl Default for Sources {
@@ -38,6 +39,7 @@ impl Default for Sources {
             fabric: crate::extra::fabric_meta::FABRIC.api.into(),
             quilt: crate::extra::fabric_meta::QUILT.api.into(),
             neoforge: crate::extra::neoforge_meta::MAVEN_URL.into(),
+            forge: crate::extra::forge_meta::MAVEN_URL.into(),
         }
     }
 }

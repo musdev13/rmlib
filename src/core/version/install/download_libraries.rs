@@ -1,6 +1,11 @@
 use crate::core::download::{Job, batch};
 use crate::core::run::{dto::LaunchContext, resolve_environment, verify_libraries::artifacts};
-#[cfg(any(feature = "fabric", feature = "quilt", feature = "server"))]
+#[cfg(any(
+    feature = "fabric",
+    feature = "quilt",
+    feature = "forge",
+    feature = "server"
+))]
 use crate::core::{download::count_failures, version::ErrorType};
 use musutils::http::HttpError;
 use std::path::Path;
@@ -22,7 +27,12 @@ pub async fn download_libraries(
     download_libraries_reporting(json, libs, _line, alibs, soft, &|_, _, _| {}).await
 }
 
-#[cfg(any(feature = "fabric", feature = "quilt", feature = "server"))]
+#[cfg(any(
+    feature = "fabric",
+    feature = "quilt",
+    feature = "forge",
+    feature = "server"
+))]
 pub(crate) async fn download_loader_libraries(
     json: &serde_json::Value,
     libs: &Path,

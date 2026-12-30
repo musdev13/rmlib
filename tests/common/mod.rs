@@ -12,8 +12,19 @@ pub struct TempDir {
     path: PathBuf,
 }
 
+// The key of the logins must not land in the password store of whoever runs the tests
+#[cfg(target_os = "linux")]
+fn hide_password_store() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| unsafe {
+        std::env::set_var("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent");
+    });
+}
+
 impl TempDir {
     pub fn new(prefix: &str) -> Self {
+        #[cfg(target_os = "linux")]
+        hide_password_store();
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos())

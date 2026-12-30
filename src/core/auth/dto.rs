@@ -24,6 +24,9 @@ pub struct DeviceCode {
     pub user_code: String,
     pub verification_uri: String,
     pub interval: u64,
+    /// Seconds before the code expires; 15 minutes if it is not known.
+    #[serde(default)]
+    pub expires_in: Option<u64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -33,6 +36,8 @@ pub(crate) struct DeviceCodeResponse {
     pub verification_uri: String,
     #[serde(default)]
     pub interval: Option<u64>,
+    #[serde(default)]
+    pub expires_in: Option<u64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -73,6 +78,12 @@ pub(crate) struct Xui {
 pub(crate) struct XstsResponse {
     #[serde(rename = "Token")]
     pub token: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct XboxErrorResponse {
+    #[serde(rename = "XErr")]
+    pub code: u64,
 }
 
 #[derive(Debug, Deserialize)]

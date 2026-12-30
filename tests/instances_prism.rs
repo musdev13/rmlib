@@ -129,6 +129,30 @@ fn a_directory_and_a_zip_give_the_same_instance() {
     check(&instances, &archive, "zip");
 }
 
+#[cfg(feature = "forge")]
+#[test]
+fn a_forge_instance_is_imported() {
+    let tmp = TempDir::new("prism_forge");
+    let _home = HomeGuard::new(tmp.path());
+    let instances = Instances::at(tmp.join("instances"));
+    let source = source(&tmp);
+    for (minecraft, version, expected) in [
+        ("1.20.1", "47.4.32", "47.4.32"),
+        ("1.7.10", "10.13.4.1614-1.7.10", "10.13.4.1614"),
+        ("1.7.10", "1.7.10-10.13.4.1614-1.7.10", "10.13.4.1614"),
+    ] {
+        let text = format!(
+            r#"{{"components":[{{"uid":"net.minecraft","version":"{minecraft}"}},
+            {{"uid":"net.minecraftforge","version":"{version}"}}]}}"#
+        );
+        tmp.write("src/mmc-pack.json", text.as_bytes());
+        let name = format!("{minecraft} {version}");
+        let done = instances.import_prism(&source, Some(&name)).unwrap();
+        assert_eq!(done.instance.config.forge.as_deref(), Some(expected));
+        assert_eq!(done.instance.config.neoforge, None);
+    }
+}
+
 #[cfg(feature = "quilt")]
 #[test]
 fn a_quilt_instance_is_imported() {
@@ -166,7 +190,7 @@ fn unsupported_and_unsafe_sources_leave_nothing() {
             {{"uid":"{uid}","version":"1"}}]}}"#
         )
     };
-    for uid in ["net.minecraftforge", "org.multimc.jarmod.x"] {
+    for uid in ["net.minecraftforge.legacyfixes", "org.multimc.jarmod.x"] {
         tmp.write("src/mmc-pack.json", pack(uid).as_bytes());
         let error = instances.import_prism(&source, Some("x")).unwrap_err();
         assert!(matches!(error, PrismError::Unsupported(_)), "{error}");

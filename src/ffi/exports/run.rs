@@ -34,6 +34,7 @@ pub(super) fn parse_run_options(v: &Value) -> Result<(LaunchOptions, bool), Stri
         fabric_version: get_str_field(v, "fabric_version"),
         quilt_version: get_str_field(v, "quilt_version"),
         neoforge_version: get_str_field(v, "neoforge_version"),
+        forge_version: get_str_field(v, "forge_version"),
         ram_count: get_str_field(v, "ram_count").unwrap_or_else(|| "2G".to_string()),
         username: get_str_field(v, "username").ok_or("missing username")?,
         profile_name: get_str_field(v, "profile_name"),

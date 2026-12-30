@@ -4,6 +4,7 @@ pub struct LaunchOptions {
     pub fabric_version: Option<String>,
     pub quilt_version: Option<String>,
     pub neoforge_version: Option<String>,
+    pub forge_version: Option<String>,
     pub ram_count: String,
     pub username: String,
     /// Saved profile selector, when launch credentials came from a profile.
@@ -29,7 +30,8 @@ pub struct LaunchOptions {
     /// Used instead of `versions/<id>/<id>.json`. A JAR of the same name beside it
     /// is used if `client_jar` is not given.
     pub version_json: Option<String>,
-    /// Used instead of the installed client JAR. Not with NeoForge.
+    /// Used instead of the installed client JAR. Not with NeoForge, nor with Forge for
+    /// 1.13 and newer.
     pub client_jar: Option<String>,
 }
 
@@ -40,6 +42,7 @@ impl Default for LaunchOptions {
             fabric_version: None,
             quilt_version: None,
             neoforge_version: None,
+            forge_version: None,
             ram_count: "2G".to_string(),
             username: String::new(),
             profile_name: None,

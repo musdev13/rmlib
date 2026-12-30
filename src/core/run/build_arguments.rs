@@ -37,6 +37,7 @@ pub fn build_arguments(
         custom_game_args,
         &[],
         &[],
+        None,
         logs,
     )
 }
@@ -56,6 +57,8 @@ pub(crate) fn build_arguments_with(
     custom_game_args: &[String],
     features: &[&str],
     extra_game_args: &[String],
+    // Another `-javaagent`, beside the one of authlib-injector
+    agent: Option<&str>,
     logs: bool,
 ) -> LaunchArguments {
     let mut jvm_args = Vec::new();
@@ -65,7 +68,7 @@ pub(crate) fn build_arguments_with(
     jvm_args.push(format!("-Djava.library.path={}", paths.native.display()));
 
     // Before the arguments of the player, who may have a configuration of their own
-    if let Some(protection) = Protection::of(&version_data.version_json, Some(&paths.libs)) {
+    if let Some(protection) = Protection::of_launch(version_data, &paths.libs) {
         jvm_args.push(protection.argument(&paths.assets));
     }
 
@@ -99,6 +102,8 @@ pub(crate) fn build_arguments_with(
         jvm_args.push("-Dhttp.proxyHost=betacraft.uk".to_string());
     }
 
+    jvm_args.extend(agent.map(str::to_string));
+
     let mut game_args = Vec::new();
 
     if let Some(arguments_obj) = version_data.version_json.get("arguments") {
@@ -115,6 +120,15 @@ pub(crate) fn build_arguments_with(
         .and_then(|value| value.as_str())
     {
         game_args.extend(minecraft_args_str.split_whitespace().map(str::to_string));
+    }
+
+    // Forge before 1.13 has all arguments of the game, not only its own
+    if let Some(all) = version_data
+        .modloader_json
+        .as_ref()
+        .and_then(|json| json["minecraftArguments"].as_str())
+    {
+        game_args = all.split_whitespace().map(str::to_string).collect();
     }
 
     if let Some(loader_json) = version_data.modloader_json.as_ref()

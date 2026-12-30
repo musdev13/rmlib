@@ -727,7 +727,7 @@ fn an_instance_that_cannot_be_updated_is_refused() {
     assert!(matches!(error, PackError::NoRecord(_)), "{error}");
     f.set(
         "rml-pack.json",
-        r#"{"schema":2,"sha1":"","dependencies":{},"files":[],"overrides":{}}"#,
+        r#"{"schema":3,"sha1":"","dependencies":{},"files":[],"overrides":{}}"#,
     );
     let error = f.repair(None, &[]).unwrap_err();
     assert!(error.to_string().contains("newer"), "{error}");
@@ -1125,6 +1125,29 @@ fn a_linked_folder_is_kept_and_never_written_through() {
     assert!(read("config/same.toml").is_none());
 }
 
+#[cfg(windows)]
+#[test]
+fn a_linked_file_that_cannot_be_read_does_not_stop_a_repair() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let f = fixture("pack_linked_open");
+    f.import(f.first(), &[]);
+    let (config, shared) = (f.dir.join("config"), f.tmp.join("shared"));
+    fs::rename(&config, &shared).unwrap();
+    // Unlike a symbolic link, a junction needs no rights
+    let mut link = std::process::Command::new("cmd");
+    let plain = |path: &Path| path.to_string_lossy().replace('/', "\\");
+    link.args(["/C", "mklink", "/J", &plain(&config), &plain(&shared)]);
+    assert!(link.output().unwrap().status.success());
+    let mut alone = fs::OpenOptions::new();
+    let open = alone
+        .read(true)
+        .share_mode(0)
+        .open(shared.join("same.toml"));
+    let plan = f.repair(None, &[]).unwrap();
+    assert_eq!(kept(&plan), [("config/same.toml", KeptReason::Linked)]);
+    drop(open.unwrap());
+}
+
 #[test]
 fn a_pack_is_found_on_modrinth_by_its_name() {
     let f = fixture("pack_online");
@@ -1195,9 +1218,12 @@ fn a_pack_is_found_on_modrinth_by_its_name() {
     let archive = block_on(download_pack_version(&version, &dir)).unwrap();
     block_on(f.instances.import_mrpack(&archive, None, |_, _| {})).unwrap();
     let hits = f.server.hits();
-    version.loaders = vec!["forge".into()];
-    let error = block_on(download_pack_version(&version, &dir)).unwrap_err();
-    assert_eq!(error.to_string(), "unsupported mod loader: forge");
+    #[cfg(not(feature = "forge"))]
+    {
+        version.loaders = vec!["forge".into()];
+        let error = block_on(download_pack_version(&version, &dir)).unwrap_err();
+        assert_eq!(error.to_string(), "unsupported mod loader: forge");
+    }
     assert_eq!(f.server.hits(), hits);
     version.loaders.clear();
     version.files.pop();
@@ -1258,5 +1284,29 @@ fn updates_of_a_pack_are_found_by_its_hash() {
     let error = block_on(f.instances.pack_update("fun", VersionType::Release)).unwrap_err();
     assert!(matches!(error, PackError::NotOnModrinth(_)), "{error}");
     let error = block_on(f.instances.pack_update("none", VersionType::Release)).unwrap_err();
+    assert!(matches!(error, PackError::Instance(_)), "{error}");
+}
+
+#[test]
+fn the_project_of_a_pack_is_found_by_its_hash() {
+    let f = fixture("pack_project");
+    let sha1 = hash::sha1_file(&f.import(f.first(), &[])).unwrap();
+    let answer = |path: &str, answer: Value| {
+        let mut answers = f.answers.lock().unwrap();
+        answers.insert(path.to_string(), answer.to_string().into_bytes());
+    };
+    let project = || block_on(f.instances.pack_project("fun"));
+    let error = project().unwrap_err();
+    assert!(matches!(error, PackError::NotOnModrinth(_)), "{error}");
+    answer(
+        "/version_files",
+        json!({&sha1: {"id": "2", "project_id": "P"}}),
+    );
+    answer(
+        "/project/P",
+        json!({"id": "P", "slug": "fun-pack", "title": "Fun"}),
+    );
+    assert_eq!(project().unwrap().slug, "fun-pack");
+    let error = block_on(f.instances.pack_project("none")).unwrap_err();
     assert!(matches!(error, PackError::Instance(_)), "{error}");
 }

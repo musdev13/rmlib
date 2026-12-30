@@ -15,9 +15,10 @@ The crate is **modular** — `core` is always available; each additional area un
 - **`fabric`** — Fabric Loader version listing and installation.
 - **`quilt`** — Quilt Loader version listing and installation.
 - **`neoforge`** — NeoForge version listing and installation.
+- **`forge`** — Forge version listing and installation, Minecraft 1.6 and newer.
 - **`ffi`** — C ABI exports (`rmlib_*`) and a `cdylib` for use from Python, C/C++, Go, Node.js, and any other language with C FFI support.
 
-`default = ["core", "ely", "fabric", "quilt", "neoforge"]`.
+`default = ["core", "ely", "fabric", "quilt", "neoforge", "forge"]`.
 
 ## Installation
 

@@ -30,15 +30,14 @@ fn locked(path: &Path) -> bool {
 
 #[cfg(windows)]
 fn locked(path: &Path) -> bool {
+    use std::io::Read;
     if !path.is_file() {
         return false;
     }
-    let file = match std::fs::File::options().read(true).write(true).open(path) {
-        Ok(file) => file,
-        // ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION
-        Err(e) => return matches!(e.raw_os_error(), Some(32 | 33)),
-    };
-    matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock))
+    // Not by trying to lock it: a game opening the world at that moment would give up
+    let read = std::fs::File::open(path).and_then(|mut file| file.read(&mut [0]));
+    // ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION
+    matches!(read, Err(e) if matches!(e.raw_os_error(), Some(32 | 33)))
 }
 
 #[cfg(not(any(unix, windows)))]

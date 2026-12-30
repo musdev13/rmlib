@@ -42,7 +42,7 @@ pub fn scan_dir(dir: &Path) -> Result<Vec<ResourcepackInfo>, RpError>
 
 `scan` reads `<game_path>/resourcepacks/`; `scan_dir` reads an explicit directory.
 
-Both list `.zip` and `.zip.disabled` files, include disabled packs (`enabled: false`), sort by file name, and fall back to a minimal `ResourcepackInfo` (path/filename/enabled/size only) when a ZIP has no usable `pack.mcmeta`. An entry larger than 8 MiB inside a ZIP is not read: an oversized `pack.mcmeta` gives that minimal `ResourcepackInfo` (`NotFound` from the `info_*` functions), an oversized `pack.png` leaves `icon` as `None`.
+Both list `.zip` and `.zip.disabled` files, include disabled packs (`enabled: false`), sort by file name, and fall back to a minimal `ResourcepackInfo` (path/filename/enabled/size only) when a ZIP has no usable `pack.mcmeta`. An entry larger than 8 MiB inside a ZIP is not read: an oversized `pack.mcmeta` gives that minimal `ResourcepackInfo` (`NotFound` from the `info_*` functions), a `pack.png` that is oversized or cannot be saved leaves `icon` as `None`.
 
 ```rust
 let packs = resourcepacks::scan(std::path::Path::new("./game"))?;
@@ -71,7 +71,9 @@ Returns `RpError::NotFound` for a missing file and `RpError::InvalidArgument` wh
 { "pack": { "min_format": 84, "max_format": 97, "description": "..." } }
 ```
 
-Both are supported. `ResourcepackInfo::pack_format` is taken from `pack_format`, falling back to `min_format`, then `max_format`. When `supported_formats` is absent but `min_format` / `max_format` are present, a `{"min_inclusive": ..., "max_inclusive": ...}` object is synthesised, so table output still shows a range.
+Both are supported. A format may also be written as `[84, 0]`: only its first number is taken. `ResourcepackInfo::pack_format` is taken from `pack_format`, falling back to `min_format`, then `max_format`. When `supported_formats` is absent but `min_format` / `max_format` are present, a `{"min_inclusive": ..., "max_inclusive": ...}` object is synthesised, so table output still shows a range.
+
+`description` may be a string or a text component. Of a component only the text is taken, without its colors; one that is translated gives its `fallback`, or else its key. Color codes such as `§6` are removed.
 
 ## Sources, priority and fallback
 
@@ -127,7 +129,7 @@ The first source that resolves the file wins.
 
 With **`modrinth,local`**, fields present in the local ZIP (`description`, `pack_format`, `supported_formats`, `icon`) take precedence over Modrinth's, and Modrinth fills whatever the ZIP lacks.
 
-With **`modrinth` alone**, nothing is filled from the local file, and if Modrinth has no match the local file is not consulted.
+With **`modrinth` alone**, nothing is filled from the local file, and if Modrinth has no match the local file is not consulted. If Modrinth does not answer, `RpError::Modrinth` is returned; with `local` beside it, the local information is.
 
 When no source resolves a file, `FallbackPolicy` applies:
 
@@ -162,7 +164,7 @@ pub fn render_value(value: &Value, format: Format) -> String
 
 `None` fields means "all fields". `Plain` renders `key: value` lines, `Table` renders an aligned table, `Json` renders pretty JSON.
 
-In `Table` / `Plain` output, `supported_formats` is flattened to a short string (`84..97`, `15, 255`, a single number) and embedded newlines in `description` are replaced with spaces; `Json` keeps the raw values.
+In `Table` / `Plain` output, `supported_formats` is flattened to a short string (`84..97`, `15, 255`, a single number), embedded newlines in `description` are replaced with spaces, and escape sequences are removed; `Json` keeps the raw values.
 
 ## Icons
 

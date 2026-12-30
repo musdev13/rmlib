@@ -12,7 +12,7 @@ use crate::extra::modrinth::client::get_json;
 use crate::extra::modrinth::project::get_project;
 use crate::extra::modrinth::version::{get_project_versions, versions_from_hashes};
 use crate::extra::modrinth::{
-    ModrinthError, Version, VersionFilters, VersionType, download_to_sha512,
+    ModrinthError, Project, Version, VersionFilters, VersionType, download_to_sha512,
     latest_versions_from_hashes,
 };
 
@@ -53,11 +53,11 @@ fn numbers(minecraft: &str) -> Option<Vec<u32>> {
     minecraft.split('.').map(|part| part.parse().ok()).collect()
 }
 
-fn is_later(version: &Version, minecraft: &str) -> bool {
+pub(in crate::extra::instances) fn is_later<S: AsRef<str>>(theirs: &[S], minecraft: &str) -> bool {
     let Some(ours) = numbers(minecraft) else {
         return false;
     };
-    let theirs: Option<Vec<_>> = version.game_versions.iter().map(|v| numbers(v)).collect();
+    let theirs: Option<Vec<_>> = theirs.iter().map(|v| numbers(v.as_ref())).collect();
     theirs.is_some_and(|theirs| !theirs.is_empty() && theirs.iter().all(|v| *v > ours))
 }
 
@@ -144,7 +144,10 @@ pub async fn find_pack_version(
 /// [`Instances::apply_pack`] is done.
 pub async fn download_pack_version(version: &Version, dir: &Path) -> Result<PathBuf, PackError> {
     // Else only found out after the download
-    if !version.loaders.is_empty() && version.loaders.iter().all(|loader| loader == "forge") {
+    if cfg!(not(feature = "forge"))
+        && !version.loaders.is_empty()
+        && version.loaders.iter().all(|loader| loader == "forge")
+    {
         return Err(InstanceError::UnsupportedLoader("forge".into()).into());
     }
     // Others can lie beside it, such as signatures
@@ -230,7 +233,7 @@ async fn look_up(
             current: current.clone(),
             minecraft: minecraft.to_string(),
             update: update.filter(|version| newer(&version)),
-            later_minecraft: later.filter(|version| is_later(version, minecraft)),
+            later_minecraft: later.filter(|version| is_later(&version.game_versions, minecraft)),
         };
         out.insert(one.name.clone(), updates);
     }
@@ -242,7 +245,7 @@ impl Instances {
         let instance = self.get(name)?;
         let (record, _) = Record::read(name, &instance.dir)?;
         let is_hash = record.sha1.len() == 40 && record.sha1.bytes().all(|b| b.is_ascii_hexdigit());
-        if !is_hash {
+        if !is_hash || record.fingerprint.is_some() {
             return Err(PackError::NotOnModrinth(name.to_string()));
         }
         Ok(Installed {
@@ -281,6 +284,14 @@ impl Instances {
             .remove(name)
             .ok_or_else(|| PackError::NotOnModrinth(name.to_string()))
     }
+
+    /// The project of its modpack on Modrinth, found by the hash of the `.mrpack`.
+    pub async fn pack_project(&self, name: &str) -> Result<Project, PackError> {
+        let sha1 = self.installed_pack(name)?.sha1;
+        let version = versions_from_hashes(&[sha1.as_str()]).await?.remove(&sha1);
+        let version = version.ok_or_else(|| PackError::NotOnModrinth(name.to_string()))?;
+        Ok(get_project(&version.project_id).await?)
+    }
 }
 
 #[cfg(test)]
@@ -299,11 +310,7 @@ mod tests {
             (&["26.3"], "26w14a", false),
             (&[], "26.2", false),
         ] {
-            let version = Version {
-                game_versions: theirs.iter().map(|v| v.to_string()).collect(),
-                ..Default::default()
-            };
-            assert_eq!(is_later(&version, ours), later, "{theirs:?} {ours}");
+            assert_eq!(is_later(theirs, ours), later, "{theirs:?} {ours}");
         }
     }
 }

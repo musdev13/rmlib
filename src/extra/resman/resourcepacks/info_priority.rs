@@ -9,32 +9,57 @@ pub async fn info_priority(
     priority: &Priority,
     fallback: &FallbackPolicy,
 ) -> Result<Option<ResourcepackInfo>, RpError> {
+    let mut found = infos_priority(&[path], priority, fallback).await?;
+    Ok(found.pop().flatten())
+}
+
+/// [`info_priority`] of many files, in their order: Modrinth is asked about all at once.
+pub(super) async fn infos_priority(
+    paths: &[&Path],
+    priority: &Priority,
+    fallback: &FallbackPolicy,
+) -> Result<Vec<Option<ResourcepackInfo>>, RpError> {
     let local_allowed = priority.includes(Source::Local);
+    let mut found = vec![None; paths.len()];
 
     for src in priority.sources() {
+        let left: Vec<usize> = (0..paths.len()).filter(|&i| found[i].is_none()).collect();
         match src {
             Source::Local => {
-                if let Ok(info) = super::info::info_from_file(path) {
-                    return Ok(Some(info));
+                for i in left {
+                    found[i] = super::info::info_from_file(paths[i]).ok();
                 }
             }
             Source::Modrinth => {
-                if let Some(mut info) = try_modrinth(path).await {
-                    if local_allowed && let Ok(local) = super::info::info_from_file(path) {
-                        prefer_local(&mut info, &local);
-                        fill_missing(&mut info, &local);
+                let asked: Vec<&Path> = left.iter().map(|&i| paths[i]).collect();
+                let answers = match ask_modrinth(&asked).await {
+                    Err(error) if !local_allowed => return Err(RpError::Modrinth(error)),
+                    answers => answers.unwrap_or_default(),
+                };
+                for (i, mut info) in left.into_iter().zip(answers) {
+                    if let Some(info) = &mut info
+                        && local_allowed
+                        && let Ok(local) = super::info::info_from_file(paths[i])
+                    {
+                        prefer_local(info, &local);
+                        fill_missing(info, &local);
                     }
-                    return Ok(Some(info));
+                    found[i] = info;
                 }
             }
         }
     }
 
-    match fallback {
-        FallbackPolicy::Skip => Ok(None),
-        FallbackPolicy::Placeholder => Ok(Some(placeholder(path)?)),
-        FallbackPolicy::Fields(fields) => Ok(Some(fallback_fields(path, fields)?)),
+    for (info, path) in found.iter_mut().zip(paths) {
+        if info.is_none() {
+            *info = match fallback {
+                FallbackPolicy::Skip => None,
+                FallbackPolicy::Placeholder => Some(placeholder(path)?),
+                FallbackPolicy::Fields(fields) => Some(fallback_fields(path, fields)?),
+            };
+        }
     }
+    Ok(found)
 }
 
 fn prefer_local(target: &mut ResourcepackInfo, local: &ResourcepackInfo) {
@@ -108,11 +133,15 @@ fn fallback_fields(path: &Path, fields: &[Field]) -> Result<ResourcepackInfo, Rp
 }
 
 #[cfg(feature = "modrinth")]
-async fn try_modrinth(path: &Path) -> Option<ResourcepackInfo> {
-    let hash = crate::extra::modrinth::hash::sha1_file(path).ok()?;
-    let project = crate::extra::modrinth::project::get_project_by_hash(&hash)
-        .await
-        .ok()?;
+async fn ask_modrinth(paths: &[&Path]) -> Result<Vec<Option<ResourcepackInfo>>, String> {
+    let answers = crate::extra::modrinth::identify(paths).await;
+    let answers = answers.map_err(|e| e.to_string())?.into_iter().zip(paths);
+    let info = answers.map(|(known, path)| known.map(|(_, project)| of_modrinth(path, project)));
+    Ok(info.collect())
+}
+
+#[cfg(feature = "modrinth")]
+fn of_modrinth(path: &Path, project: crate::extra::modrinth::Project) -> ResourcepackInfo {
     let filename = path
         .file_name()
         .map(|s| s.to_string_lossy().into_owned())
@@ -124,7 +153,7 @@ async fn try_modrinth(path: &Path) -> Option<ResourcepackInfo> {
         .to_string();
     let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
 
-    Some(ResourcepackInfo {
+    ResourcepackInfo {
         path: path.to_path_buf(),
         filename: stem,
         enabled,
@@ -134,10 +163,10 @@ async fn try_modrinth(path: &Path) -> Option<ResourcepackInfo> {
         pack_format: None,
         supported_formats: None,
         icon: None,
-    })
+    }
 }
 
 #[cfg(not(feature = "modrinth"))]
-async fn try_modrinth(_path: &Path) -> Option<ResourcepackInfo> {
-    None
+async fn ask_modrinth(_paths: &[&Path]) -> Result<Vec<Option<ResourcepackInfo>>, String> {
+    Ok(Vec::new())
 }

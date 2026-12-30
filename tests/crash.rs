@@ -416,6 +416,11 @@ fn classes_of_another_loader() {
     // The loader's own classes, the old NeoForge packages and caught probes
     for (loader, minecraft, text) in [
         (
+            "forge",
+            "1.12.2",
+            "java.lang.NoClassDefFoundError: net/minecraftforge/x/Y",
+        ),
+        (
             "fabric",
             "1.21.1",
             "java.lang.NoClassDefFoundError: net/fabricmc/x/Y",
@@ -484,6 +489,12 @@ fn healthy_logs_stay_without_causes() {
         &context(),
     );
     assert!(harmless.findings.is_empty(), "{harmless:#?}");
+    // Every start of Forge for 26.4.1
+    let forge = analyze(
+        "Ignoring duplicate module on SecureModuleFinder: jtracy: Jar[jar:file:///C:/libs/com/mojang/jtracy/1.14.42/jtracy-1.14.42-natives-windows.jar!/]",
+        &context(),
+    );
+    assert!(forge.findings.is_empty(), "{forge:#?}");
 }
 
 #[test]
@@ -548,6 +559,8 @@ fn a_quilt_instance_runs_mods_of_fabric_and_quilt() {
         assert!(wrong(Some("neoforge"), text), "{text}");
     }
     assert!(wrong(Some("quilt"), forge));
+    assert!(!wrong(Some("forge"), forge));
+    assert!(wrong(Some("forge"), fabric));
     let own = "java.lang.NoClassDefFoundError: org/quiltmc/qsl/base/api/A";
     assert!(!wrong(Some("quilt"), own));
     assert!(wrong(Some("fabric"), own));
@@ -557,6 +570,30 @@ fn a_quilt_instance_runs_mods_of_fabric_and_quilt() {
     // The loader is read from the log
     let start = "[main/INFO]: Loading Minecraft 1.20.1 with Quilt Loader 0.26.4\n";
     assert!(!wrong(None, &format!("{start}{quilt}")));
+    let needs =
+        "\tMod ID: 'forge', Requested by: 'a', Expected range: '[48,)', Actual version: '47.4.32'";
+    for (start, setting) in [
+        (
+            "[main/INFO] [cp.mo.mo.Launcher/MODLAUNCHER]: ModLauncher running: args [--launchTarget, forgeclient, --fml.forgeVersion, 47.4.32, --fml.mcVersion, 1.20.1]",
+            "--forge",
+        ),
+        (
+            "[main/INFO] [cp.mo.mo.Launcher/MODLAUNCHER]: ModLauncher running: args [--fml.forgeVersion, 47.1.106, --fml.forgeGroup, net.neoforged]",
+            "--neoforge",
+        ),
+        (
+            "[main/INFO] [FML]: Forge Mod Loader version 14.23.5.2864 for Minecraft 1.12.2 loading",
+            "--forge",
+        ),
+        (
+            "[main/INFO] [cp.mo.mo.Launcher/MODLAUNCHER]: ModLauncher running: args [--version, 26.4.1, --versionType, release, --launchTarget, forge_client]",
+            "--forge",
+        ),
+    ] {
+        let analysis = analyze(&format!("{start}\n{needs}"), &context());
+        let command = &first(&analysis, CrashCause::IncompatibleMods).command;
+        assert!(command.as_ref().unwrap().contains(setting), "{command:?}");
+    }
     let needs = "Mod 'A' (a) 1.0 requires version 0.27 or later of mod 'Quilt Loader' (quilt_loader), but only the wrong version is present: 0.26.4!";
     let analysis = analyze(&format!("{start}{needs}"), &context());
     let finding = first(&analysis, CrashCause::IncompatibleMods);

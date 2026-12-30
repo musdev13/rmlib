@@ -126,6 +126,34 @@ fn a_given_jar_takes_the_place_of_the_installed_one() {
 }
 
 #[test]
+fn a_jar_is_given_to_old_forge_only() {
+    let tmp = TempDir::new("files_jar_forge");
+    let mut opts = installed(&tmp);
+    opts.client_jar = Some(text(&tmp.write("in/patched.jar", b"")));
+    opts.forge_version = Some("1".into());
+    for (version, refused) in [
+        ("1.6.4", false),
+        ("1.12.2", false),
+        ("1.13", true),
+        ("1.20.1", true),
+        ("26.4.1", true),
+    ] {
+        opts.version_id = version.into();
+        let json = br#"{"mainClass":"Main","libraries":[]}"#;
+        tmp.write(&format!("versions/{version}/{version}.json"), json);
+        tmp.write(
+            &format!("versions/modloaders/forge/{version}/1.json"),
+            br#"{"libraries":[]}"#,
+        );
+        let result = build_argv(&opts, true);
+        assert_eq!(result.is_err(), refused, "{version} {result:?}");
+        if let Err(error) = result {
+            assert!(error.contains("1.13 and newer"), "{error}");
+        }
+    }
+}
+
+#[test]
 fn a_given_json_inherits_from_the_installed_version() {
     let tmp = TempDir::new("files_inherits");
     let mut opts = installed(&tmp);

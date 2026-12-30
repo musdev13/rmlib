@@ -1,5 +1,8 @@
 use std::fmt;
 
+use super::xbox::refusal;
+use crate::core::secret::SecretError;
+
 #[derive(Debug)]
 pub enum AuthError {
     Io(std::io::Error),
@@ -16,6 +19,10 @@ pub enum AuthError {
     },
     InvalidResponse(String),
     DeviceCodeExpired,
+    /// Xbox does not let the account in. Holds the `XErr` number of its answer.
+    Xbox(u64),
+    /// The saved tokens were encrypted by another user or computer, or are damaged.
+    Unreadable(String),
 }
 
 impl fmt::Display for AuthError {
@@ -34,6 +41,11 @@ impl fmt::Display for AuthError {
             },
             AuthError::InvalidResponse(msg) => write!(f, "invalid response: {msg}"),
             AuthError::DeviceCodeExpired => write!(f, "device code expired"),
+            AuthError::Xbox(code) => match refusal(*code) {
+                Some(why) => f.write_str(why),
+                None => write!(f, "Xbox refused the account with the code {code}"),
+            },
+            AuthError::Unreadable(message) => f.write_str(message),
         }
     }
 }
@@ -65,6 +77,18 @@ impl From<reqwest::Error> for AuthError {
 impl From<serde_json::Error> for AuthError {
     fn from(e: serde_json::Error) -> Self {
         AuthError::Json(e)
+    }
+}
+
+impl From<SecretError> for AuthError {
+    fn from(e: SecretError) -> Self {
+        match e {
+            SecretError::Io(e) => AuthError::Io(e),
+            SecretError::Json(e) => AuthError::Json(e),
+            SecretError::Unreadable(message) | SecretError::Closed(message) => {
+                AuthError::Unreadable(message)
+            }
+        }
     }
 }
 

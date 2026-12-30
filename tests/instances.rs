@@ -365,7 +365,8 @@ fn a_missing_profile_stops_the_launch() {
     );
     // Offline: the token without expiry is not refreshed
     let (result, events) = prepare(&instances, "fun", true);
-    assert!(events.is_empty(), "{events:?}");
+    let open = |event: &String| !cfg!(windows) && event.contains("NotEncrypted");
+    assert!(events.iter().all(open), "{events:?}");
     let options = result.unwrap().options;
     assert_eq!(
         (options.token.as_str(), options.uuid.as_str()),
@@ -446,6 +447,43 @@ fn a_quilt_instance_is_prepared_offline() {
     wanted.quilt = Some("latest".into());
     instances.create("latest", &wanted).unwrap();
     assert!(prepare(&instances, "latest", true).0.is_err());
+}
+
+#[cfg(feature = "forge")]
+#[test]
+fn a_forge_instance_is_prepared_offline() {
+    let tmp = TempDir::new("inst_forge");
+    let _home = HomeGuard::new(tmp.path());
+    let instances = Instances::at(tmp.join("instances"));
+    let mut wanted = installed(&tmp);
+    wanted.forge = Some("47.4.32".into());
+    let instance = instances.create("forge", &wanted).unwrap();
+    let (loader, release) = instance.loader().unwrap();
+    assert_eq!((loader.id(), release), ("forge", "47.4.32"));
+    let (result, _) = prepare(&instances, "forge", true);
+    assert!(matches!(result, Err(InstanceError::NotInstalled(ref what))
+        if what.contains("Forge 47.4.32")));
+
+    tmp.write(
+        "versions/modloaders/forge/local/47.4.32.json",
+        br#"{"libraries":[{"name":"g:loader:1"}],"files":[{"path":"g/client.jar"}]}"#,
+    );
+    for (file, missing) in [("g/loader/1/loader-1.jar", true), ("g/client.jar", false)] {
+        tmp.write(&format!("libs/modloaders/forge/{file}"), b"");
+        let (result, events) = prepare(&instances, "forge", true);
+        let options = result.unwrap().options;
+        assert_eq!(options.forge_version.as_deref(), Some("47.4.32"));
+        assert_eq!(options.neoforge_version, None);
+        let told = events.iter().any(|e| e.contains("MissingFiles"));
+        assert_eq!(told, missing, "{file} {events:?}");
+    }
+
+    let mut both = wanted.clone();
+    both.neoforge = Some("1".into());
+    assert!(matches!(
+        instances.create("both", &both),
+        Err(InstanceError::InvalidSettings(_))
+    ));
 }
 
 #[test]
@@ -978,7 +1016,7 @@ mod modpacks {
         let server = http::Server::start(|_, stream| http::ok(stream, b"data"));
         let instances = Instances::at(tmp.join("instances"));
         for dependencies in [
-            r#"{"minecraft":"1.21","forge":"1"}"#,
+            r#"{"minecraft":"1.21","liteloader":"1"}"#,
             r#"{"fabric-loader":"1"}"#,
         ] {
             let archive = pack(&tmp, &manifest(&server, dependencies), &[]);
@@ -1013,6 +1051,37 @@ mod modpacks {
         let done = import(&instances, &archive, Some("copy")).unwrap();
         assert_eq!(done.instance.config, wanted);
         assert!(done.instance.dir.join("config/a.txt").is_file());
+    }
+
+    #[cfg(feature = "forge")]
+    #[test]
+    fn a_forge_pack_is_exported_and_imported() {
+        let tmp = TempDir::new("inst_pack_forge");
+        let _home = HomeGuard::new(tmp.path());
+        let instances = Instances::at(tmp.join("instances"));
+        let mut wanted = config("1.20.1");
+        wanted.forge = Some("47.4.32".into());
+        instances.create("source", &wanted).unwrap();
+        let archive = tmp.join("forge.mrpack");
+        block_on(instances.export_mrpack("source", &archive, &Default::default())).unwrap();
+        let info = rmlib::extra::modrinth::read_mrpack_info(&archive).unwrap();
+        assert_eq!(info.dependencies["forge"], "47.4.32");
+        let done = import(&instances, &archive, Some("copy")).unwrap();
+        assert_eq!(done.instance.config, wanted);
+
+        let server = http::Server::start(|_, stream| http::ok(stream, b"data"));
+        for (minecraft, version, expected) in [
+            ("1.20.1", "1.20.1-47.4.32", "47.4.32"),
+            ("1.7.10", "10.13.4.1614-1.7.10", "10.13.4.1614"),
+        ] {
+            let deps = format!(r#"{{"minecraft":"{minecraft}","forge":"{version}"}}"#);
+            let archive = pack(&tmp, &manifest(&server, &deps), &[]);
+            let done = import(&instances, &archive, Some(minecraft)).unwrap();
+            assert_eq!(done.instance.config.forge.as_deref(), Some(expected));
+        }
+        let deps = r#"{"minecraft":"1.20.1","forge":"../x"}"#;
+        let archive = pack(&tmp, &manifest(&server, deps), &[]);
+        assert!(import(&instances, &archive, Some("bad")).is_err());
     }
 
     #[cfg(feature = "neoforge")]
@@ -1083,13 +1152,13 @@ mod modpacks {
         );
         assert!(!tmp.join("instances").exists());
 
-        let forge = pack(
+        let other = pack(
             &tmp,
-            r#"{"name":"x","versionId":"1","dependencies":{"minecraft":"1.21.1","forge":"1"},"files":[]}"#,
+            r#"{"name":"x","versionId":"1","dependencies":{"minecraft":"1.21.1","liteloader":"1"},"files":[]}"#,
             &[],
         );
         assert!(matches!(
-            instances.preview_mrpack(&forge),
+            instances.preview_mrpack(&other),
             Err(InstanceError::UnsupportedLoader(_))
         ));
     }

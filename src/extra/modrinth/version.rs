@@ -1,6 +1,7 @@
 use super::client::get_json;
 use super::dto::{Version, VersionFilters, VersionType};
 use super::error::ModrinthError;
+use super::project::IDS_BATCH;
 
 pub async fn get_version(version_id: &str) -> Result<Version, ModrinthError> {
     if version_id.is_empty() {
@@ -9,6 +10,17 @@ pub async fn get_version(version_id: &str) -> Result<Version, ModrinthError> {
         ));
     }
     get_json(&format!("/version/{version_id}"), &[]).await
+}
+
+/// Many versions at once. Those that Modrinth does not know are absent.
+pub async fn get_versions(ids: &[String]) -> Result<Vec<Version>, ModrinthError> {
+    let mut found = Vec::new();
+    for batch in ids.chunks(IDS_BATCH) {
+        let ids = serde_json::to_string(batch)?;
+        let versions: Vec<Version> = get_json("/versions", &[("ids", ids)]).await?;
+        found.extend(versions);
+    }
+    Ok(found)
 }
 
 pub async fn get_version_by_hash(hash: &str) -> Result<Version, ModrinthError> {

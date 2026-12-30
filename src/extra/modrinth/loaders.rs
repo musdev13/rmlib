@@ -1,6 +1,7 @@
 //! Loaders that also run the mods of another one.
 
 use super::dto::Version;
+use crate::extra::content::release;
 
 pub(crate) const QUILT: &str = "quilt";
 /// The projects Fabric API and Quilted Fabric API, which contains the first.
@@ -23,25 +24,6 @@ pub fn compatible_loaders(loader: &str) -> Vec<String> {
         .collect()
 }
 
-/// The version number without the names of the loaders.
-fn release(version: &Version) -> Vec<String> {
-    version
-        .version_number
-        .to_lowercase()
-        .replace(QUILT, " ")
-        .replace("fabric", " ")
-        // Loaders of plugins
-        .replace("paper", " ")
-        .replace("spigot", " ")
-        .replace("bukkit", " ")
-        .replace("purpur", " ")
-        .replace("folia", " ")
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|part| !part.is_empty())
-        .map(str::to_string)
-        .collect()
-}
-
 /// The build for `loader` of the same release as `chosen`, if `versions` has one,
 /// else `chosen`. Projects may publish a release once for each loader, under
 /// numbers like `1.2+fabric` and `1.2+quilt`.
@@ -53,11 +35,13 @@ pub fn prefer_loader<'a>(
     if chosen.supports_loader(loader) {
         return chosen;
     }
-    let wanted = release(chosen);
+    let wanted = release(&chosen.version_number);
     versions
         .into_iter()
         .find(|v| {
-            v.project_id == chosen.project_id && v.supports_loader(loader) && release(v) == wanted
+            v.project_id == chosen.project_id
+                && v.supports_loader(loader)
+                && release(&v.version_number) == wanted
         })
         .unwrap_or(chosen)
 }

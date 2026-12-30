@@ -1,5 +1,7 @@
 use std::fmt;
 
+use crate::core::secret::SecretError;
+
 #[derive(Debug)]
 pub enum ElySkinsError {
     Http(reqwest::Error),
@@ -23,6 +25,8 @@ pub enum ElySkinsError {
     InvalidResponse(String),
     /// A browser cookie store could not be used.
     Browser(String),
+    /// A saved session is damaged, or was encrypted by another user or computer.
+    Unreadable(String),
 }
 
 impl fmt::Display for ElySkinsError {
@@ -41,6 +45,7 @@ impl fmt::Display for ElySkinsError {
             Self::InvalidArgument(message) => write!(f, "invalid argument: {message}"),
             Self::InvalidResponse(message) => write!(f, "invalid Ely.by response: {message}"),
             Self::Browser(message) => write!(f, "browser import failed: {message}"),
+            Self::Unreadable(message) => f.write_str(message),
         }
     }
 }
@@ -73,6 +78,18 @@ impl From<std::io::Error> for ElySkinsError {
 impl From<serde_json::Error> for ElySkinsError {
     fn from(e: serde_json::Error) -> Self {
         Self::Json(e)
+    }
+}
+
+impl From<SecretError> for ElySkinsError {
+    fn from(e: SecretError) -> Self {
+        match e {
+            SecretError::Io(e) => Self::Io(e),
+            SecretError::Json(e) => Self::Json(e),
+            SecretError::Unreadable(message) | SecretError::Closed(message) => {
+                Self::Unreadable(message)
+            }
+        }
     }
 }
 

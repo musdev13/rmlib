@@ -5,6 +5,9 @@ mod get_profile;
 mod login;
 mod refresh;
 mod store;
+#[cfg(test)]
+mod tests;
+mod xbox;
 
 pub use dto::{DeviceCode, McProfile, MsTokens};
 pub use error::AuthError;

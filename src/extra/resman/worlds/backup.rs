@@ -224,6 +224,19 @@ impl Worlds {
         Ok(names)
     }
 
+    /// The world a running game has open, if its version locks worlds.
+    pub fn opened(&self) -> Option<String> {
+        let saves = self.saves();
+        let locked = |name: &String| saves.join(name).join("session.lock");
+        let mut names = directories(&saves).ok()?;
+        // A game writes the file when it opens the world
+        names.sort_by_cached_key(|name| {
+            let written = std::fs::metadata(locked(name)).and_then(|m| m.modified());
+            std::cmp::Reverse(written.ok())
+        });
+        names.into_iter().find(|name| in_use(&saves.join(name)))
+    }
+
     /// Names of the worlds that have a folder of backups.
     pub fn backed_up_names(&self) -> Result<Vec<String>, WorldError> {
         directories(&self.dir.join(BACKUPS))
@@ -286,13 +299,18 @@ impl Worlds {
     }
 
     pub(super) fn tree(&self, world: &Path) -> Result<Tree, WorldError> {
-        Tree::read(world, self.siblings)
+        Tree::read(world, self.siblings, false)
+    }
+
+    /// For a world that may be open.
+    pub(super) fn exact_tree(&self, world: &Path) -> Result<Tree, WorldError> {
+        Tree::read(world, self.siblings, true)
     }
 
     /// Changes with any change of the files of the world.
     #[cfg(feature = "server")]
     pub(crate) fn fingerprint(&self, world: &str) -> Result<String, WorldError> {
-        Ok(self.tree(&self.existing(world)?)?.fingerprint())
+        Ok(self.exact_tree(&self.existing(world)?)?.fingerprint())
     }
 
     fn existing(&self, world: &str) -> Result<PathBuf, WorldError> {
@@ -334,7 +352,13 @@ impl Worlds {
         if !options.force && in_use(&path) {
             return Err(WorldError::InUse(world.to_string()));
         }
-        let tree = self.tree(&path)?;
+        let gone = |e| match e {
+            WorldError::Io { source, .. } if source.kind() == std::io::ErrorKind::NotFound => {
+                WorldError::Changed(world.to_string())
+            }
+            e => e,
+        };
+        let tree = self.exact_tree(&path).map_err(gone)?;
         let dir = self.backup_dir(world)?;
         // No check of free space: the archive is smaller than the world by an unknown
         // amount, so a disk that is really full is told by the write
@@ -352,7 +376,7 @@ impl Worlds {
             .tempfile_in(&dir)
             .map_err(WorldError::io(&dir))?;
         let temp = partial.path().to_path_buf();
-        archive::write(&tree, &manifest, partial.as_file_mut(), &temp, work)?;
+        archive::write(&tree, &manifest, partial.as_file_mut(), &temp, work).map_err(gone)?;
         partial
             .as_file()
             .sync_all()
@@ -362,7 +386,8 @@ impl Worlds {
             if in_use(&path) {
                 return Err(WorldError::InUse(world.to_string()));
             }
-            if self.tree(&path)?.fingerprint() != manifest.fingerprint {
+            let now = self.exact_tree(&path).map_err(gone)?;
+            if now.fingerprint() != manifest.fingerprint {
                 return Err(WorldError::Changed(world.to_string()));
             }
         }

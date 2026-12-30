@@ -17,6 +17,8 @@ use crate::core::config::Paths;
 use crate::core::run::NEOFORGE_JAR;
 #[cfg(unix)]
 use crate::core::run::descendants;
+#[cfg(feature = "forge")]
+use crate::core::run::{FORGE_JAR, forge_makes_client};
 use crate::core::run::{
     GameHandle, GameLine, GameStream, LaunchExtras, LaunchOptions, given_version, launch_files,
     prepare_log_config, require_log_config, spawn_client_with, split_args,
@@ -161,6 +163,13 @@ impl Instances {
             if play.client_jar.is_some() && matches!(loader, Some((Loader::NeoForge, _))) {
                 return Err(InstanceError::Launch(NEOFORGE_JAR.into()));
             }
+            #[cfg(feature = "forge")]
+            if play.client_jar.is_some()
+                && matches!(loader, Some((Loader::Forge, _)))
+                && forge_makes_client(&version)
+            {
+                return Err(InstanceError::Launch(FORGE_JAR.into()));
+            }
             let files = launch_files(
                 Some(&version),
                 play.version_json.as_deref(),
@@ -179,6 +188,11 @@ impl Instances {
         let game_args = split("game_args", &config.game_args)?;
         let mut extras = play.extras.clone();
         load_launch_settings(&instance.dir.join(DEFAULT_INSTANCE_FILE))?.apply(&mut extras)?;
+        #[cfg(feature = "ingame")]
+        {
+            let file = instance.dir.join(DEFAULT_INSTANCE_FILE);
+            extras.menu = crate::extra::ingame::complete(&extras.menu, Some(&file));
+        }
         // Before anything is downloaded: a missing wrapper stops the launch
         extras.command_prefix().map_err(InstanceError::Launch)?;
 
@@ -294,6 +308,13 @@ impl Instances {
                 .unwrap_or_else(|| shared.installed_java(&json));
             shared.neoforge(&version, release, &java, events).await?;
         }
+        #[cfg(feature = "forge")]
+        if let Some((Loader::Forge, release)) = &loader {
+            let java = java_path
+                .clone()
+                .unwrap_or_else(|| shared.installed_java(&json));
+            shared.forge(&version, release, &java, events).await?;
+        }
         #[cfg(feature = "ely")]
         {
             let patch = shared.libs.join("authlib-injector.jar");
@@ -329,6 +350,7 @@ impl Instances {
             fabric_version: release(Loader::Fabric),
             quilt_version: release(Loader::Quilt),
             neoforge_version: release(Loader::NeoForge),
+            forge_version: release(Loader::Forge),
             ram_count: config.ram.clone().unwrap_or_else(|| DEFAULT_RAM.into()),
             username: account.username,
             profile_name: account.profile_name,
@@ -405,6 +427,8 @@ async fn latest_release(loader: Loader, minecraft: &str) -> Result<String, Insta
         }
         #[cfg(feature = "neoforge")]
         Loader::NeoForge => crate::extra::neoforge::fetch_list(minecraft).await?,
+        #[cfg(feature = "forge")]
+        Loader::Forge => crate::extra::forge::fetch_list(minecraft).await?,
         #[allow(unreachable_patterns)]
         _ => Vec::new(),
     };

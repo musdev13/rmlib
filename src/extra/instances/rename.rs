@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use super::error::InstanceError;
-use super::shortcut::ShortcutError;
+use super::shortcut::{ShortcutError, folders};
 use super::store::{Instance, Instances, write_config};
 
 /// What [`Instances::rename`] did.
@@ -64,6 +64,7 @@ impl Instances {
         let renamed = self.get(new_name)?;
         let icon = self.icon_path(new_name)?;
         let (shortcuts, shortcut_error) = super::shortcut::rename(
+            &folders(),
             (name, &instance.dir),
             (new_name, &renamed.dir),
             icon.as_deref(),

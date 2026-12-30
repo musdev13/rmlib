@@ -1,5 +1,11 @@
+#[cfg(any(feature = "modrinth", feature = "curseforge"))]
+mod content;
+#[cfg(feature = "curseforge")]
+pub mod curseforge;
 #[cfg(any(feature = "instances", feature = "resman-worlds"))]
 mod dir_name;
+#[cfg(feature = "discord")]
+pub mod discord;
 #[cfg(feature = "ely")]
 pub mod ely;
 #[cfg(feature = "fabric")]
@@ -8,8 +14,18 @@ pub mod fabric;
 // A server needs only a part of it
 #[cfg_attr(not(any(feature = "fabric", feature = "quilt")), allow(dead_code))]
 mod fabric_meta;
+#[cfg(feature = "forge")]
+pub mod forge;
+#[cfg(any(feature = "forge", feature = "server"))]
+mod forge_meta;
+#[cfg(feature = "ingame")]
+pub mod ingame;
+#[cfg(any(feature = "neoforge", feature = "forge", feature = "server"))]
+mod installer;
 #[cfg(feature = "instances")]
 pub mod instances;
+#[cfg(all(windows, any(feature = "curseforge", feature = "instances")))]
+mod known_folder;
 #[cfg(feature = "modrinth")]
 pub mod modrinth;
 #[cfg(any(feature = "resman-servers", feature = "server"))]

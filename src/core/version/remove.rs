@@ -26,7 +26,7 @@ pub fn remove_version(versions: &Path, id: &str) -> Result<(), ErrorType> {
         return Err(ErrorType::NotFound(id.to_string()));
     }
     std::fs::remove_dir_all(&dir).map_err(with_path(&dir))?;
-    for loader in ["fabric", "quilt", "neoforge"] {
+    for loader in ["fabric", "quilt", "neoforge", "forge"] {
         let dir = versions.join("modloaders").join(loader).join(id);
         if real(&dir) {
             std::fs::remove_dir_all(&dir).map_err(with_path(&dir))?;

@@ -4,6 +4,7 @@ use musutils::fs::config::ConfigError;
 
 use super::dto::MsTokens;
 use super::error::AuthError;
+use crate::core::secret;
 
 const FILE_NAME: &str = "ms.json";
 
@@ -24,26 +25,15 @@ pub fn tokens_file_at(dir: Option<&Path>) -> Result<PathBuf, AuthError> {
 }
 
 pub fn save_tokens_at(dir: Option<&Path>, tokens: &MsTokens) -> Result<(), AuthError> {
-    let path = tokens_file_at(dir)?;
-    let text = serde_json::to_string_pretty(tokens)?;
-    musutils::fs::write_atomic_private(&path, text)?;
-    Ok(())
+    Ok(secret::write(&tokens_file_at(dir)?, tokens)?)
 }
 
 pub fn load_tokens_at(dir: Option<&Path>) -> Result<Option<MsTokens>, AuthError> {
-    let path = tokens_file_at(dir)?;
-    if !path.exists() {
-        return Ok(None);
-    }
-    let text = std::fs::read_to_string(&path)?;
-    Ok(Some(serde_json::from_str(&text)?))
+    Ok(secret::read(&tokens_file_at(dir)?)?)
 }
 
 pub fn clear_tokens_at(dir: Option<&Path>) -> Result<(), AuthError> {
-    let path = tokens_file_at(dir)?;
-    if path.exists() {
-        std::fs::remove_file(&path)?;
-    }
+    secret::remove(&tokens_file_at(dir)?)?;
     Ok(())
 }
 

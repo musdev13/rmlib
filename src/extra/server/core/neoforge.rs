@@ -6,14 +6,14 @@ use std::process::Command;
 
 use super::net::{self, Failure, RemoteFile, Sources, Stage};
 use super::{CoreBuild, Launch, Order};
-use crate::extra::neoforge_meta::{
-    InstallerOutput, artifact, installer_url, list_url, parse_list, run_and_collect,
-};
+use crate::core::rename::rename_dir;
+use crate::extra::installer::{InstallerOutput, run_and_collect};
+use crate::extra::neoforge_meta::{artifact, installer_url, list_url, parse_list};
 use crate::extra::server::ServerEvent;
 use crate::extra::server::install::Events;
 
 /// In the stage, for what is not a file of the server.
-const WORK: &str = ".work";
+pub(super) const WORK: &str = ".work";
 
 pub(super) async fn builds(sources: &Sources, version: &str) -> Result<Vec<CoreBuild>, Failure> {
     let Some((url, prefix)) = list_url(&sources.neoforge, version) else {
@@ -63,19 +63,19 @@ pub(super) async fn stage(
     command
         .current_dir(&work)
         .args(["-jar", "installer.jar", "--installServer", "server"]);
-    run_and_collect(command, InstallerOutput::Silent)
+    run_and_collect(command, InstallerOutput::Silent, "NeoForge installer")
         .await
         .map_err(|e| e.to_string())?;
 
     // The rest are scripts, which are not used
     let libraries = stage.path("libraries");
-    std::fs::rename(made.join("libraries"), &libraries).map_err(failed(&libraries))?;
+    rename_dir(&made.join("libraries"), &libraries).map_err(failed(&libraries))?;
     let arguments = format!("libraries/net/neoforged/{}/{build}", artifact(build));
     if !stage.path(&arguments).join(arguments_file()).is_file() {
         return Err(format!("its installer did not write {}", arguments_file()));
     }
     let mut files = Vec::new();
-    list(&libraries, "libraries", &mut files).map_err(failed(&libraries))?;
+    list(&libraries, "libraries/", &mut files).map_err(failed(&libraries))?;
     files.sort();
     stage.files.extend(files);
     Ok(Launch::ArgumentsIn(arguments))
@@ -89,12 +89,13 @@ pub(in crate::extra::server) fn arguments_file() -> &'static str {
     }
 }
 
-fn list(dir: &Path, prefix: &str, files: &mut Vec<String>) -> std::io::Result<()> {
+/// `prefix` is empty or ends with `/`.
+pub(super) fn list(dir: &Path, prefix: &str, files: &mut Vec<String>) -> std::io::Result<()> {
     for entry in std::fs::read_dir(dir)? {
         let entry = entry?;
-        let name = format!("{prefix}/{}", entry.file_name().to_string_lossy());
+        let name = format!("{prefix}{}", entry.file_name().to_string_lossy());
         if entry.file_type()?.is_dir() {
-            list(&entry.path(), &name, files)?;
+            list(&entry.path(), &format!("{name}/"), files)?;
         } else {
             files.push(name);
         }

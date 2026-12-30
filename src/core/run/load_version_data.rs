@@ -45,6 +45,21 @@ pub fn load_quilt_version_data(
     )
 }
 
+/// [`load_version_data`] with Forge.
+pub fn load_forge_version_data(
+    version_id: &str,
+    forge_version: &str,
+    paths: &LaunchPaths,
+    logs: bool,
+) -> Result<VersionData, String> {
+    load_with(
+        version_id,
+        Some(("forge", "Forge", forge_version)),
+        paths,
+        logs,
+    )
+}
+
 /// `loader` is its directory in `modloaders`, its name for people and its version.
 fn load_with(
     version_id: &str,

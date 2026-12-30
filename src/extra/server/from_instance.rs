@@ -12,6 +12,7 @@ use super::install::ServerEvent;
 use super::properties::Properties;
 use super::store::{PROPERTIES_FILE, Server, ServerConfig, Servers, write_new};
 use super::{ServerCore, custom};
+use crate::core::rename::rename_dir;
 use crate::extra::instances::{Instance, Loader, running};
 use crate::extra::resman::worlds::{WorldError, Worlds};
 
@@ -67,6 +68,7 @@ fn core_of(instance: &Instance) -> Result<(String, CoreChoice), ServerError> {
     let core = match loader {
         Loader::Fabric => ServerCore::Fabric,
         Loader::Quilt => ServerCore::Quilt,
+        Loader::Forge => ServerCore::Forge,
         Loader::NeoForge => {
             // As the core names it, see `instances::name_neoforge`
             if version == "1.20.1" && build.starts_with("47.") {
@@ -253,7 +255,7 @@ impl Servers {
         let staged = server_worlds.stage_import(&source)?;
         staged.merge_dimensions()?;
         let target = dir.join("world");
-        std::fs::rename(staged.world(), &target).map_err(ServerError::io(&target))?;
+        rename_dir(&staged.world(), &target).map_err(ServerError::io(&target))?;
         drop(staged);
         // What the staging left is not for the server
         let _ = std::fs::remove_file(dir.join(".rml-lock"));
@@ -350,5 +352,35 @@ mod tests {
         let absent = servers.make_from_instance(&instance, "no", "u", &|_| {}, async |_| None);
         assert!(absent.await.is_err());
         assert_eq!(servers.names().unwrap(), ["s", "t"]);
+    }
+
+    #[tokio::test]
+    async fn a_forge_instance_becomes_a_forge_server() {
+        let temp = tempfile::tempdir().unwrap();
+        let instances = Instances::at(temp.path().join("instances"));
+        let mut config = InstanceConfig {
+            version_id: Some("1.20.1".into()),
+            forge: Some("47.3.0".into()),
+            versions: Some(temp.path().join("versions")),
+            ..Default::default()
+        };
+        let instance = instances.create("game", &config).unwrap();
+        for file in ["saves/w/level.dat", "mods/a.jar"] {
+            let path = instance.dir.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "x").unwrap();
+        }
+        let servers = Servers::at(temp.path().join("servers"));
+        let made = servers
+            .make_from_instance(&instance, "w", "s", &|_| {}, async |_| None)
+            .await
+            .unwrap();
+        let choice = made.server.core().unwrap();
+        assert_eq!(choice, CoreChoice::new(ServerCore::Forge, Some("47.3.0")));
+        assert!(made.server.dir.join("mods/a.jar").is_file());
+
+        config.forge = Some("latest".into());
+        let instance = instances.create("newest", &config).unwrap();
+        assert!(core_of(&instance).is_err());
     }
 }

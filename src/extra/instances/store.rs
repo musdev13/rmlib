@@ -2,38 +2,18 @@ use std::fmt;
 use std::path::{Component, Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 use super::clean::size_of;
 use super::error::InstanceError;
 use super::name::validate_name;
+use super::shortcut::folders;
 use crate::core::disk::check_copy;
 use crate::extra::profiles::{DEFAULT_INSTANCE_FILE, InstanceConfig};
 
 const STAGING_PREFIX: &str = ".rml-tmp-";
 const TRASH_PREFIX: &str = ".rml-del-";
 const PACK_KEY: &str = "pack";
-/// Every key of [`InstanceConfig`]: other keys of `rml.json` are kept on save.
-const CONFIG_KEYS: [&str; 18] = [
-    "version_id",
-    "ram",
-    "username",
-    "ely",
-    "betafix",
-    "profile",
-    "jvm_args",
-    "game_args",
-    "versions",
-    "assets",
-    "libs",
-    "game_path",
-    "spawn_path",
-    "java",
-    "fabric",
-    "quilt",
-    "neoforge",
-    "auth_path",
-];
 
 /// The modpack an instance was made from, stored under `pack` in `rml.json`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -48,10 +28,16 @@ pub enum Loader {
     Fabric,
     Quilt,
     NeoForge,
+    Forge,
 }
 
 impl Loader {
-    pub const ALL: [Loader; 3] = [Loader::Fabric, Loader::Quilt, Loader::NeoForge];
+    pub const ALL: [Loader; 4] = [
+        Loader::Fabric,
+        Loader::Quilt,
+        Loader::NeoForge,
+        Loader::Forge,
+    ];
 
     /// The name in commands, on Modrinth and of the setting in `rml.json`.
     pub fn id(&self) -> &'static str {
@@ -59,6 +45,7 @@ impl Loader {
             Loader::Fabric => "fabric",
             Loader::Quilt => "quilt",
             Loader::NeoForge => "neoforge",
+            Loader::Forge => "forge",
         }
     }
 
@@ -68,6 +55,7 @@ impl Loader {
             Loader::Fabric => cfg!(feature = "fabric"),
             Loader::Quilt => cfg!(feature = "quilt"),
             Loader::NeoForge => cfg!(feature = "neoforge"),
+            Loader::Forge => cfg!(feature = "forge"),
         }
     }
 
@@ -77,6 +65,7 @@ impl Loader {
             Loader::Fabric => &config.fabric,
             Loader::Quilt => &config.quilt,
             Loader::NeoForge => &config.neoforge,
+            Loader::Forge => &config.forge,
         }
     }
 
@@ -85,6 +74,7 @@ impl Loader {
             Loader::Fabric => &mut config.fabric,
             Loader::Quilt => &mut config.quilt,
             Loader::NeoForge => &mut config.neoforge,
+            Loader::Forge => &mut config.forge,
         }
     }
 
@@ -93,6 +83,7 @@ impl Loader {
             Loader::Fabric => "Fabric",
             Loader::Quilt => "Quilt",
             Loader::NeoForge => "NeoForge",
+            Loader::Forge => "Forge",
         }
     }
 }
@@ -150,11 +141,19 @@ impl Staging {
         if self.target.symlink_metadata().is_ok() {
             return Err(InstanceError::AlreadyExists(self.name));
         }
-        std::fs::rename(self.dir.path(), &self.target).map_err(InstanceError::io(&self.target))?;
+        crate::core::rename::rename_dir(self.dir.path(), &self.target)
+            .map_err(InstanceError::io(&self.target))?;
         // The path no longer exists: nothing left to remove
         let _ = self.dir.keep();
         Ok(())
     }
+}
+
+/// Some packs carry the game version in the name of a Forge release: `1.20.1-47.4.32`.
+pub(crate) fn name_forge(minecraft: &str, loader: &mut String) {
+    let version = loader.strip_prefix(&format!("{minecraft}-"));
+    let version = version.unwrap_or(loader);
+    *loader = version.split('-').next().unwrap_or(version).to_string();
 }
 
 /// The only loader of the settings with its version.
@@ -167,7 +166,7 @@ pub(super) fn one_loader(
     let first = chosen.next();
     if chosen.next().is_some() {
         return Err(InstanceError::InvalidSettings(
-            "an instance has one mod loader: Fabric, Quilt or NeoForge".into(),
+            "an instance has one mod loader: Fabric, Quilt, NeoForge or Forge".into(),
         ));
     }
     Ok(first)
@@ -208,16 +207,7 @@ pub(super) fn write_config(
         path: path.clone(),
         source,
     };
-    let mut object: Map<String, Value> = std::fs::read(&path)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default();
-    for key in CONFIG_KEYS {
-        object.remove(key);
-    }
-    if let Value::Object(fields) = serde_json::to_value(config).map_err(json_error)? {
-        object.extend(fields);
-    }
+    let mut object = config.merged_into(&path).map_err(json_error)?;
     if let Some(pack) = pack {
         object.insert(
             PACK_KEY.to_string(),
@@ -525,7 +515,7 @@ impl Instances {
             std::fs::remove_file(&dir)
                 .or_else(|_| std::fs::remove_dir(&dir))
                 .map_err(InstanceError::io(&dir))?;
-            super::shortcut::forget(name, &dir);
+            super::shortcut::forget(&folders(), name, &dir);
             return Ok(());
         }
         // Renamed first, so that a failure part way leaves no half instance behind
@@ -535,7 +525,7 @@ impl Instances {
             .map_err(InstanceError::io(&self.root))?;
         let doomed = trash.path().join("instance");
         crate::core::rename::rename_dir(&dir, &doomed).map_err(InstanceError::io(&dir))?;
-        super::shortcut::forget(name, &dir);
+        super::shortcut::forget(&folders(), name, &dir);
         std::fs::remove_dir_all(&doomed).map_err(InstanceError::io(&doomed))
     }
 }

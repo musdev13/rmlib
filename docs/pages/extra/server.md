@@ -1,6 +1,6 @@
 # extra::server
 
-Feature `server` (on by default; implies `instances` and `resman-worlds`). Runs Minecraft servers of one's own, each in a directory `<servers_path>/<name>`. A server is vanilla, or has a core: a loader for mods (Fabric, Quilt, NeoForge) or a server for plugins (Paper, Folia, Purpur), or runs a [jar of your own](#a-jar-of-your-own). The multiplayer list of the game is [resman::servers](resman-servers.md).
+Feature `server` (on by default; implies `instances` and `resman-worlds`). Runs Minecraft servers of one's own, each in a directory `<servers_path>/<name>`. A server is vanilla, or has a core: a loader for mods (Fabric, Quilt, NeoForge, Forge) or a server for plugins (Paper, Folia, Purpur), or runs a [jar of your own](#a-jar-of-your-own). The multiplayer list of the game is [resman::servers](resman-servers.md).
 
 ```rust
 use rmlib::extra::server::{Properties, ServerConfig, Servers, host};
@@ -49,9 +49,9 @@ Nothing is printed. Everything but `install` and `host` blocks for a moment.
 
 ## Cores
 
-`ServerCore` is `Vanilla` (the default), `Fabric`, `Quilt`, `NeoForge` for mods, `Paper`, `Folia`, `Purpur` for plugins, and `Custom` for [a jar of your own](#a-jar-of-your-own). `as_str()` and `parse()` (any case) give the stored name, `title()` the name to show, `content_dir()` the directory it loads from (`mods`, `plugins`, `None` for vanilla and custom).
+`ServerCore` is `Vanilla` (the default), `Fabric`, `Quilt`, `NeoForge`, `Forge` for mods, `Paper`, `Folia`, `Purpur` for plugins, and `Custom` for [a jar of your own](#a-jar-of-your-own). `as_str()` and `parse()` (any case) give the stored name, `title()` the name to show, `content_dir()` the directory it loads from (`mods`, `plugins`, `None` for vanilla and custom).
 
-Files come from: Mojang for `server.jar` of vanilla and of Fabric and Quilt; PaperMC's Fill API for Paper and Folia; the Purpur API for Purpur; the Fabric and Quilt meta APIs and their Maven repositories; the Maven repository of NeoForge. Every download is hash-checked: SHA-1 and size for Mojang's files, SHA-256 or SHA-1 where the source gives one. Purpur gives only an MD5 for its jar, so that is all that is checked.
+Files come from: Mojang for `server.jar` of vanilla and of Fabric and Quilt; PaperMC's Fill API for Paper and Folia; the Purpur API for Purpur; the Fabric and Quilt meta APIs and their Maven repositories; the Maven repositories of NeoForge and Forge. Every download is hash-checked: SHA-1 and size for Mojang's files, SHA-256 or SHA-1 where the source gives one. Purpur gives only an MD5 for its jar, so that is all that is checked. The official installers of NeoForge and Forge run with `--installServer` and download the rest themselves; Forge is offered for Minecraft 1.6 and newer.
 
 | Item | Notes |
 |---|---|
@@ -86,7 +86,7 @@ Settings: `core` is stored only for a core that is not vanilla; `core_version` o
 `Server::content()` is what a server loads, as a `ServerContent`: that of its core, or for a custom one, in this order:
 
 1. what was chosen with `Servers::set_content(name, Some(content))`, stored as `loads`; `None` goes back to finding it out, `Server::chosen_content()` reads it;
-2. what the jar is: the server launchers of Fabric and Quilt, Paper, Folia, Purpur, Spigot and CraftBukkit are recognised;
+2. what the jar is: the server launchers of Fabric, Quilt and Forge, Paper, Folia, Purpur, Spigot and CraftBukkit are recognised;
 3. the directory `mods/` or `plugins/`, if only one of them is there, or only one has jars.
 
 It is `None` for vanilla, and if nothing tells.
@@ -194,6 +194,8 @@ Nothing is moved or deleted for a warning; the user has to look after it.
 ## The background process
 
 `host` runs until the server ends. It holds a lock that the system frees however it ends, owns the console of Java, and stops the server properly on `SIGTERM`, `SIGINT` and `SIGHUP`; if that takes over a minute it uses force. On Windows a process without a console gets no such signals.
+
+The console is UTF-8 on every system: Java starts with `-Dfile.encoding=UTF-8` and the same for `stdin`, `stdout` and `stderr`. `jvm_args` come after them.
 
 | `ServerState` | |
 |---|---|

@@ -10,6 +10,9 @@ use super::record::Archive;
 #[cfg(feature = "resman-worlds")]
 use crate::core::cancellation::CancellationToken;
 use crate::core::disk::check_space;
+use crate::core::download::Policy;
+#[cfg(feature = "curseforge")]
+use crate::extra::instances::curseforge::download_error;
 use crate::extra::instances::playtime::running;
 use crate::extra::instances::snapshot::{
     Locked, PACK_FILE, STAGING_PREFIX, TransactionError, locate, remove_leftovers,
@@ -66,6 +69,7 @@ async fn stage(
     };
     let inside = new.iter().filter_map(|(_, source)| match source {
         Source::Archive { path, .. } => entry(&archive, path).map(|(_, size)| size),
+        Source::Here { from, .. } => from.metadata().ok().map(|m| m.len()),
         Source::Download(_) => None,
     });
     let size = inside.fold(plan.download, u64::saturating_add);
@@ -89,13 +93,27 @@ async fn stage(
                 temp.persist(&place)
                     .map_err(|e| PackError::io(&place)(e.error))?;
             }
+            Source::Here { from, sha1 } => {
+                let mut original = std::fs::File::open(from).map_err(PackError::io(from))?;
+                let copied = std::fs::File::create(&place)
+                    .and_then(|mut copy| std::io::copy(&mut original, &mut copy));
+                copied.map_err(PackError::io(&place))?;
+                if !sha1_file(&place)?.eq_ignore_ascii_case(sha1) {
+                    return Err(PackError::Changed(from.display().to_string()));
+                }
+            }
         }
         staged.push((place, target.clone()));
     }
-    download_pack(jobs, &|done, total| {
-        on_event(PackEvent::Downloading { done, total })
-    })
-    .await?;
+    let progress = |done, total| on_event(PackEvent::Downloading { done, total });
+    #[cfg(feature = "curseforge")]
+    if let Some(client) = &plan.curseforge {
+        download_pack(jobs, &client.policy(), &progress)
+            .await
+            .map_err(download_error::<PackError>)?;
+        return Ok(staged);
+    }
+    download_pack(jobs, &Policy::default(), &progress).await?;
     Ok(staged)
 }
 
@@ -125,6 +143,7 @@ fn write_settings(instance: &Instance, plan: &PackPlan) -> Result<(), PackError>
         config.fabric = wanted.fabric.clone();
         config.quilt = wanted.quilt.clone();
         config.neoforge = wanted.neoforge.clone();
+        config.forge = wanted.forge.clone();
     }
     Ok(write_config(&instance.dir, &config, Some(&plan.to))?)
 }
@@ -240,9 +259,9 @@ impl Instances {
         check_unchanged(dir, plan)?;
         let mut follow = Follow::find(dir, plan)?;
 
-        let label = match &plan.record {
-            Some(_) => "before pack update",
-            None => "before pack repair",
+        let label = match plan.repair {
+            false => "before pack update",
+            true => "before pack repair",
         };
         // The new pack can have the name of a file of the player: a way back needs it too
         let listed = plan.record.iter().flat_map(|record| record.paths());
@@ -261,9 +280,15 @@ impl Instances {
             follow.settings()?;
             swap(dir, plan, &staged, &on_event)?;
             follow.lock(dir, plan)?;
-            if plan.record.is_some() {
+            if let Some(record) = &plan.record {
                 // They may have changed during the download
                 write_settings(&self.get(&plan.instance)?, plan)?;
+                let mut noted = record.clone();
+                let instance = self.get(&plan.instance)?;
+                noted.note_mods(dir, instance.loader().map(|(l, _)| l));
+                if noted != *record {
+                    noted.write(dir)?;
+                }
             }
             Ok(())
         });

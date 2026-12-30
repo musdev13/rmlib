@@ -1,10 +1,34 @@
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 
 use super::error::ProfileError;
 
 pub const DEFAULT_INSTANCE_FILE: &str = "rml.json";
+
+/// Every key of [`InstanceConfig`]: other keys of `rml.json` are kept on save.
+const CONFIG_KEYS: [&str; 19] = [
+    "version_id",
+    "ram",
+    "username",
+    "ely",
+    "betafix",
+    "profile",
+    "jvm_args",
+    "game_args",
+    "versions",
+    "assets",
+    "libs",
+    "game_path",
+    "spawn_path",
+    "java",
+    "fabric",
+    "quilt",
+    "neoforge",
+    "forge",
+    "auth_path",
+];
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InstanceConfig {
@@ -43,10 +67,28 @@ pub struct InstanceConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub neoforge: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forge: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auth_path: Option<PathBuf>,
 }
 
 impl InstanceConfig {
+    /// The content of the file at `path` with these settings in place of its own. Keys
+    /// it does not know are kept.
+    pub(crate) fn merged_into(&self, path: &Path) -> serde_json::Result<Map<String, Value>> {
+        let mut object: Map<String, Value> = std::fs::read(path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
+        for key in CONFIG_KEYS {
+            object.remove(key);
+        }
+        if let Value::Object(fields) = serde_json::to_value(self)? {
+            object.extend(fields);
+        }
+        Ok(object)
+    }
+
     pub fn merge_missing_from(&mut self, other: &InstanceConfig) {
         macro_rules! fill {
             ($($field:ident),* $(,)?) => {
@@ -59,18 +101,21 @@ impl InstanceConfig {
         }
         fill!(
             version_id, ram, username, ely, betafix, profile, jvm_args, game_args, versions,
-            assets, libs, game_path, spawn_path, java, fabric, quilt, neoforge, auth_path,
+            assets, libs, game_path, spawn_path, java, fabric, quilt, neoforge, forge, auth_path,
         );
     }
 
     /// Whether a mod loader is chosen.
     pub fn has_loader(&self) -> bool {
-        self.fabric.is_some() || self.quilt.is_some() || self.neoforge.is_some()
+        self.fabric.is_some()
+            || self.quilt.is_some()
+            || self.neoforge.is_some()
+            || self.forge.is_some()
     }
 
     /// Back to the game without mod loaders.
     pub fn clear_loader(&mut self) {
-        (self.fabric, self.quilt, self.neoforge) = (None, None, None);
+        (self.fabric, self.quilt, self.neoforge, self.forge) = (None, None, None, None);
     }
 
     /// The same settings with relative paths taken from `dir`, the directory of the
@@ -113,7 +158,7 @@ pub fn instance_default_path(game_path: &Path) -> PathBuf {
 }
 
 pub fn save_instance(path: &Path, cfg: &InstanceConfig) -> Result<(), ProfileError> {
-    let text = serde_json::to_string_pretty(cfg)?;
+    let text = serde_json::to_string_pretty(&cfg.merged_into(path)?)?;
     musutils::fs::write_atomic(path, text)?;
     Ok(())
 }

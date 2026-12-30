@@ -486,6 +486,54 @@ fn configured_instances_keep_their_files_when_another_directory_is_cleaned_for()
 }
 
 #[test]
+fn forge_and_what_it_finds_by_itself_are_known() {
+    let tree = Tree::new("clean_forge");
+    let _home = HomeGuard::new(&tree.tmp.join("home"));
+    let versions = [
+        ("1.20.1", "1", "1.20.1-forge-1"),
+        ("1.20.1", "2", "1.20.1-forge-2"),
+        ("1.7.10", "3", "1.7.10-Forge3-1.7.10"),
+    ];
+    for (minecraft, release, id) in versions {
+        let profile = serde_json::json!({
+            "id": id, "inheritsFrom": minecraft, "mainClass": "Main",
+            "libraries": [{"name": format!("g:loader:{release}")}],
+            "files": [{"path": format!("g/client/{release}/client-{release}.jar")}],
+        });
+        tree.write(
+            &format!("versions/modloaders/forge/{minecraft}/{release}.json"),
+            &profile.to_string(),
+        );
+        for file in ["loader/{}/loader-{}.jar", "client/{}/client-{}.jar"] {
+            let file = file.replace("{}", release);
+            tree.write(&format!("libs/modloaders/forge/g/{file}"), "l");
+        }
+    }
+    let config = InstanceConfig {
+        version_id: Some("1.20.1".into()),
+        forge: Some("1".into()),
+        ..Default::default()
+    };
+    tree.instances.create("forge", &config).unwrap();
+    assert!(!tree.planned(false).iter().any(|p| p.contains("forge")));
+    // Only the installer needed this program
+    let tool = "libs/modloaders/forge/g/tool/1/tool-1.jar";
+    tree.write(tool, "l");
+    assert!(tree.planned(false).contains(&tool.to_string()));
+    clean(&tree.instances, &tree.dirs, &options(true)).unwrap();
+    for (minecraft, release, _) in versions {
+        let kept = release == "1";
+        for path in [
+            format!("versions/modloaders/forge/{minecraft}/{release}.json"),
+            format!("libs/modloaders/forge/g/loader/{release}/loader-{release}.jar"),
+            format!("libs/modloaders/forge/g/client/{release}/client-{release}.jar"),
+        ] {
+            assert_eq!(tree.has(&path), kept, "{path}");
+        }
+    }
+}
+
+#[test]
 fn quilt_profiles_and_libraries_are_known() {
     let tree = Tree::new("clean_quilt");
     let _home = HomeGuard::new(&tree.tmp.join("home"));

@@ -76,5 +76,7 @@ pub async fn login_with_totp(
         client_token: response.client_token,
         profile_id: profile.id,
         profile_name: profile.name,
+        refresh_token: None,
+        expires_in: None,
     })
 }

@@ -1,11 +1,9 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::core::version::install::InstallOptions;
 use crate::core::version::{ErrorType, with_path};
-use crate::extra::neoforge_meta::{
-    InstallerOutput, MAVEN_URL, installer_url, is_forge_named, run_and_collect,
-};
+use crate::extra::installer::{Game, InstallerOutput, run_and_collect};
+use crate::extra::neoforge_meta::{MAVEN_URL, installer_url, is_forge_named};
 
 pub async fn install(
     version_id: String,
@@ -17,79 +15,24 @@ pub async fn install(
     if !crate::core::safe_name(&version_id) || !crate::core::safe_name(&neoforge_version) {
         return Err(ErrorType::InvalidData("invalid version identifier".into()));
     }
-    let soft = true;
-    let iclient = true;
-    let ilibs = true;
-    let iassets = true;
-    let alibs = 150;
-    let aassets = 350;
-    let json_path = None;
-
-    let base = crate::core::version::install::install(&InstallOptions {
-        version_id: Some(version_id.clone()),
-        json_path,
-        versions_path: versions_path_option.clone(),
-        libs_path: libs_path_option.clone(),
-        assets_path: assets_path_option.clone(),
-        soft,
-        iclient,
-        ilibs,
-        iassets,
-        alibs,
-        aassets,
-        ..InstallOptions::default()
-    })
-    .await;
-
-    // Failed downloads and Java of the base version are returned at the end, the install goes on
-    let base_error = failed_downloads(base)?;
-
-    let (_, _, _, versions_path, libs_path, _) =
-        crate::core::version::install::resolve_installation_paths(
-            versions_path_option,
-            libs_path_option,
-            assets_path_option,
-        )?;
-
-    let java = installed_java(&versions_path, &version_id).unwrap_or_else(|| "java".into());
-    if let Err(e) = install_loader(
-        &versions_path,
-        &libs_path,
+    let game = Game::install(
+        &version_id,
+        versions_path_option,
+        libs_path_option,
+        assets_path_option,
+    )
+    .await?;
+    let loader = install_loader(
+        &game.versions_path,
+        &game.libs_path,
         &version_id,
         &neoforge_version,
-        &java,
+        &game.java,
         MAVEN_URL,
         InstallerOutput::Stderr,
     )
-    .await
-    {
-        return Err(installer_error(e, base_error));
-    }
-    match base_error {
-        Some(e) => Err(e),
-        None => Ok(()),
-    }
-}
-
-// Stays `Installer`: a `Java` error means that NeoForge is installed
-fn installer_error(error: ErrorType, base_error: Option<ErrorType>) -> ErrorType {
-    match (error, base_error) {
-        (ErrorType::Installer(message), Some(ErrorType::Java(reason))) => {
-            ErrorType::Installer(format!(
-                "{message}
-{reason}"
-            ))
-        }
-        (error, _) => error,
-    }
-}
-
-fn failed_downloads(base: Result<(), ErrorType>) -> Result<Option<ErrorType>, ErrorType> {
-    match base {
-        Ok(()) => Ok(None),
-        Err(e @ (ErrorType::Incomplete { .. } | ErrorType::Java(_))) => Ok(Some(e)),
-        Err(e) => Err(e),
-    }
+    .await;
+    game.finish(loader)
 }
 
 /// The loader part of [`install`]: downloads and runs the installer with `java`.
@@ -152,18 +95,7 @@ async fn run_installer(
         .arg(&installer_filename)
         .arg("--install-client")
         .arg("./fakemc");
-    run_and_collect(command, output).await
-}
-
-fn installed_java(versions_path: &Path, version_id: &str) -> Option<PathBuf> {
-    let json_path = versions_path
-        .join(version_id)
-        .join(format!("{version_id}.json"));
-    let json: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(json_path).ok()?).ok()?;
-    let runtime_path = crate::core::config::Paths::load().ok()?.runtime_pathbuf();
-    let req = crate::core::java::required_java(&json);
-    crate::core::java::find_java(&req.component, &runtime_path)
+    run_and_collect(command, output, "NeoForge installer").await
 }
 
 fn move_installed_files(
@@ -214,47 +146,16 @@ mod tests {
 
     #[cfg(unix)]
     use super::install_loader;
-    use super::{failed_downloads, installer_error, move_installed_files};
+    use super::move_installed_files;
     use crate::core::version::ErrorType;
     #[cfg(unix)]
-    use crate::extra::neoforge_meta::InstallerOutput;
+    use crate::extra::installer::InstallerOutput;
 
     fn temp_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("rmlib_{name}_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
-    }
-
-    #[test]
-    fn failed_downloads_do_not_stop_the_install() {
-        let incomplete = ErrorType::Incomplete {
-            libraries: 0,
-            assets: 1,
-        };
-        assert!(failed_downloads(Ok(())).unwrap().is_none());
-        assert!(failed_downloads(Err(incomplete)).unwrap().is_some());
-        assert!(
-            failed_downloads(Err(ErrorType::Java("no build".into())))
-                .unwrap()
-                .is_some()
-        );
-        assert!(failed_downloads(Err(ErrorType::NoSource)).is_err());
-    }
-
-    #[test]
-    fn a_failed_installer_keeps_the_java_error() {
-        let installer = ErrorType::Installer("program not found".into());
-        let error = installer_error(installer, Some(ErrorType::Java("no build".into())));
-        assert!(matches!(error, ErrorType::Installer(_)), "got: {error}");
-        let message = error.to_string();
-        assert!(
-            message.contains(
-                "program not found
-no build"
-            ),
-            "got: {message}"
-        );
     }
 
     #[test]

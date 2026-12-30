@@ -7,8 +7,9 @@ use serde_json::Value;
 use crate::core::run::prepare_paths::LaunchPaths;
 use crate::core::run::resolve_environment::resolve_environment;
 use crate::core::run::{
-    LaunchOptions, VersionData, dto::LaunchContext, load_quilt_version_data, load_version_data,
-    prepare_paths::paths_with, verify_libraries::artifacts,
+    LaunchOptions, VersionData, dto::LaunchContext, load_forge_version_data,
+    load_quilt_version_data, load_version_data, prepare_paths::paths_with,
+    verify_libraries::artifacts,
 };
 
 /// The version and the files of a launch, see [`launch_files`].
@@ -98,15 +99,20 @@ pub(super) fn load_launch(
     if opts.client_jar.is_some() && opts.neoforge_version.is_some() {
         return Err(NEOFORGE_JAR.into());
     }
+    let forge_client = opts.forge_version.is_some() && forge_makes_client(&opts.version_id);
+    if opts.client_jar.is_some() && forge_client {
+        return Err(FORGE_JAR.into());
+    }
     let version_json = opts
         .version_json
         .as_deref()
         .map(|path| given_file("version JSON", path))
         .transpose()?;
     let mut client_jar = opts.client_jar.as_deref().map(given_jar).transpose()?;
-    // NeoForge does not take the game from this JAR
+    // NeoForge and newer Forge do not take the game from this JAR
     if client_jar.is_none()
         && opts.neoforge_version.is_none()
+        && !forge_client
         && let Some(path) = &version_json
     {
         let beside = path.with_extension("jar");
@@ -124,9 +130,17 @@ pub(super) fn load_launch(
         &opts.game_path,
         version_json,
     )?;
-    let version_data = match (&opts.fabric_version, &opts.quilt_version) {
-        (None, Some(quilt)) => load_quilt_version_data(&opts.version_id, quilt, &paths, logs)?,
-        (fabric, _) => load_version_data(
+    let version_data = match (
+        &opts.fabric_version,
+        &opts.quilt_version,
+        &opts.neoforge_version,
+        &opts.forge_version,
+    ) {
+        (None, Some(quilt), ..) => load_quilt_version_data(&opts.version_id, quilt, &paths, logs)?,
+        (None, None, None, Some(forge)) => {
+            load_forge_version_data(&opts.version_id, forge, &paths, logs)?
+        }
+        (fabric, ..) => load_version_data(
             &opts.version_id,
             fabric.as_deref(),
             opts.neoforge_version.as_deref(),
@@ -175,6 +189,19 @@ pub(crate) fn given_version(
 
 pub(crate) const NEOFORGE_JAR: &str =
     "a client JAR cannot be given with NeoForge: NeoForge does not take the game from it";
+
+pub(crate) const FORGE_JAR: &str = "a client JAR cannot be given with Forge for Minecraft 1.13 and newer: Forge does not take the game from it";
+
+/// Since 1.13 Forge comes with a client of its own, before that it changes the given one.
+pub(crate) fn forge_makes_client(version_id: &str) -> bool {
+    let minor = version_id.strip_prefix("1.").and_then(|rest| {
+        rest.split(|c: char| !c.is_ascii_digit())
+            .next()?
+            .parse()
+            .ok()
+    });
+    minor.is_none_or(|minor: u32| minor >= 13)
+}
 
 fn given_file(what: &str, path: &str) -> Result<PathBuf, String> {
     let path = musutils::fs::expand(path);

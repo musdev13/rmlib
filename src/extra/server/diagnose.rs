@@ -16,6 +16,7 @@ impl Servers {
             Some(ServerContent::Of(ServerCore::Fabric)) => Some("fabric".into()),
             Some(ServerContent::Of(ServerCore::Quilt)) => Some("quilt".into()),
             Some(ServerContent::Of(ServerCore::NeoForge)) => Some("neoforge".into()),
+            Some(ServerContent::Of(ServerCore::Forge)) => Some("forge".into()),
             _ => None,
         };
         let context = CrashContext {

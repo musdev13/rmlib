@@ -481,6 +481,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "discord-rich-presence"
+version = "1.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "52792f3c48f70b2f35735e1496e44debb0bf2d5bb2cbddf3bf1709507a6f53d7"
+dependencies = [
+ "log",
+ "serde",
+ "serde_derive",
+ "serde_json",
+ "serde_repr",
+ "thiserror",
+ "uuid 0.8.2",
+]
+
+[[package]]
 name = "displaydoc"
 version = "0.2.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1574,13 +1589,14 @@ dependencies = [
 
 [[package]]
 name = "rmlib"
-version = "0.19.0"
+version = "0.20.0"
 dependencies = [
  "aes",
  "aes-gcm",
  "base64",
  "cbc",
  "clap",
+ "discord-rich-presence",
  "flate2",
  "libc",
  "md-5",
@@ -2378,6 +2394,15 @@ checksum = "06abde3611657adf66d383f00b093d7faecc7fa57071cce2578660c9f1010821"
 
 [[package]]
 name = "uuid"
+version = "0.8.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bc5cf98d8186244414c848017f0e2676b3fcb46807f6668a97dfe67359a3c4b7"
+dependencies = [
+ "getrandom 0.2.17",
+]
+
+[[package]]
+name = "uuid"
 version = "1.30.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "22fba122fa19a06b197404c06a270ca3f71336b6be37e3caacbb1f8060bd844b"
@@ -2719,7 +2744,7 @@ dependencies = [
  "serde_repr",
  "tokio",
  "uds_windows",
- "uuid",
+ "uuid 1.30.0",
  "windows-sys 0.101.0",
  "winnow 1.0.5",
  "zbus_macros",

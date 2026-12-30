@@ -8,6 +8,7 @@ pub enum ModLoader {
     Fabric,
     Quilt,
     NeoForge,
+    Forge,
     Universal,
     Unknown,
 }
@@ -18,6 +19,7 @@ impl ModLoader {
             ModLoader::Fabric => "fabric",
             ModLoader::Quilt => "quilt",
             ModLoader::NeoForge => "neoforge",
+            ModLoader::Forge => "forge",
             ModLoader::Universal => "universal",
             ModLoader::Unknown => "unknown",
         }

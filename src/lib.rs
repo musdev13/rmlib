@@ -18,9 +18,12 @@ pub mod core;
     feature = "fabric",
     feature = "quilt",
     feature = "neoforge",
+    feature = "forge",
     feature = "profiles",
     feature = "modrinth",
-    feature = "resman"
+    feature = "curseforge",
+    feature = "resman",
+    feature = "ingame"
 ))]
 pub mod extra;
 #[cfg(feature = "ffi")]
@@ -55,11 +58,17 @@ pub fn available_modules() -> Vec<ModuleInfo> {
     #[cfg(feature = "neoforge")]
     out.push(ModuleInfo { name: "neoforge" });
 
+    #[cfg(feature = "forge")]
+    out.push(ModuleInfo { name: "forge" });
+
     #[cfg(feature = "profiles")]
     out.push(ModuleInfo { name: "profiles" });
 
     #[cfg(feature = "modrinth")]
     out.push(ModuleInfo { name: "modrinth" });
+
+    #[cfg(feature = "curseforge")]
+    out.push(ModuleInfo { name: "curseforge" });
 
     #[cfg(feature = "instances")]
     out.push(ModuleInfo { name: "instances" });
@@ -104,6 +113,12 @@ pub fn available_modules() -> Vec<ModuleInfo> {
 
     #[cfg(feature = "server")]
     out.push(ModuleInfo { name: "server" });
+
+    #[cfg(feature = "discord")]
+    out.push(ModuleInfo { name: "discord" });
+
+    #[cfg(feature = "ingame")]
+    out.push(ModuleInfo { name: "ingame" });
 
     out
 }

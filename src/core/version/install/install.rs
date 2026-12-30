@@ -1,4 +1,5 @@
 use crate::core::download::count_failures;
+use crate::core::terminal::printable;
 use crate::core::version::ErrorType;
 use crate::core::version::install::{InstallEvent, InstallOptions, InstallStage};
 
@@ -118,7 +119,11 @@ where
             Err(e) => Err(e),
         };
         if let Err(e) = result {
-            eprintln!("{}: {}", musutils::types::Status::Err.as_colored_str(), e);
+            eprintln!(
+                "{}: {}",
+                musutils::types::Status::Err.as_colored_str(),
+                printable(&e)
+            );
             java_error = Some(e);
         }
     }

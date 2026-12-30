@@ -4,6 +4,7 @@ use musutils::fs::config::ConfigError;
 
 use super::dto::{Profile, ProfileKind};
 use super::error::ProfileError;
+use crate::core::secret;
 
 pub(crate) fn default_auth_dir() -> Result<PathBuf, ConfigError> {
     let paths = crate::core::config::Paths::load()?;
@@ -59,8 +60,7 @@ pub fn save_profile_at(
 ) -> Result<PathBuf, ProfileError> {
     validate_username(&profile.username)?;
     let path = profile_path_at(auth_dir, kind, &profile.username)?;
-    let text = serde_json::to_string_pretty(profile)?;
-    musutils::fs::write_atomic_private(&path, text)?;
+    secret::write(&path, profile)?;
     Ok(path)
 }
 
@@ -69,12 +69,7 @@ pub fn load_profile_at(
     kind: ProfileKind,
     username: &str,
 ) -> Result<Option<Profile>, ProfileError> {
-    let path = profile_path_at(auth_dir, kind, username)?;
-    if !path.exists() {
-        return Ok(None);
-    }
-    let text = std::fs::read_to_string(&path)?;
-    Ok(Some(serde_json::from_str(&text)?))
+    Ok(secret::read(&profile_path_at(auth_dir, kind, username)?)?)
 }
 
 pub fn delete_profile_at(
@@ -90,9 +85,7 @@ pub fn delete_profile_at(
     if kind == ProfileKind::Ely {
         let _ = crate::extra::ely::skins::unlink_profile_at(auth_dir, username);
     }
-    if path.exists() {
-        std::fs::remove_file(&path)?;
-    }
+    secret::remove(&path)?;
     Ok(())
 }
 

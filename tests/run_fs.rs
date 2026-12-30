@@ -10,8 +10,8 @@ use common::{JavaHomeGuard, TempDir, fake_jdk};
 use rmlib::core::run::dto::LaunchContext;
 use rmlib::core::run::{
     LaunchEnvironment, LaunchOptions, VersionData, build_arguments, build_argv, build_classpath,
-    build_command, build_launch_context, load_quilt_version_data, load_version_data, prepare_paths,
-    run_client, verify_libraries,
+    build_command, build_launch_context, load_forge_version_data, load_quilt_version_data,
+    load_version_data, prepare_paths, run_client, verify_libraries,
 };
 use serde_json::{Value, json};
 
@@ -289,6 +289,73 @@ fn quilt_profile_goes_before_the_game_on_the_classpath() {
         names,
         ["asm-9.6.jar", "quilt-loader-0.26.4.jar", "game-1.jar"]
     );
+}
+
+#[test]
+fn old_forge_replaces_the_arguments_of_the_game() {
+    let dir = TempDir::new("lvd_forge");
+    let mut version = minimal_version_json();
+    version["minecraftArguments"] = json!("--username ${auth_player_name} --version vanilla");
+    version["libraries"] = json!([{"name": "org.apache.logging.log4j:log4j-core:2.8.1"}]);
+    let paths = make_paths_with_json(&dir, version);
+    let missing = load_forge_version_data("1.20.1", "14.23.5.2864", &paths, false)
+        .err()
+        .unwrap();
+    assert!(
+        missing.contains("Forge 14.23.5.2864 is not installed"),
+        "got: {missing}"
+    );
+    let opts = LaunchOptions {
+        version_id: "1.20.1".into(),
+        forge_version: Some("14.23.5.2864".into()),
+        username: "Steve".into(),
+        versions_path: paths.versions.to_string_lossy().into_owned(),
+        assets_path: dir.join("assets").to_string_lossy().into_owned(),
+        libs_path: paths.libs.to_string_lossy().into_owned(),
+        native_path: dir.join("natives").to_string_lossy().into_owned(),
+        game_path: dir.join("game").to_string_lossy().into_owned(),
+        java_path: Some("java".into()),
+        ..Default::default()
+    };
+    let with_log4j = |version: &str| {
+        let profile = json!({
+            "inheritsFrom": "1.20.1", "mainClass": "net.minecraft.launchwrapper.Launch",
+            "minecraftArguments": "--username ${auth_player_name} --tweakClass a.B",
+            "libraries": [{"name": format!("org.apache.logging.log4j:log4j-core:{version}")}],
+        });
+        let file = "modloaders/forge/1.20.1/14.23.5.2864.json";
+        let file = paths.versions.join(file);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, profile.to_string()).unwrap();
+    };
+    let jar = |libs: &std::path::Path, version: &str| {
+        let dir = libs.join(format!("org/apache/logging/log4j/log4j-core/{version}"));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join(format!("log4j-core-{version}.jar")), b"").unwrap();
+    };
+    jar(&paths.libs, "2.8.1");
+
+    let forge_libs = paths.libs.join("modloaders/forge");
+    jar(&forge_libs, "2.15.0");
+    with_log4j("2.15.0");
+    let argv = build_argv(&opts, true).unwrap();
+    let end = argv
+        .iter()
+        .position(|a| a == "net.minecraft.launchwrapper.Launch");
+    assert_eq!(
+        argv[end.unwrap() + 1..],
+        ["--username", "Steve", "--tweakClass", "a.B"]
+    );
+    assert!(!argv.iter().any(|a| a.contains("log4j2")), "{argv:?}");
+
+    jar(&forge_libs, "2.11.2");
+    with_log4j("2.11.2");
+    let argv = build_argv(&opts, true).unwrap();
+    assert!(argv.contains(&"-Dlog4j2.formatMsgNoLookups=true".to_string()));
+    // Not on disk, so that of the game counts
+    with_log4j("2.17.0");
+    let error = build_argv(&opts, true).unwrap_err();
+    assert!(error.contains("log4j2_112-116.xml"), "{error}");
 }
 
 #[test]

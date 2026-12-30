@@ -80,6 +80,7 @@ mod tests {
             backoff: Duration::from_millis(1),
             sync: true,
             bytes: None,
+            secret: None,
         }
     }
 

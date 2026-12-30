@@ -29,6 +29,9 @@ pub struct ImportPreview {
     pub files: Vec<PreviewFile>,
     /// What would not be taken over.
     pub skipped: Vec<Skipped>,
+    /// Files that only a browser may download, among `files` as well.
+    #[cfg(feature = "curseforge")]
+    pub blocked: Vec<crate::extra::curseforge::BlockedFile>,
 }
 
 impl ImportPreview {
@@ -56,6 +59,8 @@ impl ImportPreview {
             loader,
             files,
             skipped,
+            #[cfg(feature = "curseforge")]
+            blocked: Vec::new(),
         }
     }
 }

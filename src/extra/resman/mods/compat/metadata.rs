@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use super::conflicts::Wanted;
 use crate::extra::instances::Loader;
-use crate::extra::resman::archive::read_entry;
+use crate::extra::resman::archive::{jar_version, parse_json, read_entry};
 
 #[derive(Default)]
 pub(super) struct Declared {
@@ -30,9 +30,9 @@ pub(super) fn read<R: Read + Seek>(
     zip: &mut zip::ZipArchive<R>,
     loader: Loader,
 ) -> Option<Declared> {
-    let mut json = |name: &str| parse(&read_entry(zip, name)?);
-    if loader == Loader::NeoForge {
-        return Some(neoforge(zip));
+    let mut json = |name: &str| parse_json(&read_entry(zip, name)?).ok();
+    if let Loader::NeoForge | Loader::Forge = loader {
+        return Some(neoforge(zip, loader));
     }
     if loader == Loader::Quilt
         && let Some(found) = json("quilt.mod.json")
@@ -43,13 +43,6 @@ pub(super) fn read<R: Read + Seek>(
         return quilt(&found["quilt_loader"]);
     }
     fabric(&json("fabric.mod.json")?)
-}
-
-fn parse(json: &[u8]) -> Option<Value> {
-    let json = json.strip_prefix(b"\xef\xbb\xbf").unwrap_or(json);
-    // Fabric accepts line breaks inside of texts
-    let json = String::from_utf8_lossy(json).replace(|c: char| c < ' ', " ");
-    serde_json::from_str(&json).ok()
 }
 
 fn text(value: &Value) -> Option<String> {
@@ -150,24 +143,23 @@ fn quilt(loader: &Value) -> Option<Declared> {
     Some(found)
 }
 
-fn neoforge<R: Read + Seek>(zip: &mut zip::ZipArchive<R>) -> Declared {
+/// Mods of Forge before 1.13 declare nothing that can be read here.
+fn neoforge<R: Read + Seek>(zip: &mut zip::ZipArchive<R>, loader: Loader) -> Declared {
     let mut found = Declared::default();
-    if let Some(jars) = read_entry(zip, "META-INF/jarjar/metadata.json").and_then(|j| parse(&j)) {
+    let jars = read_entry(zip, "META-INF/jarjar/metadata.json");
+    if let Some(jars) = jars.and_then(|j| parse_json(&j).ok()) {
         found.nested = nested(&jars["jars"], "path");
     }
     let toml = ["META-INF/neoforge.mods.toml", "META-INF/mods.toml"]
         .into_iter()
+        .skip(usize::from(loader == Loader::Forge))
         .find_map(|name| read_entry(zip, name))
         .and_then(|toml| toml::from_str(&String::from_utf8_lossy(&toml)).ok());
     // Some files only carry others
     let Some(toml): Option<toml::Value> = toml else {
         return found;
     };
-    let manifest = read_entry(zip, "META-INF/MANIFEST.MF").unwrap_or_default();
-    let jar_version = String::from_utf8_lossy(&manifest)
-        .lines()
-        .find_map(|line| line.strip_prefix("Implementation-Version:"))
-        .map(|version| version.trim().to_string());
+    let jar_version = jar_version(zip);
     let string = |table: &toml::Value, key: &str| {
         let value = table.get(key)?.as_str()?;
         Some(value.to_string())
@@ -202,7 +194,7 @@ fn neoforge<R: Read + Seek>(zip: &mut zip::ZipArchive<R>) -> Declared {
             found.relations.push(Relation {
                 id,
                 wanted: Wanted::Range(range.unwrap_or_else(|| "(,)".into())),
-                rules: Loader::NeoForge,
+                rules: loader,
                 breaks,
             });
         }

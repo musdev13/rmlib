@@ -5,6 +5,7 @@ use super::java_requirement::JavaRequirement;
 use super::java_source::{JavaProvider, JavaSource, java_source, java_source_for};
 use super::runtime_dir::component_dir;
 use super::{mojang, temurin};
+use crate::core::terminal::printable;
 use crate::core::version::ErrorType;
 use crate::core::version::install::{InstallEvent, InstallStage};
 
@@ -109,7 +110,7 @@ pub(crate) async fn install_from(
     eprintln!(
         "{}: Java is ready: {}",
         musutils::types::Status::Ok.as_colored_str(),
-        java.display()
+        printable(java.display())
     );
     Ok(java)
 }

@@ -2,6 +2,8 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use super::dto::{Problem, UpgradeKind};
+#[cfg(feature = "curseforge")]
+use crate::extra::curseforge::CurseForgeError;
 use crate::extra::instances::{InstanceError, SnapshotError};
 use crate::extra::modrinth::ModrinthError;
 #[cfg(feature = "resman-mods")]
@@ -13,6 +15,8 @@ pub enum UpgradeError {
     Instance(InstanceError),
     Snapshot(SnapshotError),
     Modrinth(ModrinthError),
+    #[cfg(feature = "curseforge")]
+    CurseForge(CurseForgeError),
     /// The mod lock file cannot be read or written.
     #[cfg(feature = "resman-mods")]
     Lock(ModError),
@@ -59,6 +63,8 @@ impl fmt::Display for UpgradeError {
             UpgradeError::Instance(e) => write!(f, "{e}"),
             UpgradeError::Snapshot(e) => write!(f, "{e}"),
             UpgradeError::Modrinth(e) => write!(f, "{e}"),
+            #[cfg(feature = "curseforge")]
+            UpgradeError::CurseForge(e) => write!(f, "{e}"),
             #[cfg(feature = "resman-mods")]
             UpgradeError::Lock(e) => write!(f, "mod lock: {e}"),
             UpgradeError::Io { path, source } => write!(f, "{}: {source}", path.display()),
@@ -110,6 +116,8 @@ impl std::error::Error for UpgradeError {
             UpgradeError::Instance(e) => Some(e),
             UpgradeError::Snapshot(e) => Some(e),
             UpgradeError::Modrinth(e) => Some(e),
+            #[cfg(feature = "curseforge")]
+            UpgradeError::CurseForge(e) => Some(e),
             #[cfg(feature = "resman-mods")]
             UpgradeError::Lock(e) => Some(e),
             UpgradeError::Io { source, .. } => Some(source),
@@ -134,6 +142,13 @@ impl From<SnapshotError> for UpgradeError {
 impl From<ModrinthError> for UpgradeError {
     fn from(e: ModrinthError) -> Self {
         UpgradeError::Modrinth(e)
+    }
+}
+
+#[cfg(feature = "curseforge")]
+impl From<CurseForgeError> for UpgradeError {
+    fn from(e: CurseForgeError) -> Self {
+        UpgradeError::CurseForge(e)
     }
 }
 

@@ -7,7 +7,7 @@ use super::error::InstanceError;
 use super::name::sanitize_name;
 use super::preview::{ImportPreview, PreviewFile};
 use super::prism::Skipped;
-use super::store::{Instance, Instances, PackInfo, write_config};
+use super::store::{Instance, Instances, PackInfo, name_forge, write_config};
 use crate::extra::modrinth::{
     MrpackInfo, Pack, PackSide, install_mrpack_without, read_mrpack_info, server_only_files,
     with_slashes,
@@ -31,7 +31,8 @@ pub(super) fn pack_settings(info: &MrpackInfo) -> Result<InstanceConfig, Instanc
             "fabric-loader" if cfg!(feature = "fabric") => config.fabric = Some(version.clone()),
             "quilt-loader" if cfg!(feature = "quilt") => config.quilt = Some(version.clone()),
             "neoforge" if cfg!(feature = "neoforge") => config.neoforge = Some(version.clone()),
-            "fabric-loader" | "quilt-loader" | "neoforge" => {
+            "forge" if cfg!(feature = "forge") => config.forge = Some(version.clone()),
+            "fabric-loader" | "quilt-loader" | "neoforge" | "forge" => {
                 return Err(InstanceError::UnsupportedLoader(format!(
                     "{dependency} is not in this build"
                 )));
@@ -47,11 +48,15 @@ pub(super) fn pack_settings(info: &MrpackInfo) -> Result<InstanceConfig, Instanc
     if let Some(loader) = &mut config.neoforge {
         name_neoforge(minecraft, loader);
     }
+    if let Some(loader) = &mut config.forge {
+        name_forge(minecraft, loader);
+    }
     for id in [
         &config.version_id,
         &config.fabric,
         &config.quilt,
         &config.neoforge,
+        &config.forge,
     ]
     .into_iter()
     .flatten()
@@ -64,7 +69,7 @@ pub(super) fn pack_settings(info: &MrpackInfo) -> Result<InstanceConfig, Instanc
 }
 
 /// The name of an instance made of the pack at `archive`.
-fn pack_name(info: &MrpackInfo, archive: &Path) -> String {
+pub(super) fn pack_name(info: &MrpackInfo, archive: &Path) -> String {
     if info.name.trim().is_empty() {
         sanitize_name(&archive.file_stem().unwrap_or_default().to_string_lossy())
     } else {
@@ -76,6 +81,15 @@ fn pack_name(info: &MrpackInfo, archive: &Path) -> String {
 pub(crate) fn name_neoforge(minecraft: &str, loader: &mut String) {
     if minecraft == "1.20.1" && loader.starts_with("47.") {
         *loader = format!("1.20.1-{loader}");
+    }
+}
+
+pub(super) fn discard_settings(dir: &Path) -> Result<(), InstanceError> {
+    // The pack's own rml.json could name any Java and arguments: it is discarded
+    let own = dir.join(crate::extra::profiles::DEFAULT_INSTANCE_FILE);
+    match std::fs::remove_file(&own) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(InstanceError::io(&own)(e)),
+        _ => Ok(()),
     }
 }
 
@@ -150,21 +164,8 @@ impl Instances {
         self.check_free(&name)?;
         let staging = self.staging(&name)?;
         let files = install_mrpack_without(archive, staging.path(), skip, on_progress).await?;
-        // The pack's own rml.json could name any Java and arguments: it is discarded
-        let own = staging
-            .path()
-            .join(crate::extra::profiles::DEFAULT_INSTANCE_FILE);
-        match std::fs::remove_file(&own) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-                return Err(InstanceError::io(&own)(e));
-            }
-            _ => {}
-        }
-        super::pack::write_record(archive, skip, staging.path()).map_err(|e| match e {
-            super::PackError::Modrinth(e) => e.into(),
-            super::PackError::Instance(e) => e,
-            e => InstanceError::Pack(e.to_string()),
-        })?;
+        discard_settings(staging.path())?;
+        super::pack::write_record(archive, skip, staging.path())?;
         write_config(staging.path(), &config, Some(&pack))?;
         staging.commit()?;
         Ok(PackImport {

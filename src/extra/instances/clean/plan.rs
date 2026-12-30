@@ -505,7 +505,13 @@ pub(super) fn plan(instances: &Instances, dirs: &CleanDirs, options: &CleanOptio
         planner.versions(&context);
     }
     if usable[1] && !planner.refused(Libraries) {
-        for loader in [None, Some("fabric"), Some("quilt"), Some("neoforge")] {
+        for loader in [
+            None,
+            Some("fabric"),
+            Some("quilt"),
+            Some("neoforge"),
+            Some("forge"),
+        ] {
             planner.library_tree(&context, loader);
         }
     }

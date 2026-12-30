@@ -207,6 +207,45 @@ fn neoforge_mods_that_do_not_accept_each_other() {
 }
 
 #[test]
+fn forge_mods_that_do_not_accept_each_other() {
+    let user = r#"
+        [[mods]]
+        modId = "user"
+        version = "1"
+        [[dependencies.user]]
+        modId = "forge"
+        mandatory = true
+        versionRange = "[47.4,)"
+        [[dependencies.user]]
+        modId = "lib"
+        mandatory = false
+        versionRange = "[2.0,3.0)"
+    "#;
+    let lib = |file: &str, version: &str| {
+        let toml = format!("[[mods]]\nmodId = \"lib\"\nversion = \"{version}\"\n");
+        jar(&[(file, toml.as_bytes())])
+    };
+    let user = jar(&[("META-INF/mods.toml", user.as_bytes())]);
+    let list = [
+        ("+user.jar", user),
+        ("lib.jar", lib("META-INF/mods.toml", "3.0")),
+        ("neo.jar", lib("META-INF/neoforge.mods.toml", "2.5")),
+        ("old.jar", jar(&[("mcmod.info", b"[{\"modid\":\"lib\"}]")])),
+    ];
+    assert_eq!(
+        found(&list, Loader::Forge, &[("forge", "47.1.0")]),
+        [
+            "user.jar > forge [47.4,), 47.1.0",
+            "user.jar > lib [2.0,3.0), 3.0"
+        ]
+    );
+    assert_eq!(
+        found(&list, Loader::Forge, &[("forge", "47.4.32")]).len(),
+        1
+    );
+}
+
+#[test]
 fn odd_metadata_is_read_as_by_the_loader() {
     let platform = [("minecraft", "26.2")];
     let mut broken =

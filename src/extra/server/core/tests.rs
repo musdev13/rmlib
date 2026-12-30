@@ -43,6 +43,20 @@ fn paper_jar(base: &str, build: &str) -> Vec<u8> {
     zip.finish().unwrap().into_inner()
 }
 
+fn forge_installer(new: bool) -> Vec<u8> {
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let options =
+        zip::write::SimpleFileOptions::default().last_modified_time(zip::DateTime::default());
+    zip.start_file("install_profile.json", options).unwrap();
+    let path = "{LIBRARY_DIR}/net/minecraft/server/{MINECRAFT_VERSION}/server.jar";
+    let profile = match new {
+        true => json!({"serverJarPath": path}),
+        false => json!({"install": {}}),
+    };
+    zip.write_all(profile.to_string().as_bytes()).unwrap();
+    zip.finish().unwrap().into_inner()
+}
+
 struct Home {
     tmp: tempfile::TempDir,
     web: Web,
@@ -152,6 +166,31 @@ impl Home {
                     b"<metadata><versions><version>21.1.1</version><version>21.1.2</version>\
                         <version>21.1.3-beta</version></versions></metadata>",
                 ),
+                [
+                    "forge",
+                    "net",
+                    "minecraftforge",
+                    "forge",
+                    "maven-metadata.xml",
+                ] => ok(
+                    stream,
+                    b"<metadata><versions><version>1.21.1-52.0.9</version>\
+                        <version>1.21.1-52.1.0-x</version><version>1.21.4-54.0.1</version>\
+                        </versions></metadata>",
+                ),
+                ["forge", .., "forge-1.21.1-52.1.0-x-installer.jar"] => {
+                    ok(stream, &forge_installer(true));
+                }
+                ["forge", .., "forge-1.21.1-52.0.9-installer.jar"] => {
+                    ok(stream, &forge_installer(false));
+                }
+                [.., "forge-1.21.1-52.1.0-x-installer.jar.sha256"] => {
+                    ok(stream, sha256(&forge_installer(true)).as_bytes());
+                }
+                [.., "forge-1.21.1-52.0.9-installer.jar.sha256"] => status(stream, 404),
+                [.., "forge-1.21.1-52.0.9-installer.jar.sha1"] => {
+                    ok(stream, sha1(&forge_installer(false)).as_bytes());
+                }
                 _ if path.ends_with(".jar") => ok(stream, path.as_bytes()),
                 _ if path.ends_with(".jar.sha256") => {
                     let file = path.trim_end_matches(".sha256");
@@ -187,6 +226,7 @@ impl Home {
                 fabric: web.url("/fabric"),
                 quilt: web.url("/quilt"),
                 neoforge: web.url("/neoforge"),
+                forge: web.url("/forge"),
             },
         };
         Self {
@@ -337,6 +377,13 @@ async fn builds_come_from_the_core() {
             build("21.1.2", true),
         ),
         (ServerCore::NeoForge, "1.21.4", "", None),
+        (
+            ServerCore::Forge,
+            "1.21.1",
+            "52.1.0 52.0.9",
+            build("52.1.0", true),
+        ),
+        (ServerCore::Forge, "1.20", "", None),
         (ServerCore::Vanilla, "1.21.1", "", None),
     ] {
         assert_eq!(
@@ -380,6 +427,10 @@ async fn a_core_is_installed_once_and_stays() {
         [
             "-Xmx4G",
             "-Dlog4j2.formatMsgNoLookups=true",
+            "-Dfile.encoding=UTF-8",
+            "-Dstdin.encoding=UTF-8",
+            "-Dstdout.encoding=UTF-8",
+            "-Dstderr.encoding=UTF-8",
             "-Dterminal.jline=false",
             "-Dterminal.ansi=false",
             "-jar",
@@ -455,6 +506,102 @@ async fn the_installer_of_neoforge_works_beside_the_server() {
     assert_eq!(home.web.hits(), hits);
 }
 
+/// Plays the installer of Forge: with `game` in its place it makes `made`.
+fn forge_java(home: &Home, game: &str, made: &[&str]) -> PathBuf {
+    let dirs = |file: &str| file.rsplit_once('/').map(|(dir, _)| dir.to_string());
+    let mut script = String::new();
+    if cfg!(windows) {
+        let game = game.replace('/', "\\");
+        script.push_str(
+            "@echo off\r\nif not \"%*\"==\"-jar ../installer.jar --installServer\" exit /b 9\r\n",
+        );
+        script.push_str(&format!(
+            "if not exist {game} (echo no game& exit /b 8)\r\n"
+        ));
+        for file in made {
+            if let Some(dir) = dirs(file) {
+                script.push_str(&format!("mkdir {} 2>nul\r\n", dir.replace('/', "\\")));
+            }
+            script.push_str(&format!("echo x> {}\r\n", file.replace('/', "\\")));
+        }
+    } else {
+        script.push_str(
+            "#!/bin/sh\n[ \"$*\" = \"-jar ../installer.jar --installServer\" ] || exit 9\n",
+        );
+        script.push_str(&format!("[ -f {game} ] || {{ echo no game; exit 8; }}\n"));
+        for file in made {
+            if let Some(dir) = dirs(file) {
+                script.push_str(&format!("mkdir -p {dir}\n"));
+            }
+            script.push_str(&format!("echo x > {file}\n"));
+        }
+    }
+    let java = home.tmp.path().join("forge-java.cmd");
+    std::fs::write(&java, script).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&java, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    java
+}
+
+#[tokio::test]
+async fn both_kinds_of_forge_installers_work_beside_the_server() {
+    let arguments = "libraries/net/minecraftforge/forge/1.21.1-52.1.0-x";
+    let file = format!("{arguments}/{}", arguments_file());
+    let new = "libraries/net/minecraft/server/1.21.1/server.jar";
+    let old = "minecraft_server.1.21.1.jar";
+    for (build, game, made, start) in [
+        (
+            "52.1.0",
+            new,
+            vec![&*file, "run.sh", "installer.log", "forge-52.1.0-shim.jar"],
+            vec![format!("@{file}")],
+        ),
+        (
+            "52.0.9",
+            old,
+            vec![
+                "libraries/a/a.jar",
+                "installer.log",
+                "forge-1.21.1-52.0.9.jar",
+            ],
+            vec!["-jar".into(), "forge-1.21.1-52.0.9.jar".into()],
+        ),
+    ] {
+        let home = Home::new();
+        let mut server = home.create(ServerCore::Forge, Some(build));
+        let before = home.files();
+        server.config.java = Some(forge_java(&home, "absent", &made));
+        home.servers.save(&server).unwrap();
+        let error = home.install().await.unwrap_err().to_string();
+        assert!(error.contains("no game"), "{error}");
+
+        forge_java(&home, game, &made);
+        home.install().await.unwrap();
+        let command = home.command();
+        assert!(command.contains(&"-Dterminal.jline=false".to_string()));
+        let start: Vec<_> = start.into_iter().chain(["nogui".into()]).collect();
+        assert_eq!(command[command.len() - start.len()..], start);
+        assert_eq!(std::fs::read(server.dir.join(game)).unwrap(), GAME);
+        for left in ["run.sh", "installer.log", "server.jar"] {
+            assert!(!server.dir.join(left).exists(), "{left}");
+        }
+        let hits = home.web.hits();
+        home.install().await.unwrap();
+        assert_eq!(home.web.hits(), hits);
+
+        home.change(change(ServerCore::Vanilla)).await.unwrap();
+        let left = home.files();
+        let left = left.iter().filter(|(path, _)| {
+            !path.ends_with("installed.json") && !before.iter().any(|(b, _)| b == path)
+        });
+        let left: Vec<_> = left.map(|(path, _)| path.file_name().unwrap()).collect();
+        assert_eq!(left, ["server.jar"], "{build}");
+    }
+}
+
 #[tokio::test]
 async fn whatever_fails_the_server_stays() {
     for (core, broken) in [
@@ -464,6 +611,7 @@ async fn whatever_fails_the_server_stays() {
         (ServerCore::Fabric, "fabric-loader-0.17.0.jar.sha"),
         (ServerCore::Quilt, "quilt-loader-0.17.0.jar"),
         (ServerCore::NeoForge, "installer.jar.sha"),
+        (ServerCore::Forge, "installer.jar.sha"),
     ] {
         let home = Home::new();
         let server = home.create(ServerCore::Vanilla, None);
@@ -637,6 +785,10 @@ async fn an_old_server_is_not_downloaded_again() {
         [
             "-Xmx4G",
             "-Dlog4j2.formatMsgNoLookups=true",
+            "-Dfile.encoding=UTF-8",
+            "-Dstdin.encoding=UTF-8",
+            "-Dstdout.encoding=UTF-8",
+            "-Dstderr.encoding=UTF-8",
             "-jar",
             "server.jar",
             "nogui"
@@ -784,6 +936,10 @@ async fn a_jar_of_the_users_own_is_run_as_it_is() {
         [
             "-Xmx4G",
             "-Dlog4j2.formatMsgNoLookups=true",
+            "-Dfile.encoding=UTF-8",
+            "-Dstdin.encoding=UTF-8",
+            "-Dstdout.encoding=UTF-8",
+            "-Dstderr.encoding=UTF-8",
             "-Dterminal.jline=false",
             "-Dterminal.ansi=false",
             "-jar",
@@ -830,6 +986,43 @@ async fn the_users_server_jar_is_never_replaced() {
     assert!(home.install().await.is_err());
     assert_eq!(std::fs::read(dir.join("server.jar")).unwrap(), jar);
     assert_eq!(home.web.hits(), 0);
+}
+
+#[tokio::test]
+async fn a_forge_jar_of_the_users_own() {
+    let forge = "forge-1.21.1-52.0.9.jar";
+    let game = "minecraft_server.1.21.1.jar";
+    let jar = own_jar("a", "b");
+    let home = Home::new();
+    let dir = home.by_hand("my", &[(forge, &jar)]);
+    let mut server = home.adopt(forge);
+    home.install().await.unwrap();
+    server.config.java = Some(forge_java(&home, game, &[forge, "libraries/a.jar"]));
+    home.servers.save(&server).unwrap();
+    let before = home.files();
+    let to_forge = || ServerChange {
+        build: Some("52.0.9".into()),
+        ..change(ServerCore::Forge)
+    };
+    let error = home.change(to_forge()).await.unwrap_err();
+    assert!(error.to_string().contains("is yours"), "{error}");
+    assert_eq!(home.files(), before);
+
+    std::fs::remove_file(dir.join(forge)).unwrap();
+    home.change(to_forge()).await.unwrap();
+    let made = std::fs::read(dir.join(forge)).unwrap();
+    std::fs::write(dir.join(forge), &jar).unwrap();
+    let record = dir.join("rml-host/installed.json");
+    let known = std::fs::read_to_string(&record).unwrap();
+    std::fs::write(&record, known.replace(&sha1(&made), &sha1(&jar))).unwrap();
+    let to_custom = ServerChange {
+        jar: Some(forge.into()),
+        ..change(ServerCore::Custom)
+    };
+    home.change(to_custom).await.unwrap();
+    for file in [forge, game, "libraries/a.jar"] {
+        assert!(dir.join(file).is_file(), "{file}");
+    }
 }
 
 #[tokio::test]

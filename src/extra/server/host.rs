@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{Child, ChildStdin, Command};
+use tokio::process::{Child, ChildStdin};
 use tokio::sync::mpsc;
 
 use super::STOP_TIMEOUT;
@@ -347,7 +347,7 @@ struct Java {
 impl Java {
     fn start(server: &Server, host: &Host) -> Result<Self, ServerError> {
         let (java, args) = server.command()?;
-        let mut command = Command::new(&java);
+        let mut command = crate::core::run::java_command(&java);
         command
             .args(&args)
             .current_dir(&server.dir)

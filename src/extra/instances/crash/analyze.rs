@@ -160,7 +160,7 @@ pub struct CrashContext {
     pub game_dir: Option<PathBuf>,
     /// Minecraft version; taken from the log when absent.
     pub minecraft: Option<String>,
-    /// `fabric`, `quilt` or `neoforge`; taken from the log when absent.
+    /// `fabric`, `quilt`, `neoforge` or `forge`; taken from the log when absent.
     pub loader: Option<String>,
 }
 
@@ -221,26 +221,9 @@ fn exceptions(lines: &[&str]) -> Vec<String> {
     found
 }
 
-/// Removes the `§x` colour codes of the game's messages.
-fn without_colours(text: &str) -> std::borrow::Cow<'_, str> {
-    if !text.contains('§') {
-        return text.into();
-    }
-    let mut out = String::with_capacity(text.len());
-    let mut chars = text.chars();
-    while let Some(c) = chars.next() {
-        if c == '§' {
-            chars.next();
-        } else {
-            out.push(c);
-        }
-    }
-    out.into()
-}
-
 /// Reads the text of a log, a crash report or an `hs_err` file.
 pub fn analyze(text: &str, context: &CrashContext) -> Analysis {
-    let text = without_colours(text);
+    let text = crate::core::terminal::without_colours(text);
     let lines: Vec<&str> = text.lines().map(clean).collect();
     let mut context = context.clone();
     rules::detect_game(&lines, &mut context);

@@ -26,6 +26,7 @@ Builds the full `java` argument vector for a launch — same as `core::run::buil
   "fabric_version": null,
   "quilt_version": null,
   "neoforge_version": null,
+  "forge_version": null,
   "ram_count": "2G",
   "username": "Steve",
   "profile_name": null,
@@ -55,6 +56,7 @@ Builds the full `java` argument vector for a launch — same as `core::run::buil
 | `fabric_version` | string or `null` | `null` | Fabric Loader version. |
 | `quilt_version` | string or `null` | `null` | Quilt Loader version. |
 | `neoforge_version` | string or `null` | `null` | NeoForge version. |
+| `forge_version` | string or `null` | `null` | Forge version. |
 | `ram_count` | string | `"2G"` | Heap size for `-Xmx`. |
 | `username` | string | — | Player name. **Required** — missing → `NULL`, `"missing username"`. |
 | `profile_name` | string or `null` | `null` | Saved profile selector used for this launch; shown in launch diagnostics. |
@@ -71,7 +73,7 @@ Builds the full `java` argument vector for a launch — same as `core::run::buil
 | `custom_jvm_args` | array of strings | `[]` | Extra JVM args. |
 | `custom_game_args` | array of strings | `[]` | Extra game args. |
 | `version_json` | string or `null` | `null` | Version JSON used instead of the installed one. A missing or non-regular file is an error. |
-| `client_jar` | string or `null` | `null` | Client JAR used instead of the installed one; refused with NeoForge. A missing or non-regular file is an error. |
+| `client_jar` | string or `null` | `null` | Client JAR used instead of the installed one; refused with NeoForge, and with Forge for Minecraft 1.13 and newer. A missing or non-regular file is an error. |
 | `java_path` | string or `null` | `null` | Path to a Java executable (e.g. `/usr/lib/jvm/temurin-21/bin/java`). Becomes `argv[0]`; when absent or empty, the Java installed in `runtime_path` is used, then a fitting Java on the system, else `java` from `PATH`. |
 | `runtime_path` | string or `null` | `null` | Java runtimes directory, see [FFI — Java](java.md). `null` looks for neither installed nor system Java. |
 | `logs` | bool | `false` | If `true`, suppresses informational messages during assembly. |
@@ -210,6 +212,7 @@ Same as `rmlib_build_argv` (`logs` is ignored), plus:
 ### Behaviour
 
 - Prints `preparing launch sequence...`, `spawn dir - …`, `spawning java process...`, `instance started successfully! Press Ctrl+C to exit.`, then waits for the process and prints the exit status.
+- Prints the game's stdout and stderr as they come, without escape sequences and control characters.
 - If the command cannot be assembled (a `build_argv` error) or the Java executable (custom or from `PATH`) cannot be spawned, returns `-1`. Message via `rmlib_last_error`.
 - For versions before 1.6 copies their sounds to `<game_path>/resources` first, about 50 MB. Files that already exist are not replaced. `rmlib_build_argv` does not do this.
 - **Blocks** until the game process exits. This can be hours. Do not call it on a UI thread.

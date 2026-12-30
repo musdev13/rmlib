@@ -19,14 +19,15 @@ pub struct User {
     pub role: Option<String>,
     #[serde(default)]
     pub badges: u64,
+    // Like `email`, the rest is only told to the user themselves
     #[serde(default)]
-    pub auth_providers: Vec<String>,
+    pub auth_providers: Option<Vec<String>>,
     #[serde(default)]
-    pub email_verified: bool,
+    pub email_verified: Option<bool>,
     #[serde(default)]
-    pub has_password: bool,
+    pub has_password: Option<bool>,
     #[serde(default)]
-    pub has_totp: bool,
+    pub has_totp: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]

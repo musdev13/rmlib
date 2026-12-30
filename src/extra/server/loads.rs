@@ -32,11 +32,12 @@ pub enum ServerContent {
 }
 
 impl ServerContent {
-    pub const ALL: [ServerContent; 8] = [
+    pub const ALL: [ServerContent; 9] = [
         ServerContent::Mods,
         ServerContent::Of(ServerCore::Fabric),
         ServerContent::Of(ServerCore::Quilt),
         ServerContent::Of(ServerCore::NeoForge),
+        ServerContent::Of(ServerCore::Forge),
         ServerContent::Plugins,
         ServerContent::Of(ServerCore::Paper),
         ServerContent::Of(ServerCore::Folia),
@@ -108,6 +109,8 @@ fn of_jar(path: &Path) -> Option<ServerContent> {
         Some(ServerContent::Of(ServerCore::Fabric))
     } else if starts("org.quiltmc.") {
         Some(ServerContent::Of(ServerCore::Quilt))
+    } else if starts("net.minecraftforge.") || starts("cpw.mods.fml.") {
+        Some(ServerContent::Of(ServerCore::Forge))
     } else if starts("io.papermc.paperclip.") || starts("com.destroystokyo.paperclip.") {
         // `<hash> 1.20.1 1.20.1/purpur-1.20.1.jar`; old ones have no list
         let list = text("META-INF/versions.list").unwrap_or_default();
@@ -242,6 +245,16 @@ mod tests {
                 "org.quiltmc.loader.impl.launch.server.QuiltServerLauncher",
                 None,
                 Some(Of(ServerCore::Quilt)),
+            ),
+            (
+                "net.minecraftforge.fml.relauncher.ServerLaunchWrapper",
+                None,
+                Some(Of(ServerCore::Forge)),
+            ),
+            (
+                "cpw.mods.fml.relauncher.ServerLaunchWrapper",
+                None,
+                Some(Of(ServerCore::Forge)),
             ),
             (
                 clip,

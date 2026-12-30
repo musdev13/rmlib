@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Map, Value};
 
 use super::error::InstanceError;
-use super::shortcut::ShortcutError;
+use super::shortcut::{ShortcutError, folders};
 use super::store::Instances;
 use crate::core::icons;
 use crate::extra::profiles::DEFAULT_INSTANCE_FILE;
@@ -86,7 +86,7 @@ impl Instances {
 
         let picture = icons::resolve(icon, Some(&dir.join(OWN)));
         let (shortcuts, shortcut_error) =
-            super::shortcut::refresh_icon(name, &dir, picture.as_deref());
+            super::shortcut::refresh_icon(&folders(), name, &dir, picture.as_deref());
         Ok(IconChange {
             shortcuts,
             shortcut_error,

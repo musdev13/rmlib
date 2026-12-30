@@ -3,19 +3,28 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
+#[cfg(feature = "curseforge")]
+use super::curseforge::{fill_repair, fill_update, still_blocked};
 use super::dto::{
     Action, KeptFile, KeptReason, PackFileUpdate, PackPlan, PackRepairOptions, PackStep,
     PackUpdateOptions, ReplacedFile, ReplacedReason, Source,
 };
 use super::error::PackError;
-use super::record::{Archive, Item, Record, project};
+#[cfg(feature = "curseforge")]
+use super::record::curseforge_project;
+use super::record::{Archive, Item, PackFile, Place, Record, is_curseforge, mod_ids};
+#[cfg(feature = "curseforge")]
+use crate::extra::curseforge::CurseForge;
 use crate::extra::instances::mrpack::pack_settings;
 use crate::extra::instances::snapshot::ignores_case;
-use crate::extra::instances::{Instance, InstanceError, Instances, PackInfo};
+use crate::extra::instances::{Instance, InstanceError, Instances, Loader, PackInfo};
 use crate::extra::modrinth::hash::sha1_file;
+use crate::extra::modrinth::skip_files;
 use crate::extra::modrinth::version::versions_from_hashes;
-use crate::extra::modrinth::{MrpackFile, skip_files};
 use crate::extra::profiles::InstanceConfig;
+
+#[cfg(not(feature = "curseforge"))]
+type CurseForge = std::convert::Infallible;
 
 const DISABLED: &str = ".disabled";
 pub(super) const LOOKUP_BATCH: usize = 500;
@@ -131,12 +140,44 @@ impl<'a> Files<'a> {
     }
 }
 
-/// Mods that are not where the packs have them, by their Modrinth project. Modrinth is
+/// By SHA-1.
+#[cfg(feature = "curseforge")]
+async fn curseforge_projects(
+    client: &CurseForge,
+    dir: &Path,
+    unknown: &BTreeMap<String, Found>,
+) -> Result<HashMap<String, String>, PackError> {
+    let mut prints = Vec::new();
+    for (sha1, found) in unknown {
+        let path = dir.join(&found.path);
+        let print = crate::extra::curseforge::Print::of(&path, sha1);
+        prints.push(print.map_err(PackError::io(&path))?);
+    }
+    let known = client.identify(&prints).await?.into_iter();
+    Ok(known
+        .map(|(sha1, found)| (sha1, curseforge_project(found.id)))
+        .collect())
+}
+
+/// The project of the pack whose mods are in the file at `path` too, by their ids.
+fn same_mod(path: &Path, items: &[Item<'_>], loader: Option<Loader>) -> Option<String> {
+    let known = |file: &&PackFile| !file.mods.is_empty();
+    let mut known = items.iter().filter_map(|i| i.file).filter(known).peekable();
+    known.peek()?;
+    let ids = mod_ids(path, loader);
+    let is_in = |file: &&PackFile| file.mods.iter().all(|id| ids.contains(id));
+    known.find(is_in)?.project()
+}
+
+/// Mods that are not where the packs have them, by their project. Modrinth or CurseForge is
 /// asked only about files that are in none of the packs.
+#[cfg_attr(not(feature = "curseforge"), allow(unused_variables))]
 async fn own_mods(
     files: &mut Files<'_>,
     items: &[Item<'_>],
-    wanted: &HashSet<&str>,
+    wanted: &HashSet<String>,
+    curseforge: Option<&CurseForge>,
+    loader: Option<Loader>,
 ) -> Result<HashMap<String, Vec<Found>>, PackError> {
     let mods = files.dir.join("mods");
     let mut own: HashMap<String, Vec<Found>> = HashMap::new();
@@ -163,35 +204,81 @@ async fn own_mods(
                 && let Some(project) = same.iter().find_map(|item| item.project())
             {
                 // Modrinth and the pack can have different names for a file
-                own.entry(project.to_string()).or_default().push(found);
+                own.entry(project).or_default().push(found);
             }
         }
     }
-    let hashes: Vec<&str> = unknown.keys().map(String::as_str).collect();
-    let mut versions = HashMap::new();
-    for batch in hashes.chunks(LOOKUP_BATCH) {
-        versions.extend(versions_from_hashes(batch).await?);
+    let mut projects = HashMap::new();
+    if !wanted.iter().all(|project| is_curseforge(project)) {
+        let hashes: Vec<&str> = unknown.keys().map(String::as_str).collect();
+        for batch in hashes.chunks(LOOKUP_BATCH) {
+            let versions = versions_from_hashes(batch).await?.into_iter();
+            projects.extend(versions.map(|(sha1, version)| (sha1, version.project_id)));
+        }
+    }
+    #[cfg(feature = "curseforge")]
+    if let Some(client) = curseforge
+        && !unknown.is_empty()
+        && wanted.iter().any(|project| is_curseforge(project))
+    {
+        projects.extend(curseforge_projects(client, files.dir, &unknown).await?);
     }
     for (sha1, found) in unknown {
-        if let Some(version) = versions.get(&sha1)
-            && wanted.contains(version.project_id.as_str())
-        {
-            own.entry(version.project_id.clone())
-                .or_default()
-                .push(found);
+        let known = projects.remove(&sha1).filter(|p| wanted.contains(p));
+        let known = known.or_else(|| same_mod(&files.dir.join(&found.path), items, loader));
+        if let Some(project) = known {
+            own.entry(project).or_default().push(found);
         }
     }
     Ok(own)
 }
 
-fn source(item: &Item<'_>) -> Source {
-    match item.file {
-        Some(file) => Source::Download(file.clone()),
-        None => Source::Archive {
-            path: item.path.to_string(),
-            sha1: item.sha1.to_string(),
-        },
+fn source(item: &Item<'_>) -> Result<Source, KeptReason> {
+    let sha1 = item.sha1.to_string();
+    let Some(file) = item.file else {
+        let path = item.path.to_string();
+        return Ok(Source::Archive { path, sha1 });
+    };
+    match (&file.curseforge, &file.place) {
+        (None, _) | (_, Place::Address) => Ok(Source::Download(file.file.clone())),
+        (_, Place::Here(from)) => Ok(Source::Here {
+            from: from.clone(),
+            sha1,
+        }),
+        (_, Place::BrowserOnly) => Err(KeptReason::BrowserOnly),
+        (_, Place::NotAsked) => Err(KeptReason::NeedsKey),
+        (_, Place::Gone) => Err(KeptReason::Gone),
     }
+}
+
+/// A file that was awaited and can be had now.
+pub(super) struct Arrived {
+    pub path: String,
+    /// What the pack had there instead.
+    pub before: Option<PackFile>,
+}
+
+/// The files of a pack of CurseForge that are missing, or named and changed.
+#[cfg(feature = "curseforge")]
+fn to_ask_for(
+    files: &mut Files<'_>,
+    record: &Record,
+    named: &[String],
+) -> Result<Vec<String>, PackError> {
+    let mut wanted = Vec::new();
+    for (path, item) in record.items() {
+        if files.linked(path) {
+            continue;
+        }
+        let ask = match files.find(path)? {
+            None => true,
+            Some(found) => named.iter().any(|name| name == path) && !found.is(&item),
+        };
+        if ask {
+            wanted.push(path.to_string());
+        }
+    }
+    Ok(wanted)
 }
 
 impl PackPlan {
@@ -209,6 +296,12 @@ impl PackPlan {
             kept: Vec::new(),
             replaced: Vec::new(),
             download: 0,
+            #[cfg(feature = "curseforge")]
+            blocked: Vec::new(),
+            left_out: Vec::new(),
+            repair: false,
+            #[cfg(feature = "curseforge")]
+            curseforge: None,
             actions: Vec::new(),
             archive: None,
             seen,
@@ -216,6 +309,13 @@ impl PackPlan {
             settings: None,
             backup_worlds: false,
         }
+    }
+
+    fn client(&self) -> Option<&CurseForge> {
+        #[cfg(feature = "curseforge")]
+        return self.curseforge.as_ref();
+        #[cfg(not(feature = "curseforge"))]
+        None
     }
 
     fn keep(&mut self, path: &str, reason: KeptReason) {
@@ -227,6 +327,10 @@ impl PackPlan {
 
     /// `old` is what the pack had there before.
     fn put(&mut self, item: &Item<'_>, old: Option<&Item<'_>>, files: &[Found]) {
+        let source = match source(item) {
+            Ok(source) => source,
+            Err(reason) => return self.keep(item.path, reason),
+        };
         let path = match files.first() {
             Some(file) => file.successor(old, item.path),
             None => item.path.to_string(),
@@ -253,9 +357,10 @@ impl PackPlan {
                 reason,
             });
         }
-        let size = item.file.and_then(|file| file.size).unwrap_or(0);
-        self.download = self.download.saturating_add(size);
-        self.act(files, Some((path, source(item))));
+        if let Source::Download(file) = &source {
+            self.download = self.download.saturating_add(file.size.unwrap_or(0));
+        }
+        self.act(files, Some((path, source)));
     }
 
     /// The rest of the pack was made for this version: `mine`, installed by hand, gives way.
@@ -368,29 +473,30 @@ impl PackPlan {
 
 fn skipped(
     old: &Record,
-    files: &[MrpackFile],
+    files: &[PackFile],
     skip: Option<&[String]>,
 ) -> Result<BTreeSet<String>, PackError> {
     if let Some(skip) = skip {
         // Only for its checks
-        skip_files(&mut files.to_vec(), skip)?;
+        skip_files(&mut files.iter().map(|f| f.file.clone()).collect(), skip)?;
         return Ok(skip.iter().cloned().collect());
     }
-    let before: Vec<&MrpackFile> = old
+    let before: Vec<&PackFile> = old
         .files
         .iter()
-        .filter(|file| old.skipped.contains(&file.path))
+        .filter(|file| old.skipped.contains(&file.file.path))
         .collect();
-    let was_skipped = |file: &&MrpackFile| {
-        file.optional
+    let was_skipped = |file: &&PackFile| {
+        file.file.optional
             && before.iter().any(|old| {
-                old.path == file.path || (project(old).is_some() && project(old) == project(file))
+                old.file.path == file.file.path
+                    || (old.project().is_some() && old.project() == file.project())
             })
     };
     Ok(files
         .iter()
         .filter(was_skipped)
-        .map(|file| file.path.clone())
+        .map(|file| file.file.path.clone())
         .collect())
 }
 
@@ -471,9 +577,13 @@ impl Instances {
         let mut new = opened.record(archive)?;
         let info = opened.pack.info;
         let wanted = pack_settings(&info)?;
+        let mut plan = PackPlan::new(&instance, seen);
+        #[cfg(feature = "curseforge")]
+        if let Some(numbered) = &opened.curseforge {
+            fill_update(&mut plan, &instance.dir, numbered, &old, &mut new, options).await?;
+        }
         new.skipped = skipped(&old, &new.files, options.skip.as_deref())?;
 
-        let mut plan = PackPlan::new(&instance, seen);
         plan.to = PackInfo {
             name: info.name,
             version: info.version_id,
@@ -499,7 +609,8 @@ impl Instances {
         }
         let all: Vec<Item<'_>> = before.values().chain(after.values()).copied().collect();
         let projects = after.values().filter_map(Item::project).collect();
-        let mut own = own_mods(&mut files, &all, &projects).await?;
+        let (client, loader) = (plan.client(), instance.loader().map(|(l, _)| l));
+        let mut own = own_mods(&mut files, &all, &projects, client, loader).await?;
         let (pairs, gone) = pair(&files, &before, &after);
         for (path, item) in &after {
             let old = pairs.get(*path);
@@ -509,7 +620,7 @@ impl Instances {
                 }
                 continue;
             }
-            let mine = item.project().and_then(|project| own.remove(project));
+            let mine = item.project().and_then(|project| own.remove(&project));
             let mine = mine.unwrap_or_default();
             let as_before =
                 |old: &Item<'_>| old.path == *path && old.sha1.eq_ignore_ascii_case(item.sha1);
@@ -536,6 +647,7 @@ impl Instances {
                 None => {}
             }
         }
+        new.forget_places();
         let same = new == old && plan.actions.is_empty();
         plan.record = (!same).then_some(new);
         Ok(plan)
@@ -548,15 +660,25 @@ impl Instances {
         name: &str,
         options: &PackRepairOptions,
     ) -> Result<PackPlan, PackError> {
-        let (instance, record, seen) = self.with_record(name)?;
+        let (instance, mut record, seen) = self.with_record(name)?;
         let mut files = Files::new(&instance.dir);
         let mut plan = PackPlan::new(&instance, seen);
+        plan.repair = true;
         if let Some(archive) = &options.archive {
             if !sha1_file(archive)?.eq_ignore_ascii_case(&record.sha1) {
                 return Err(PackError::WrongArchive(archive.clone()));
             }
             plan.archive = Some(std::path::absolute(archive).map_err(PackError::io(archive))?);
         }
+        let (awaited, loader) = (record.awaited.len(), instance.loader().map(|(l, _)| l));
+        #[cfg(feature = "curseforge")]
+        let (arrived, blocked) = {
+            let missing = to_ask_for(&mut files, &record, &options.files)?;
+            let dir = &instance.dir;
+            fill_repair(&mut plan, dir, &mut record, &missing, options, loader).await?
+        };
+        #[cfg(not(feature = "curseforge"))]
+        let arrived: Vec<Arrived> = Vec::new();
         let items = record.items();
         for path in &options.files {
             match items.get(path.as_str()) {
@@ -570,6 +692,9 @@ impl Instances {
 
         let mut missing = Vec::new();
         for (path, item) in &items {
+            if arrived.iter().any(|file| file.path == **path) {
+                continue;
+            }
             let asked = options.files.iter().any(|file| file == path);
             if files.linked(path) {
                 if !files.is_there(item) {
@@ -587,22 +712,51 @@ impl Instances {
                 None => missing.push((*item, asked)),
             }
         }
-        let projects = missing.iter().filter_map(|(m, _)| m.project()).collect();
-        let all: Vec<Item<'_>> = items.values().copied().collect();
-        let own = own_mods(&mut files, &all, &projects).await?;
+        let mut projects: HashSet<String> =
+            missing.iter().filter_map(|(m, _)| m.project()).collect();
+        let mut all: Vec<Item<'_>> = items.values().copied().collect();
+        for file in &arrived {
+            all.extend(file.before.as_ref().map(PackFile::item));
+            projects.extend(items[file.path.as_str()].project());
+        }
+        let mut own = own_mods(&mut files, &all, &projects, plan.client(), loader).await?;
         for (item, asked) in missing {
             let upgraded = item
                 .project()
-                .is_some_and(|project| own.contains_key(project));
+                .is_some_and(|project| own.contains_key(&project));
             if upgraded && !asked {
                 continue;
             }
             if item.file.is_none() && plan.archive.is_none() {
                 plan.keep(item.path, KeptReason::NeedsArchive);
             } else if asked || options.files.is_empty() {
-                let mine = item.project().and_then(|project| own.get(project));
+                let mine = item.project().and_then(|project| own.get(&project));
                 plan.put(&item, Some(&item), mine.map_or(&[][..], Vec::as_slice));
             }
+        }
+        for file in &arrived {
+            let item = &items[file.path.as_str()];
+            if files.linked(item.path) {
+                plan.keep(item.path, KeptReason::Linked);
+                continue;
+            }
+            let mine = item.project().and_then(|project| own.remove(&project));
+            let mut old = file.before.as_ref().map(PackFile::item);
+            // Unlike an update, a repair brings back what was deleted
+            if let Some(before) = &old
+                && files.find(before.path)?.is_none()
+            {
+                old = None;
+            }
+            let mine = mine.unwrap_or_default();
+            plan.follow(&mut files, item, old.as_ref(), mine, false)?;
+        }
+        #[cfg(feature = "curseforge")]
+        still_blocked(&mut plan, &record, blocked);
+        // One has come or is gone
+        if record.awaited.len() < awaited {
+            record.forget_places();
+            plan.record = Some(record);
         }
         Ok(plan)
     }

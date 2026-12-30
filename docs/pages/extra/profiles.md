@@ -13,6 +13,8 @@ auth_path/profiles/ely/<username>.json
 auth_path/profiles/ms/<username>.json
 ```
 
+They are [encrypted](../core/secret.md) where the system allows it: another user or computer cannot open a copy.
+
 Instance files live wherever the caller puts them; by default `<game_path>/rml.json` (`DEFAULT_INSTANCE_FILE`).
 
 `auth_path` comes from `core::config` (`~/rml/auth` by default). Every profile function has an `_at` variant taking `Option<&Path>`:
@@ -46,7 +48,7 @@ Names are checked like profile names. A default profile has to be saved already 
 
 ## Choosing launch credentials
 
-`find_profile(auth_dir, kind, username, refresh, on_warning)` loads a saved profile and, with `refresh`, renews a Microsoft token that is about to expire. An unreadable file or a failed refresh is reported as an `AccountWarning`; after a failed refresh the saved token is used.
+`find_profile(auth_dir, kind, username, refresh, on_warning)` loads a saved profile and, with `refresh`, renews a token that is about to expire (see [Renewing logins](#renewing-logins)). An unreadable file or a failed refresh is reported as an `AccountWarning`; after a failed refresh the saved token is used. `AccountWarning::NotEncrypted` tells that the file of the profile is open, because nothing on this computer can encrypt it.
 
 `Account::resolve(username, uuid, token, xuid, profile)` picks each value: explicit, then profile, then the offline default.
 
@@ -94,15 +96,17 @@ pub struct Profile {
 | `username` | The Minecraft username. Also the file name, so the profile is looked up by it. |
 | `uuid` | The profile UUID. |
 | `access_token` | The token passed to the game. |
-| `client_token` | Ely.by only: the client token of the session. |
+| `client_token` | Ely.by only: the client token of the session; renews a password login. |
 | `xuid` | Microsoft only: the Xbox user id. |
 | `has_license` | Microsoft only: if `true`, the account owns Minecraft. |
-| `refresh_token` | Microsoft only: the Microsoft refresh token used by [`refresh_ms_profile`](#refresh_ms_profile-refresh_ms_profile_at). |
-| `expires_at` | Microsoft only: when `access_token` expires, as Unix time in seconds. |
+| `refresh_token` | The OAuth refresh token: of Microsoft, or of an Ely.by browser login. |
+| `expires_at` | When `access_token` expires, as Unix time in seconds. |
 
 Optional fields are omitted from the JSON when they are `None`. Files saved without `refresh_token` and `expires_at` still load; the fields are `None`.
 
 ### Example profile
+
+Before it is encrypted:
 
 ```json
 {
@@ -133,8 +137,8 @@ pub fn list_profiles(kind: ProfileKind) -> Result<Vec<String>, ProfileError>
 ```
 
 - `save_profile*` writes the file atomically, creating `profiles/<kind>/` if needed. Returns the written path.
-- `load_profile*` returns `Ok(None)` if the file does not exist, and a `ProfileError::Json` error if it exists but cannot be parsed.
-- `delete_profile*` removes the file; deleting a missing profile is not an error.
+- `load_profile*` returns `Ok(None)` if the file does not exist, `ProfileError::Unreadable` if it cannot be decrypted and `ProfileError::Json` if it cannot be parsed. Reading encrypts a file that is not encrypted yet.
+- `delete_profile*` removes the file, readable or not; deleting a missing profile is not an error.
 - `list_profiles*` returns the usernames (file stems), sorted. A missing directory yields an empty list.
 
 ```rust
@@ -144,6 +148,22 @@ if let Some(profile) = load_profile(ProfileKind::Ely, "Musek")? {
     println!("uuid: {:?}", profile.uuid);
 }
 ```
+
+## Renewing logins
+
+```rust
+pub async fn refresh_profile_at(auth_dir: Option<&Path>, kind: ProfileKind, username: &str) -> Result<Profile, ProfileError>
+pub async fn refresh_all_profiles_at(auth_dir: Option<&Path>) -> Vec<(ProfileKind, String, Result<Profile, ProfileError>)>
+pub fn profile_needs_refresh(profile: &Profile, kind: ProfileKind) -> bool
+impl Profile { pub fn from_ely(login: AuthResult) -> Profile } // feature `ely`
+```
+
+The player signs in once; `find_profile` and these functions keep the login alive. Save an Ely.by login with `Profile::from_ely`, so that its refresh token and expiry are kept.
+
+- A token is renewed an hour before it expires (Microsoft) or 6 hours before (Ely.by). `refresh_all_profiles_at` renews such profiles one at a time and returns only those.
+- An Ely.by browser login uses its `refresh_token`, a password login its `client_token`. Without the `ely` feature Ely.by profiles are returned as saved.
+- `ProfileError::SignInAgain` means the server refused the login: sign in again. An Ely.by token that still works is returned until it expires. Other failures leave the profile as it was.
+- Processes renewing one profile wait for each other, so only one asks the server.
 
 ## `refresh_ms_profile` / `refresh_ms_profile_at`
 
@@ -171,7 +191,7 @@ The Minecraft token lives about a day, so a saved profile goes stale. Each profi
 4. Exchanges `refresh_token` for new Microsoft tokens with [`core::auth::refresh_tokens`](../core/auth.md#refresh_tokens) and runs [`get_profile`](../core/auth.md#get_profile). The new `refresh_token` is saved even if `get_profile` fails, since Microsoft may revoke the old one.
 5. Updates `access_token`, `expires_at`, `uuid`, `xuid` and `has_license`, writes the file atomically and returns the profile. `username` is kept. If the response has no token lifetime, `expires_at` is set a day ahead. If Minecraft reports no license, only `xuid` and `has_license` are updated: the old `uuid` and `access_token` stay, and the next call refreshes the profile again.
 
-`ms.json` is not read or written. There is no interactive login: if the refresh token is expired or revoked, the error is returned and the account has to log in again.
+`ms.json` is not read or written. There is no interactive login: if the refresh token is expired or revoked, the `ProfileError::SignInAgain` is returned and the account has to log in again.
 
 ### Returns
 
@@ -179,7 +199,7 @@ The Minecraft token lives about a day, so a saved profile goes stale. Each profi
 - `Err(ProfileError::NotFound(_))` — there is no Microsoft profile with this name.
 - `Err(ProfileError::NoRefreshToken)` — the token expires within an hour and the profile has no `refresh_token`.
 - `Err(ProfileError::Auth(_))` — refreshing the tokens or getting the Minecraft profile failed.
-- `Err(ProfileError::Io(_))`, `Json(_)` or `Config(_)` — as for `load_profile*` and `save_profile*`.
+- `Err(ProfileError::Io(_))`, `Json(_)`, `Unreadable(_)` or `Config(_)` — as for `load_profile*` and `save_profile*`.
 
 ### Example
 
@@ -228,6 +248,7 @@ pub struct InstanceConfig {
     pub fabric: Option<String>,
     pub quilt: Option<String>,
     pub neoforge: Option<String>,
+    pub forge: Option<String>,
     pub auth_path: Option<PathBuf>,
 }
 ```
@@ -245,7 +266,7 @@ pub fn load_instance(path: &Path) -> Result<InstanceConfig, ProfileError>
 ```
 
 - `instance_default_path(game_path)` returns `<game_path>/rml.json`.
-- `save_instance` writes the file atomically, creating parent directories.
+- `save_instance` writes the file atomically, creating parent directories. Keys of the file that are not in `InstanceConfig`, such as `wrapper` or `env`, are kept.
 - `load_instance` errors with `ProfileError::Io` (`NotFound`) if the file is absent, and `ProfileError::Json` if it cannot be parsed.
 
 ```rust
@@ -290,6 +311,7 @@ pub enum ProfileError {
     Auth(AuthError),
     NotFound(String),
     NoRefreshToken,
+    Unreadable(String),
 }
 ```
 
@@ -301,9 +323,11 @@ pub enum ProfileError {
 | `Auth` | Refreshing a Microsoft profile failed — see [`AuthError`](../core/auth.md#error-type). |
 | `NotFound` | `refresh_ms_profile*` found no Microsoft profile with this name. |
 | `NoRefreshToken` | The token of a Microsoft profile expires within an hour and the profile has no `refresh_token`. |
+| `Unreadable` | The file was encrypted by another user or computer, is damaged, or the password store with its key is not available. The text says what to do. |
 
 ## See also
 
 - [Config](../core/config.md) — `auth_path`.
+- [Saved logins](../core/secret.md) — how the profiles are encrypted.
 - [Auth](../core/auth.md) — official Microsoft login, whose `McProfile` maps onto `Profile`.
 - [Ely.by](ely.md) — Ely.by login, whose `AuthResult` maps onto `Profile`.

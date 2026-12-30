@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::fs::File;
 use std::io::{BufReader, Cursor, Read, Seek};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use super::metadata::{self, Declared, Relation};
 use super::{fabric, maven};
@@ -48,7 +48,7 @@ impl Wanted {
             Wanted::Range(range) => match rules {
                 Loader::Fabric => fabric::fits(range, version),
                 Loader::Quilt => fabric::fits_quilt(range, version),
-                Loader::NeoForge => maven::fits(range, version),
+                Loader::NeoForge | Loader::Forge => maven::fits(range, version),
             },
             Wanted::Any(any) => Some(each(any)?.contains(&true)),
             Wanted::All(all) => Some(!each(all)?.contains(&false)),
@@ -86,8 +86,8 @@ impl Relation {
     }
 }
 
-fn open(file: &ModFile) -> Option<zip::ZipArchive<BufReader<File>>> {
-    zip::ZipArchive::new(BufReader::new(File::open(&file.path).ok()?)).ok()
+pub(super) fn open(path: &Path) -> Option<zip::ZipArchive<BufReader<File>>> {
+    zip::ZipArchive::new(BufReader::new(File::open(path).ok()?)).ok()
 }
 
 /// `platform` are the versions of what is no file, the game and the loader.
@@ -102,7 +102,7 @@ pub(crate) fn conflicts(
     }
     let read: Vec<(&ModFile, Declared)> = files
         .iter()
-        .filter_map(|file| Some((file, metadata::read(&mut open(file)?, loader)?)))
+        .filter_map(|file| Some((file, metadata::read(&mut open(&file.path)?, loader)?)))
         .collect();
     let mut present: HashMap<&str, Vec<Present<'_>>> = HashMap::new();
     for (id, version) in platform {
@@ -133,9 +133,9 @@ pub(crate) fn conflicts(
             if !(file.changed || others.iter().any(changed)) || others.iter().any(own) {
                 continue;
             }
-            // Fabric and Quilt choose a version that fits, NeoForge the newest one
-            let newest_counts =
-                loader == Loader::NeoForge && others.iter().all(|other| other.file.is_some());
+            // Fabric and Quilt choose a version that fits, NeoForge and Forge the newest one
+            let newest_counts = matches!(loader, Loader::NeoForge | Loader::Forge)
+                && others.iter().all(|other| other.file.is_some());
             let accepted = |version| relation.accepts(version, loader);
             if !newest_counts && others.iter().any(|other| accepted(other.version)) {
                 continue;
@@ -207,7 +207,7 @@ fn packed_mods(
     let mut found = HashMap::new();
     for (file, declared) in read {
         if !declared.nested.is_empty()
-            && let Some(mut zip) = open(file)
+            && let Some(mut zip) = open(&file.path)
         {
             collect(&mut zip, &declared.nested, loader, 1, &mut found);
         }

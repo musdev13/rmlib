@@ -86,7 +86,26 @@ pub(crate) async fn stage(
             total,
         });
         let staged = staging.join(done.to_string());
-        download_to_sha512(&download.url, &staged, &download.sha512).await?;
+        match (&download.here, &download.sha512) {
+            (Some(here), _) => {
+                let mut original = std::fs::File::open(here).map_err(UpgradeError::io(here))?;
+                std::fs::File::create(&staged)
+                    .and_then(|mut copy| std::io::copy(&mut original, &mut copy))
+                    .map_err(UpgradeError::io(&staged))?;
+            }
+            (None, Some(sha512)) => {
+                download_to_sha512(&download.url, &staged, sha512).await?;
+            }
+            #[cfg(feature = "curseforge")]
+            (None, None) => {
+                if let Some(client) = &plan.curseforge {
+                    let (url, sha1) = (&download.url, &download.sha1);
+                    client.download(url, &staged, sha1).await?;
+                }
+            }
+            #[cfg(not(feature = "curseforge"))]
+            (None, None) => {}
+        }
         // The SHA-1 is what identifies the file from now on
         hash::verify_sha1(&staged, &download.sha1)?;
         files.push(Staged {
@@ -149,6 +168,8 @@ impl Instances {
             .tempdir_in(&store)
             .map_err(UpgradeError::io(&store))?;
         let files = stage(plan, staging.path(), &on_event).await?;
+        #[cfg(all(feature = "resman-mods", feature = "curseforge"))]
+        let files = compat::without_repeated(&instance, &dir, plan, files, ignore_problems)?;
 
         #[cfg(feature = "resman-mods")]
         if plan.kind == UpgradeKind::Mods && !ignore_problems {
@@ -192,7 +213,7 @@ impl Instances {
         match result {
             Ok(((), snapshot)) => Ok(UpgradeReport {
                 upgraded: plan.upgrades.len(),
-                added: plan.added.len(),
+                added: files.len() - plan.upgrades.len(),
                 snapshot: Some(snapshot),
             }),
             Err(TransactionError::Before(e)) => Err(e.into()),

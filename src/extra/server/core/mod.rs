@@ -4,6 +4,7 @@
 //! newest build.
 
 mod bukkit;
+mod forge;
 mod loader;
 mod neoforge;
 pub(super) mod net;
@@ -36,6 +37,7 @@ pub enum ServerCore {
     Fabric,
     Quilt,
     NeoForge,
+    Forge,
     Paper,
     Folia,
     Purpur,
@@ -44,11 +46,12 @@ pub enum ServerCore {
 }
 
 impl ServerCore {
-    pub const ALL: [ServerCore; 8] = [
+    pub const ALL: [ServerCore; 9] = [
         ServerCore::Vanilla,
         ServerCore::Fabric,
         ServerCore::Quilt,
         ServerCore::NeoForge,
+        ServerCore::Forge,
         ServerCore::Paper,
         ServerCore::Folia,
         ServerCore::Purpur,
@@ -62,6 +65,7 @@ impl ServerCore {
             ServerCore::Fabric => "fabric",
             ServerCore::Quilt => "quilt",
             ServerCore::NeoForge => "neoforge",
+            ServerCore::Forge => "forge",
             ServerCore::Paper => "paper",
             ServerCore::Folia => "folia",
             ServerCore::Purpur => "purpur",
@@ -83,6 +87,7 @@ impl ServerCore {
             ServerCore::Fabric => "Fabric",
             ServerCore::Quilt => "Quilt",
             ServerCore::NeoForge => "NeoForge",
+            ServerCore::Forge => "Forge",
             ServerCore::Paper => "Paper",
             ServerCore::Folia => "Folia",
             ServerCore::Purpur => "Purpur",
@@ -94,7 +99,9 @@ impl ServerCore {
     pub fn content_dir(&self) -> Option<&'static str> {
         match self {
             ServerCore::Vanilla | ServerCore::Custom => None,
-            ServerCore::Fabric | ServerCore::Quilt | ServerCore::NeoForge => Some("mods"),
+            ServerCore::Fabric | ServerCore::Quilt | ServerCore::NeoForge | ServerCore::Forge => {
+                Some("mods")
+            }
             ServerCore::Paper | ServerCore::Folia | ServerCore::Purpur => Some("plugins"),
         }
     }
@@ -106,6 +113,7 @@ impl ServerCore {
             ServerCore::Fabric => &["fabric"],
             ServerCore::Quilt => &["quilt", "fabric"],
             ServerCore::NeoForge => &["neoforge"],
+            ServerCore::Forge => &["forge"],
             ServerCore::Paper => &["paper", "spigot", "bukkit"],
             // Plugins have to be made for its threads
             ServerCore::Folia => &["folia"],
@@ -159,6 +167,7 @@ async fn builds(
         ServerCore::Purpur => bukkit::purpur_builds(sources, version).await,
         ServerCore::Fabric | ServerCore::Quilt => loader::builds(sources, core, version).await,
         ServerCore::NeoForge => neoforge::builds(sources, version).await,
+        ServerCore::Forge => forge::builds(sources, version).await,
     };
     let mut list = listed.map_err(ServerError::core(core))?;
     // They become parts of paths and addresses
@@ -192,9 +201,11 @@ pub(super) enum Launch {
         libraries: Vec<String>,
         args: Vec<String>,
     },
-    /// Files with the arguments, which the installer of NeoForge writes to this
+    /// Files with the arguments, which the installer of NeoForge or Forge writes to this
     /// directory.
     ArgumentsIn(String),
+    /// `-jar` with the JAR of Forge up to 1.16.5, which names the others.
+    File(String),
 }
 
 /// One build and what is known of it before it is downloaded.
@@ -270,6 +281,7 @@ pub(super) async fn stage(
     let done = match order.core {
         ServerCore::Fabric | ServerCore::Quilt => loader::stage(order, stage, events).await,
         ServerCore::NeoForge => neoforge::stage(order, stage, events).await,
+        ServerCore::Forge => forge::stage(order, stage, events).await,
         _ => bukkit::stage(order, stage, events).await,
     };
     done.map_err(ServerError::core(order.core))

@@ -1,6 +1,8 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+#[cfg(feature = "curseforge")]
+use crate::extra::curseforge::CurseForgeError;
 use crate::extra::instances::{InstanceError, SnapshotError};
 use crate::extra::modrinth::{ModrinthError, Version};
 #[cfg(feature = "resman-worlds")]
@@ -12,6 +14,8 @@ pub enum PackError {
     Instance(InstanceError),
     Snapshot(SnapshotError),
     Modrinth(ModrinthError),
+    #[cfg(feature = "curseforge")]
+    CurseForge(CurseForgeError),
     #[cfg(feature = "resman-worlds")]
     World(WorldError),
     /// This build has no feature `resman-worlds`.
@@ -51,11 +55,13 @@ pub enum PackError {
     },
     NoPackFile(String),
     NotOnModrinth(String),
+    NotOnCurseForge(String),
+    NeedsKey,
     RolledBack(Box<PackError>),
 }
 
 impl PackError {
-    pub(super) fn io(path: &Path) -> impl FnOnce(std::io::Error) -> Self {
+    pub(in crate::extra::instances) fn io(path: &Path) -> impl FnOnce(std::io::Error) -> Self {
         let path = path.to_path_buf();
         move |source| PackError::Io { path, source }
     }
@@ -67,6 +73,8 @@ impl fmt::Display for PackError {
             PackError::Instance(e) => write!(f, "{e}"),
             PackError::Snapshot(e) => write!(f, "{e}"),
             PackError::Modrinth(e) => write!(f, "{e}"),
+            #[cfg(feature = "curseforge")]
+            PackError::CurseForge(e) => write!(f, "{e}"),
             #[cfg(feature = "resman-worlds")]
             PackError::World(e) => {
                 write!(f, "cannot back up the worlds, nothing was changed: {e}")
@@ -77,7 +85,7 @@ impl fmt::Display for PackError {
             PackError::Io { path, source } => write!(f, "{}: {source}", path.display()),
             PackError::NoRecord(name) => write!(
                 f,
-                "instance '{name}' has no list of the files of a modpack: it was not made from one, or by an older version; create it from the .mrpack again"
+                "instance '{name}' has no list of the files of a modpack: it was not made from one, or by an older version; create it from the file of the modpack again"
             ),
             PackError::Record { path, reason } => write!(f, "{}: {reason}", path.display()),
             PackError::WrongArchive(path) => write!(
@@ -87,7 +95,7 @@ impl fmt::Display for PackError {
             ),
             PackError::NoSuchFile(path) => write!(f, "no such file in the modpack: {path}"),
             PackError::NeedsArchive(path) => {
-                write!(f, "{path} can only be taken from the .mrpack file")
+                write!(f, "{path} can only be taken from the .mrpack or .zip file")
             }
             PackError::Running(name) => {
                 write!(f, "instance '{name}' is running; close the game first")
@@ -136,6 +144,13 @@ impl fmt::Display for PackError {
                 f,
                 "Modrinth does not know the .mrpack that instance '{name}' was made from; pass the file of another version"
             ),
+            PackError::NotOnCurseForge(name) => write!(
+                f,
+                "CurseForge does not know the .zip that instance '{name}' was made from; pass the file of another version"
+            ),
+            PackError::NeedsKey => {
+                f.write_str("a modpack of CurseForge needs an API key to ask for its files")
+            }
             PackError::RolledBack(cause) => {
                 write!(f, "failed, the previous state was restored: {cause}")
             }
@@ -149,6 +164,8 @@ impl std::error::Error for PackError {
             PackError::Instance(e) => Some(e),
             PackError::Snapshot(e) => Some(e),
             PackError::Modrinth(e) => Some(e),
+            #[cfg(feature = "curseforge")]
+            PackError::CurseForge(e) => Some(e),
             #[cfg(feature = "resman-worlds")]
             PackError::World(e) => Some(e),
             PackError::Io { source, .. } => Some(source),
@@ -173,5 +190,12 @@ impl From<SnapshotError> for PackError {
 impl From<ModrinthError> for PackError {
     fn from(e: ModrinthError) -> Self {
         PackError::Modrinth(e)
+    }
+}
+
+#[cfg(feature = "curseforge")]
+impl From<CurseForgeError> for PackError {
+    fn from(e: CurseForgeError) -> Self {
+        PackError::CurseForge(e)
     }
 }

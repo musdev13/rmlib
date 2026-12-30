@@ -9,6 +9,7 @@ use super::runtime_dir::{
     entry_path, forget_version, is_installed, link_stays_inside, write_version,
 };
 use crate::core::disk::check_space;
+use crate::core::terminal::sanitize;
 use crate::core::version::install::{InstallEvent, InstallStage};
 use crate::core::version::{ErrorType, with_path};
 
@@ -38,7 +39,7 @@ pub(crate) async fn install(
         eprintln!(
             "{}: Java {} is already installed",
             musutils::types::Status::Ok.as_colored_str(),
-            name
+            sanitize(name)
         );
         return Ok(());
     }

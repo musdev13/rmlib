@@ -50,7 +50,13 @@ pub(crate) async fn get_json<T: DeserializeOwned>(
         req = req.query(query);
     }
     let response = req.send().await?;
-    parse_response(response).await
+    parse_response(response).await.map_err(|e| match e {
+        // The answer does not say what was not found
+        ModrinthError::NotFound(what) if what.trim().is_empty() => {
+            ModrinthError::NotFound(path.trim_start_matches('/').to_string())
+        }
+        e => e,
+    })
 }
 
 pub(crate) fn build_error(status: u16, body: &str) -> ModrinthError {

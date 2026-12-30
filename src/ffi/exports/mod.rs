@@ -8,6 +8,8 @@ mod ely;
 mod ely_skins;
 #[cfg(feature = "fabric")]
 mod fabric;
+#[cfg(feature = "forge")]
+mod forge;
 #[cfg(feature = "core")]
 mod game;
 mod helpers;
@@ -43,6 +45,8 @@ pub use ely::*;
 pub use ely_skins::*;
 #[cfg(feature = "fabric")]
 pub use fabric::*;
+#[cfg(feature = "forge")]
+pub use forge::*;
 #[cfg(feature = "core")]
 pub use game::*;
 pub use install::*;

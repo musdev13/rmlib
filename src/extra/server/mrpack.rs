@@ -7,7 +7,7 @@ use super::core::CoreChoice;
 use super::error::ServerError;
 use super::properties::Properties;
 use super::store::{PROPERTIES_FILE, Server, ServerConfig, Servers, write_choice};
-use crate::extra::instances::{name_neoforge, sanitize_name};
+use crate::extra::instances::{name_forge, name_neoforge, sanitize_name};
 use crate::extra::modrinth::{MrpackInfo, PackSide, install_side, read_mrpack_info};
 
 /// What a pack must not bring: it is for `rml` and the user to make.
@@ -45,6 +45,7 @@ fn pack_core(info: &MrpackInfo) -> Result<(String, CoreChoice), ServerError> {
             "fabric-loader" => ServerCore::Fabric,
             "quilt-loader" => ServerCore::Quilt,
             "neoforge" => ServerCore::NeoForge,
+            "forge" => ServerCore::Forge,
             other => {
                 return Err(ServerError::Pack(format!("no server core for {other}")));
             }
@@ -56,10 +57,12 @@ fn pack_core(info: &MrpackInfo) -> Result<(String, CoreChoice), ServerError> {
     }
     let minecraft = minecraft
         .ok_or_else(|| ServerError::Pack("no minecraft version in dependencies".into()))?;
-    if choice.core == ServerCore::NeoForge
-        && let Some(build) = &mut choice.build
-    {
-        name_neoforge(&minecraft, build);
+    if let Some(build) = &mut choice.build {
+        match choice.core {
+            ServerCore::NeoForge => name_neoforge(&minecraft, build),
+            ServerCore::Forge => name_forge(&minecraft, build),
+            _ => {}
+        }
     }
     choice.check()?;
     Ok((minecraft, choice))

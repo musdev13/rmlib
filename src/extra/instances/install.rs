@@ -241,7 +241,8 @@ impl Shared {
         events: Events<'_>,
     ) -> Result<(), InstanceError> {
         use super::store::Loader;
-        use crate::extra::neoforge::{InstallerOutput, MAVEN_URL, install_loader};
+        use crate::extra::installer::InstallerOutput;
+        use crate::extra::neoforge::{MAVEN_URL, install_loader};
 
         let path = self
             .versions
@@ -279,8 +280,55 @@ impl Shared {
         Ok(())
     }
 
+    #[cfg(feature = "forge")]
+    pub(super) async fn forge(
+        &self,
+        minecraft: &str,
+        version: &str,
+        java: &Path,
+        events: Events<'_>,
+    ) -> Result<(), InstanceError> {
+        use super::store::Loader;
+        use crate::extra::forge::{MAVEN_URL, install_loader, lacks_files};
+        use crate::extra::installer::InstallerOutput;
+
+        let path = self
+            .versions
+            .join("modloaders/forge")
+            .join(minecraft)
+            .join(format!("{version}.json"));
+        let libs = self.libs.join("modloaders/forge");
+        let what = || format!("Forge {version} for Minecraft {minecraft}");
+        if let Some(json) = read_json(&path) {
+            if !check_libraries(&json, &libs)?.0 && !lacks_files(&json, &libs) {
+                return Ok(());
+            }
+            if self.offline {
+                events(PlayEvent::MissingFiles(what()));
+                return Ok(());
+            }
+        } else if self.offline {
+            return Err(InstanceError::NotInstalled(what()));
+        }
+        events(PlayEvent::InstallingLoader {
+            loader: Loader::Forge,
+            version: version.to_string(),
+        });
+        install_loader(
+            &self.versions,
+            &self.libs,
+            minecraft,
+            version,
+            java,
+            MAVEN_URL,
+            InstallerOutput::Silent,
+        )
+        .await?;
+        Ok(())
+    }
+
     /// The Java that runs a server or a loader installer when the settings name none.
-    #[cfg(any(feature = "neoforge", feature = "server"))]
+    #[cfg(any(feature = "neoforge", feature = "forge", feature = "server"))]
     pub(crate) fn installed_java(&self, json: &Value) -> PathBuf {
         let req = crate::core::java::required_java(json);
         crate::core::java::find_java(&req.component, &self.runtime)

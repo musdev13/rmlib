@@ -182,7 +182,7 @@ run_client(&opts).await?;
 
 - **`quilt` implies `core`.** `install` uses `core::version::install::install` to prepare the vanilla base.
 - **`ely` is orthogonal.** The `ely` / `betafix` flags in `core::run` work with Quilt the same way they work with vanilla; nothing here depends on them.
-- **`neoforge` conflicts.** At the CLI level, `--fabric`, `--quilt` and `--neoforge` are `conflicts_with` each other. At the API level, setting more than one in `LaunchOptions` is a caller error: Fabric goes before Quilt, and Quilt before NeoForge.
+- **`neoforge` conflicts.** At the CLI level, `--fabric`, `--quilt`, `--neoforge` and `--forge` are `conflicts_with` each other. At the API level, setting more than one in `LaunchOptions` is a caller error: Fabric goes before Quilt, and Quilt before NeoForge and Forge.
 
 ## Notes
 
@@ -193,7 +193,7 @@ run_client(&opts).await?;
 ## See also
 
 - [Fabric](fabric.md) — the same API and layout
-- [NeoForge](neoforge.md) — same shape, different source
+- [NeoForge](neoforge.md), [Forge](forge.md) — same shape, different source
 - [core::run — Paths](../core/run/paths.md) — how the Quilt profile is picked up at launch time
 - [core::version — Installation](../core/version-install.md) — the vanilla base install
 - [Features](../getting-started/features.md) — `quilt` feature

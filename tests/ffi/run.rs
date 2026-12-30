@@ -95,6 +95,21 @@ fn ffi_run_client_without_version_json_errors() {
     assert!(err.contains("client json not found"), "got: {err}");
 }
 
+// `hostname` stands in for java, as in `game.rs`
+#[test]
+fn ffi_run_client_does_not_return_the_code_of_the_game() {
+    let dir = TempDir::new("ffi_run_client_code");
+    fs::create_dir_all(dir.join("game")).unwrap();
+    let opts = options(&dir, serde_json::json!({ "java_path": "hostname" }));
+    let log = dir.join("game.log");
+    let log_path = CString::new(log.to_string_lossy().as_bytes()).unwrap();
+
+    assert_eq!(unsafe { rmlib_run_client(opts.as_ptr()) }, 0);
+    let to_log = unsafe { rmlib_run_client_to_log(opts.as_ptr(), log_path.as_ptr()) };
+    assert_eq!(to_log, 0);
+    assert!(!fs::read(log).unwrap().is_empty());
+}
+
 #[test]
 fn ffi_run_client_to_log_rejects_missing_version_json() {
     let dir = TempDir::new("ffi_run_client_to_log_missing");
