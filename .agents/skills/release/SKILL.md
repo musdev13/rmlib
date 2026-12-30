@@ -13,7 +13,7 @@ description: Use when preparing or changing the rmlib release process.
    - `cbindgen --config cbindgen.toml --output rmlib.h`
    - `cc -x c -fsyntax-only rmlib.h`
    - `grep -q rmlib_version rmlib.h`
-   Confirm `target/release/librmlib.so` and generated `rmlib.h` exist; both are attached to the GitHub Release.
+   Confirm `target/release/librmlib.so` and generated `rmlib.h` exist; both are attached to the GitHub Release, and so is the committed `ingame/prebuilt/rml-ingame.jar`.
 4. Reproduce CI checks as well: `make fmt-check`, `make clippy`, `make clippy-ffi`, `make test`, `make test-ffi`, and `mkdocs build --strict`. Install documentation dependencies from `req.txt` if needed. These are not run by the release workflow itself.
 5. If FFI exports changed, also follow `.agents/skills/ffi-exports/SKILL.md` and verify the generated header, tests, and FFI docs stay aligned.
 6. Do not push tags or publish a release unless explicitly requested. In the release summary, list the commands run and distinguish CI checks from release-specific FFI/header validation.

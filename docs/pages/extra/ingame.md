@@ -8,6 +8,18 @@ it is missing or different; users need neither a JDK nor a download. The game st
 on stderr, when Java is older than 8, its version cannot be told, the path of `libs` contains `=` or the JAR cannot be
 written. A game that draws with Vulkan cannot show the menu.
 
+## Without rml
+
+Each release has the agent as a file of its own, [`rml-ingame.jar`](https://github.com/musdev13/rmlib/releases/latest/download/rml-ingame.jar).
+In another launcher add it to the JVM arguments; the game needs Java 8 or newer:
+
+```text
+-javaagent:/path/to/rml-ingame.jar=hotkey=rshift
+```
+
+`=hotkey=…` can be left out; the names are in the table below. The path must not contain `=`; put the argument in
+quotes if it has spaces. rml adds the agent by itself, so do not add it there.
+
 ## Settings
 
 | `MenuSettings` field | Meaning | If nothing says otherwise |
