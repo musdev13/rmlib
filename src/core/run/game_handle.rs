@@ -213,6 +213,14 @@ fn spawn_argv_with_keepalive(
     if let Some(err) = child.stderr.take() {
         tokio::spawn(forward_lines(err, GameStream::Stderr, line_tx.clone()));
     }
+    // Before anything of the game is printed: the message must not follow its question
+    if output == Output::Printed {
+        let _ = writeln!(
+            std::io::stdout(),
+            "{}: instance started successfully! Press Ctrl+C to exit.",
+            musutils::types::Status::Ok.as_colored_str()
+        );
+    }
     for (from, to) in printed {
         let open = line_tx.clone();
         // Not a task: on Windows the runtime of tokio ends only after the last read, and
